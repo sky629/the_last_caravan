@@ -9,7 +9,7 @@ use crate::effect::PlayerBuffs;
 use crate::ids::{ChestId, NodeId, PlayerId, Team, TowerId};
 use crate::kind::{StructureKind, WeaponKind};
 use crate::loadout::Loadout;
-use crate::loot::{self, Pickup, Prompt};
+use crate::loot::{self, Pickup};
 use crate::math::Vec2;
 use crate::resources;
 use crate::stamina::Stamina;
@@ -164,6 +164,43 @@ pub enum Interaction {
         /// 앞으로 밀릴 걸음의 수입니다. 0이면 마지막 걸음을 마친 Tick이고, 다음 Tick의 `update_interactions`가 이 값을 버립니다.
         ticks_left: u32,
     },
+}
+
+/// F를 누르면 시작하게 되는 일을 화면에 알리는 안내입니다. 서버가 F를 처리할 때 고르는 일(`choose_interaction`)과 줍기를 같은 순서로 한 가지씩 나타냅니다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Prompt {
+    /// F를 누르고 있으면 가까운 쓰러진 동료를 부활시킵니다.
+    Revive,
+    /// F를 누르고 있으면 가까운 손상된 포탑을 수리합니다.
+    RepairTower,
+    /// F를 누르고 있으면 마차를 수리합니다.
+    RepairWagon,
+    /// F를 누르고 있으면 가까운 채집 지점의 자원을 옮겨 듭니다.
+    Gather,
+    /// F를 누르고 있으면 가까운 상자를 엽니다.
+    OpenChest,
+    /// F를 한 번 누르면 가까운 바닥의 무기나 진열대의 무기를 줍습니다.
+    TakeWeapon(WeaponKind),
+}
+
+impl Prompt {
+    /// `choose_interaction`이 고른 일의 안내입니다. 그 함수가 고르지 않는 일(건설, 밀려남)은 F로 시작하지 않으므로 안내가 없습니다.
+    fn of(interaction: &Interaction) -> Option<Prompt> {
+        match interaction {
+            Interaction::Reviving { .. } => Some(Prompt::Revive),
+            Interaction::Repairing {
+                target: RepairTarget::Tower(_),
+                ..
+            } => Some(Prompt::RepairTower),
+            Interaction::Repairing {
+                target: RepairTarget::Wagon,
+                ..
+            } => Some(Prompt::RepairWagon),
+            Interaction::Gathering { .. } => Some(Prompt::Gather),
+            Interaction::Opening { .. } => Some(Prompt::OpenChest),
+            Interaction::Building { .. } | Interaction::Knocked { .. } => None,
+        }
+    }
 }
 
 /// 수리하는 대상입니다. 포탑은 번호로 가리키고, 마차는 방마다 하나뿐이므로 번호가 없습니다.
@@ -594,9 +631,9 @@ fn choose_interaction(
         .or_else(|| loot::nearest_openable_chest(world, me, t))
 }
 
-/// 살아 있고 하는 일이 없는 `me`가 지금 F를 누르면 하게 되는 일이 화면에 안내할 만한 것이면 그 안내입니다.
-/// 서버가 F를 처리할 때와 같은 우선순위(`choose_interaction`, 그 뒤에 줍기)로 정하므로 안내가 서버의 판정과 어긋나지 않습니다.
-/// 부활, 수리, 채집이 우선하면 안내가 없고, 상자를 열 수 있으면 바닥의 무기보다 상자의 안내가 앞섭니다. 다른 플레이어가 이미 부활시키는 동료는 서버처럼 고르지 않습니다.
+/// 살아 있고 하는 일이 없는 `me`가 지금 F를 누르면 시작하게 되는 일의 안내입니다.
+/// 서버가 F를 처리할 때와 같은 함수와 같은 우선순위(`choose_interaction`, 그 뒤에 줍기)로 정하므로 안내가 서버의 판정과 어긋나지 않습니다.
+/// 다른 플레이어가 이미 부활시키는 동료는 서버처럼 고르지 않고, 이미 하고 있는 일이 있으면 시작할 새 일이 없으므로 안내가 없습니다.
 pub(crate) fn prompt(world: &World, me: &Player, t: &Tuning) -> Option<Prompt> {
     if !me.is_free_to_act() {
         return None;
@@ -610,8 +647,7 @@ pub(crate) fn prompt(world: &World, me: &Player, t: &Tuning) -> Option<Prompt> {
         })
         .collect();
     match choose_interaction(world, me, &claimed, t) {
-        Some(Interaction::Opening { .. }) => Some(Prompt::OpenChest),
-        Some(_) => None,
+        Some(interaction) => Prompt::of(&interaction),
         None => loot::nearest_pickup(world, me, t).map(|(_, kind)| Prompt::TakeWeapon(kind)),
     }
 }

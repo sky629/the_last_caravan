@@ -9,8 +9,8 @@ use crate::ids::PlayerId;
 use crate::input::PlayerInput;
 use crate::kind::WeaponKind;
 use crate::loadout::Loadout;
-use crate::loot::Prompt;
 use crate::math::Vec2;
+use crate::player::Prompt;
 use crate::player::{Interaction, Life, Presence};
 use crate::world::Tile;
 

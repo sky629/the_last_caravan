@@ -8,8 +8,8 @@ use crate::ids::PlayerId;
 use crate::input::{MoveDir, PlayerInput};
 use crate::kind::WeaponKind;
 use crate::loadout::Loadout;
-use crate::loot::Prompt;
 use crate::player::Interaction;
+use crate::player::Prompt;
 
 /// `(10, 10)`에 플레이어를 놓고, 그 동쪽 0.5타일에 무기 `kind`를 놓습니다.
 fn weapon_beside(s: &mut Scenario, kind: WeaponKind) -> PlayerId {
@@ -479,12 +479,16 @@ fn the_prompt_names_the_weapon_f_would_take_and_is_silent_without_one_in_reach()
 }
 
 #[test]
-fn the_prompt_is_silent_when_a_revive_comes_first_or_the_player_is_busy_or_downed() {
+fn the_prompt_is_the_revive_when_one_comes_first_and_silent_when_the_player_is_busy_or_downed() {
     let mut s = Scenario::open_field();
     let a = weapon_beside(&mut s, WeaponKind::Spear);
     let b = s.player_at(10.9, 10.0);
     s.knock_down(b);
-    assert_eq!(s.sim.prompt(a), None, "a revive is in reach");
+    assert_eq!(
+        s.sim.prompt(a),
+        Some(Prompt::Revive),
+        "a revive is in reach, and it comes before the weapon"
+    );
 
     s.hold_interact(a);
     s.run_ticks(2);

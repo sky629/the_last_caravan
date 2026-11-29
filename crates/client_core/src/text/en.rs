@@ -1,8 +1,8 @@
 //! 영어의 문구표입니다. 영문 대문자의 짧은 문구이고, 키의 이름 뒤에 그 키가 하는 일이 옵니다.
 
 use caravan_protocol::{
-    NameError, PROTOCOL_VERSION, RejectReason, RoomCodeError, WireCannotBuild, WireStructureKind,
-    WireWeaponKind,
+    NameError, PROTOCOL_VERSION, RejectReason, RoomCodeError, WireCannotBuild, WirePrompt,
+    WireStructureKind, WireWeaponKind,
 };
 
 use super::{Phrase, RecordColumn, clock};
@@ -93,8 +93,7 @@ pub(super) fn say(phrase: &Phrase) -> String {
         Phrase::OpeningChest => "OPENING CHEST".to_string(),
         Phrase::BeingRevived => "BEING REVIVED".to_string(),
 
-        Phrase::OpenChest => "F  OPEN CHEST".to_string(),
-        Phrase::TakeWeapon(kind) => format!("F  TAKE {}", weapon_name(*kind)),
+        Phrase::Prompt(prompt) => prompt_name(*prompt),
         Phrase::CannotBuild(why) => format!("CANNOT BUILD: {}", cannot_build(*why)),
         Phrase::CannotRepairStash => "CANNOT REPAIR: NOT ENOUGH IN THE STASH".to_string(),
         Phrase::DownedBeingRevived { secs } => {
@@ -163,6 +162,17 @@ fn weapon_name(kind: WireWeaponKind) -> &'static str {
         WireWeaponKind::Spear => "SPEAR",
         WireWeaponKind::Crossbow => "CROSSBOW",
         WireWeaponKind::Rifle => "RIFLE",
+    }
+}
+
+fn prompt_name(prompt: WirePrompt) -> String {
+    match prompt {
+        WirePrompt::Revive => "REVIVE".to_string(),
+        WirePrompt::RepairTower => "REPAIR TOWER".to_string(),
+        WirePrompt::RepairWagon => "REPAIR WAGON".to_string(),
+        WirePrompt::Gather => "GATHER".to_string(),
+        WirePrompt::OpenChest => "OPEN CHEST".to_string(),
+        WirePrompt::TakeWeapon(kind) => format!("TAKE {}", weapon_name(kind)),
     }
 }
 

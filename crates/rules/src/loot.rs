@@ -75,15 +75,6 @@ pub(crate) enum Pickup {
     Rack(WeaponKind),
 }
 
-/// F를 누르면 무엇을 하게 되는지 화면에 알리는 안내입니다. 부활, 수리, 채집은 따로 안내하지 않습니다.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Prompt {
-    /// F를 누르고 있으면 가까운 상자를 엽니다.
-    OpenChest,
-    /// F를 한 번 누르면 가까운 바닥의 무기나 진열대의 무기를 줍습니다.
-    TakeWeapon(WeaponKind),
-}
-
 /// 낮 하루에 뽑은 상자 하나입니다. `site`는 `MapSpec::chest_sites`의 순서입니다.
 struct ChestRoll {
     site: usize,

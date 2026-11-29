@@ -1,6 +1,6 @@
 use caravan_protocol::{
-    Disconnect, NameError, RejectReason, RoomCodeError, WireCannotBuild, WireStructureKind,
-    WireWeaponKind,
+    Disconnect, NameError, RejectReason, RoomCodeError, WireCannotBuild, WirePrompt,
+    WireStructureKind, WireWeaponKind,
 };
 
 use super::*;
@@ -146,8 +146,7 @@ phrases! {
     Phrase::BuildingTower => [Phrase::BuildingTower],
     Phrase::OpeningChest => [Phrase::OpeningChest],
     Phrase::BeingRevived => [Phrase::BeingRevived],
-    Phrase::OpenChest => [Phrase::OpenChest],
-    Phrase::TakeWeapon(_) => WEAPONS.map(Phrase::TakeWeapon),
+    Phrase::Prompt(_) => prompts(),
     Phrase::CannotBuild(_) => REFUSALS.map(Phrase::CannotBuild),
     Phrase::CannotRepairStash => [Phrase::CannotRepairStash],
     Phrase::DownedBeingRevived { .. } => [Phrase::DownedBeingRevived { secs: 23 }],
@@ -228,6 +227,22 @@ fn problems() -> Vec<Phrase> {
         detail: "123".to_string(),
     }));
     all.push(Phrase::Problem(Problem::TakenOver));
+    all
+}
+
+/// F가 시작하는 일마다 하나씩이고, 줍기는 무기마다 하나씩입니다.
+fn prompts() -> Vec<Phrase> {
+    let mut all: Vec<Phrase> = [
+        WirePrompt::Revive,
+        WirePrompt::RepairTower,
+        WirePrompt::RepairWagon,
+        WirePrompt::Gather,
+        WirePrompt::OpenChest,
+    ]
+    .into_iter()
+    .map(Phrase::Prompt)
+    .collect();
+    all.extend(WEAPONS.map(|kind| Phrase::Prompt(WirePrompt::TakeWeapon(kind))));
     all
 }
 

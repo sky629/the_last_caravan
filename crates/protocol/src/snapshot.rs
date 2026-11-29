@@ -291,19 +291,27 @@ pub struct WirePlayer {
     pub last_attack: Option<WireAttack>,
     /// 가진 무기입니다. 쓰러졌거나 사망한 플레이어도 무기를 가지고 있습니다.
     pub loadout: WireLoadout,
-    /// F를 누르면 하게 되는 일 가운데 화면에 안내할 것입니다. 모든 클라이언트가 받고, 화면은 자기 것만 표시합니다.
+    /// F를 누르면 시작하게 되는 일입니다. 모든 클라이언트가 받고, 화면은 자기 것만 표시합니다.
     pub prompt: Option<WirePrompt>,
     /// 건설 키(B)가 지을 포탑의 종류입니다. 모든 클라이언트가 받고, 화면은 자기 것만 표시합니다.
     pub build_kind: WireStructureKind,
 }
 
-/// F를 누르면 하게 되는 일입니다. 부활, 수리, 채집은 안내하지 않습니다.
+/// F를 누르면 시작하게 되는 일입니다. 서버가 F를 처리할 때 실제로 시작하는 일과 같은 종류입니다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WirePrompt {
     /// F를 누르고 있으면 가까운 상자를 엽니다.
     OpenChest,
     /// F를 한 번 누르면 가까운 바닥의 무기를 줍습니다.
     TakeWeapon(WireWeaponKind),
+    /// F를 누르고 있으면 가까운 쓰러진 동료를 부활시킵니다.
+    Revive,
+    /// F를 누르고 있으면 가까운 손상된 포탑을 수리합니다.
+    RepairTower,
+    /// F를 누르고 있으면 마차를 수리합니다.
+    RepairWagon,
+    /// F를 누르고 있으면 가까운 채집 지점의 자원을 옮겨 듭니다.
+    Gather,
 }
 
 impl WirePrompt {
@@ -312,6 +320,10 @@ impl WirePrompt {
         match prompt {
             Prompt::OpenChest => WirePrompt::OpenChest,
             Prompt::TakeWeapon(kind) => WirePrompt::TakeWeapon(WireWeaponKind::of(kind)),
+            Prompt::Revive => WirePrompt::Revive,
+            Prompt::RepairTower => WirePrompt::RepairTower,
+            Prompt::RepairWagon => WirePrompt::RepairWagon,
+            Prompt::Gather => WirePrompt::Gather,
         }
     }
 }
@@ -795,5 +807,25 @@ fn wire_monster(monster: &Monster) -> WireMonster {
         pos: WirePos::from_tiles(monster.pos),
         facing: WireAngle::from_direction(monster.facing),
         hp: monster.hp,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 규칙의 안내마다 뜻이 같은 전송 안내가 하나씩 있습니다. 서로 바꿔 놓아도 컴파일은 되므로 짝을 하나씩 확인합니다.
+    #[test]
+    fn every_prompt_of_the_rules_is_the_wire_prompt_of_the_same_meaning() {
+        use caravan_rules::WeaponKind;
+        assert_eq!(WirePrompt::of(Prompt::Revive), WirePrompt::Revive);
+        assert_eq!(WirePrompt::of(Prompt::RepairTower), WirePrompt::RepairTower);
+        assert_eq!(WirePrompt::of(Prompt::RepairWagon), WirePrompt::RepairWagon);
+        assert_eq!(WirePrompt::of(Prompt::Gather), WirePrompt::Gather);
+        assert_eq!(WirePrompt::of(Prompt::OpenChest), WirePrompt::OpenChest);
+        assert_eq!(
+            WirePrompt::of(Prompt::TakeWeapon(WeaponKind::Crossbow)),
+            WirePrompt::TakeWeapon(WireWeaponKind::Crossbow)
+        );
     }
 }

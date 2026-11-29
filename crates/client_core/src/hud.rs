@@ -740,12 +740,9 @@ fn build_text(kind: WireStructureKind, world: &WorldInfo, lang: Lang) -> String 
     })
 }
 
-/// F를 누르면 하게 되는 일의 안내 문구입니다. `match`가 모든 안내를 다루므로, 안내를 추가하면 여기서 컴파일 오류가 납니다.
+/// F를 누르면 시작하게 되는 일의 안내 문구입니다. 키의 이름 뒤에 그 일의 이름이 옵니다.
 fn prompt_text(prompt: WirePrompt, lang: Lang) -> String {
-    lang.say(&match prompt {
-        WirePrompt::OpenChest => Phrase::OpenChest,
-        WirePrompt::TakeWeapon(kind) => Phrase::TakeWeapon(kind),
-    })
+    format!("F  {}", lang.say(&Phrase::Prompt(prompt)))
 }
 
 /// 든 자원과 상한입니다. 상한까지 들면 더 채집할 수 없으므로, 마차로 가져가라는 안내를 붙입니다.

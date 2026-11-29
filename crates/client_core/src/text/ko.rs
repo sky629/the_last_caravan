@@ -3,7 +3,7 @@
 
 use caravan_protocol::{
     Disconnect, NameError, PROTOCOL_VERSION, RejectReason, RoomCodeError, WireCannotBuild,
-    WireStructureKind, WireWeaponKind,
+    WirePrompt, WireStructureKind, WireWeaponKind,
 };
 
 use super::{Phrase, RecordColumn, clock};
@@ -93,8 +93,7 @@ pub(super) fn say(phrase: &Phrase) -> String {
         Phrase::OpeningChest => "상자 여는 중".to_string(),
         Phrase::BeingRevived => "부활 받는 중".to_string(),
 
-        Phrase::OpenChest => "F  상자 열기".to_string(),
-        Phrase::TakeWeapon(kind) => format!("F  {} 줍기", weapon_name(*kind)),
+        Phrase::Prompt(prompt) => prompt_name(*prompt),
         Phrase::CannotBuild(why) => format!("건설 불가: {}", cannot_build(*why)),
         Phrase::CannotRepairStash => "수리 불가: 보관함의 자원이 모자랍니다".to_string(),
         Phrase::DownedBeingRevived { secs } => {
@@ -166,6 +165,17 @@ fn weapon_name(kind: WireWeaponKind) -> &'static str {
         WireWeaponKind::Spear => "창",
         WireWeaponKind::Crossbow => "석궁",
         WireWeaponKind::Rifle => "소총",
+    }
+}
+
+fn prompt_name(prompt: WirePrompt) -> String {
+    match prompt {
+        WirePrompt::Revive => "부활".to_string(),
+        WirePrompt::RepairTower => "포탑 수리".to_string(),
+        WirePrompt::RepairWagon => "마차 수리".to_string(),
+        WirePrompt::Gather => "채집".to_string(),
+        WirePrompt::OpenChest => "상자 열기".to_string(),
+        WirePrompt::TakeWeapon(kind) => format!("{} 줍기", weapon_name(kind)),
     }
 }
 

@@ -9,7 +9,8 @@ mod ko;
 mod width;
 
 use caravan_protocol::{
-    NameError, RejectReason, RoomCodeError, WireCannotBuild, WireStructureKind, WireWeaponKind,
+    NameError, RejectReason, RoomCodeError, WireCannotBuild, WirePrompt, WireStructureKind,
+    WireWeaponKind,
 };
 
 use crate::hud::InviteKind;
@@ -233,8 +234,8 @@ pub enum Phrase {
     BeingRevived,
 
     // 아래 가운데
-    OpenChest,
-    TakeWeapon(WireWeaponKind),
+    /// F가 시작하는 일의 이름입니다. 키의 이름은 붙이지 않습니다.
+    Prompt(WirePrompt),
     CannotBuild(WireCannotBuild),
     CannotRepairStash,
     DownedBeingRevived {
