@@ -326,13 +326,12 @@ mod tests {
     #[test]
     fn a_key_pressed_in_the_frame_the_start_screen_appears_is_not_typed_into_it() {
         use bevy::input::ButtonState;
-        use bevy::input::keyboard::{Key, KeyboardFocusLost, KeyboardInput};
+        use bevy::input::keyboard::{Key, KeyboardInput};
+        use bevy::window::WindowEvent;
 
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
-            .add_message::<KeyboardInput>()
-            .add_message::<KeyboardFocusLost>()
-            .add_message::<bevy::window::Ime>()
+            .add_message::<WindowEvent>()
             .insert_resource(crate::testing::joined_flow())
             .insert_resource(StartupCommands(Vec::new()))
             .insert_resource(Clipboard::default())
@@ -342,14 +341,15 @@ mod tests {
             ))
             .add_systems(Update, keys_then_network());
         // 방에 있을 때 이동 키를 눌렀고, 같은 프레임에 접속이 끊겼습니다.
-        app.world_mut().write_message(KeyboardInput {
-            key_code: KeyCode::KeyD,
-            logical_key: Key::Character("d".into()),
-            state: ButtonState::Pressed,
-            text: Some("d".into()),
-            repeat: false,
-            window: Entity::PLACEHOLDER,
-        });
+        app.world_mut()
+            .write_message(WindowEvent::KeyboardInput(KeyboardInput {
+                key_code: KeyCode::KeyD,
+                logical_key: Key::Character("d".into()),
+                state: ButtonState::Pressed,
+                text: Some("d".into()),
+                repeat: false,
+                window: Entity::PLACEHOLDER,
+            }));
 
         app.update();
 

@@ -3,17 +3,20 @@
 //! 글자는 `KeyboardInput`의 `text`(Shift가 반영된 글자)를 씁니다. 웹은 Bevy가 브라우저의 기본 동작을 막으므로(기본값)
 //! Tab이 브라우저의 포커스를 옮기지 않습니다. 붙여 넣기(Ctrl+V, Cmd+V)는 Bevy의 클립보드에서 읽습니다.
 //! 웹에서는 브라우저가 처음 한 번 읽기 권한을 묻고, 거절하면 칸이 그대로이고 안내 한 줄이 보입니다.
+//! 이 설명은 PC와 웹의 방 코드 칸에 해당합니다. 웹의 이름 칸은 `web_ime`이 받으므로 클립보드 권한을 묻지 않습니다.
 //!
 //! 한글은 입력기가 글자를 조합해서 넘깁니다. PC는 이름 칸에 입력이 있는 동안만 창의 입력기(`Window::ime_enabled`)를 켜고,
 //! 입력기의 이벤트(`Ime`)에서 조합 중인 글자(`FormKey::Compose`)와 조합이 끝난 글자(`FormKey::Commit`)를 받습니다.
+//! 키보드와 입력기의 이벤트는 서로 다른 채널로 오므로, 한 프레임에 온 이벤트를 운영체제가 보낸 순서대로 읽으려고
+//! 둘을 함께 담은 `WindowEvent` 하나만 읽습니다. 조합이 끝난 글자와 그 직후의 Enter, 공백, Tab이 순서대로 폼에 갑니다.
 //! 입력기가 필요 없는 칸(방 코드, 언어)과 방 안에서는 입력기를 꺼서 조작 키가 입력기에 먹히지 않게 합니다.
 //! 화면의 모든 문구는 지금 언어(`Flow::lang`)로 프레임마다 다시 정하므로, 언어를 바꾸면 곧바로 바뀝니다.
 
 use bevy::clipboard::{Clipboard, ClipboardRead};
-use bevy::input::keyboard::{Key, KeyboardFocusLost, KeyboardInput};
+use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
 use bevy::ui::{ComputedNode, UiGlobalTransform};
-use bevy::window::{Ime, PrimaryWindow};
+use bevy::window::{Ime, PrimaryWindow, WindowEvent};
 use caravan_client_core::{Field, Focus, FormKey, Lang, Phrase, StartForm};
 
 use crate::config;
@@ -243,19 +246,34 @@ fn read_ime(event: &Ime, keys: &mut Vec<FormKey>) {
     }
 }
 
+/// 창 이벤트 하나를 읽어서 폼에 줄 키를 `keys`에 더합니다. 붙여 넣기 키이면 참을 돌려줍니다.
+/// 부르는 쪽이 이벤트를 도착한 차례대로 넘기므로, 키보드와 입력기가 만든 키도 그 차례로 `keys`에 쌓입니다.
+fn read_window_event(held: &mut HeldKeys, event: &WindowEvent, keys: &mut Vec<FormKey>) -> bool {
+    match event {
+        WindowEvent::KeyboardInput(input) => read_event(held, input, keys),
+        WindowEvent::Ime(ime) => {
+            read_ime(ime, keys);
+            false
+        }
+        WindowEvent::KeyboardFocusLost(_) => {
+            *held = HeldKeys::default();
+            false
+        }
+        _ => false,
+    }
+}
+
 /// 입력기가 후보 창을 띄울 자리입니다. 이름 칸의 왼쪽 아래이고, 창의 왼쪽 위에서 잰 논리 픽셀입니다.
 /// `center`와 `size`는 UI 노드의 한가운데와 크기(물리 픽셀)이고, `inverse_scale_factor`는 물리 픽셀을 논리 픽셀로 바꾸는 값입니다.
 pub(crate) fn ime_anchor(center: Vec2, size: Vec2, inverse_scale_factor: f32) -> Vec2 {
     Vec2::new(center.x - size.x / 2.0, center.y + size.y / 2.0) * inverse_scale_factor
 }
 
-/// 키보드와 입력기의 이벤트를 읽어서 `Flow::on_key`에 넘기고, 돌아온 일을 실행합니다.
+/// 키보드와 입력기의 이벤트를 도착한 순서대로 읽어서 `Flow::on_key`에 넘기고, 돌아온 일을 실행합니다.
 /// 시작 화면이 아닐 때도 프레임마다 실행해서 이벤트를 읽어 버립니다. 그래서 방에서 누른 키와 방에 있는 동안 끝난 붙여 넣기가
 /// 시작 화면으로 돌아온 뒤에 칸에 들어가지 않습니다.
 pub fn read_form_keys(
-    mut events: MessageReader<KeyboardInput>,
-    mut focus_lost: MessageReader<KeyboardFocusLost>,
-    mut ime: MessageReader<Ime>,
+    mut events: MessageReader<WindowEvent>,
     mut state: Local<KeyState>,
     mut net: NonSendMut<Net>,
     mut flow: ResMut<ClientFlow>,
@@ -266,8 +284,6 @@ pub fn read_form_keys(
 ) {
     if flow.0.form().is_none() {
         events.clear();
-        focus_lost.clear();
-        ime.clear();
         *state = KeyState::default();
         for mut window in &mut windows {
             if window.ime_enabled {
@@ -276,16 +292,12 @@ pub fn read_form_keys(
         }
         return;
     }
-    if focus_lost.read().count() > 0 {
-        state.held = HeldKeys::default();
-    }
     let mut keys = Vec::new();
     for event in events.read() {
-        if read_event(&mut state.held, event, &mut keys) {
+        if read_window_event(&mut state.held, event, &mut keys) {
             state.paste = Some(clipboard.fetch_text());
         }
     }
-    ime.read().for_each(|event| read_ime(event, &mut keys));
     if let Some(read) = &mut state.paste
         && let Some(result) = read.poll_result()
     {
@@ -417,7 +429,9 @@ mod tests {
     use super::*;
     use crate::testing::MemoryStore;
     use bevy::input::ButtonState;
-    use caravan_client_core::{Flow, LaunchOptions, Memory, StartForm};
+    use bevy::input::keyboard::KeyboardFocusLost;
+    use caravan_client_core::{Command, Flow, LaunchOptions, Memory, StartForm};
+    use caravan_protocol::{ClientEvent, ClientMsg};
 
     fn key(key_code: KeyCode, logical_key: Key, text: Option<&str>) -> KeyboardInput {
         KeyboardInput {
@@ -689,6 +703,86 @@ mod tests {
         );
     }
 
+    /// 이벤트를 도착한 차례로 읽어서 (폼에 간 키, 붙여 넣기를 청한 횟수)를 돌려줍니다.
+    fn read_in_order(events: Vec<WindowEvent>) -> (Vec<FormKey>, usize) {
+        let (mut held, mut keys, mut pastes) = (HeldKeys::default(), Vec::new(), 0);
+        for event in &events {
+            if read_window_event(&mut held, event, &mut keys) {
+                pastes += 1;
+            }
+        }
+        (keys, pastes)
+    }
+
+    #[test]
+    fn a_commit_and_a_key_reach_the_form_in_the_order_they_arrived_whichever_came_first() {
+        let (keys, _) = read_in_order(vec![
+            ime_commit("태").into(),
+            pressed_key(KeyCode::Enter, Key::Enter, false).into(),
+        ]);
+        assert_eq!(
+            keys,
+            vec![FormKey::Commit("태".to_string()), FormKey::Enter]
+        );
+
+        let (keys, _) = read_in_order(vec![
+            pressed_key(KeyCode::Enter, Key::Enter, false).into(),
+            ime_commit("태").into(),
+        ]);
+        assert_eq!(
+            keys,
+            vec![FormKey::Enter, FormKey::Commit("태".to_string())]
+        );
+
+        let (keys, _) = read_in_order(vec![
+            ime_preedit("").into(),
+            ime_commit("기").into(),
+            key(KeyCode::Space, Key::Space, Some(" ")).into(),
+            ime_preedit("태").into(),
+        ]);
+        assert_eq!(
+            keys,
+            vec![
+                FormKey::Compose(String::new()),
+                FormKey::Commit("기".to_string()),
+                FormKey::Char(' '),
+                FormKey::Compose("태".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn losing_the_focus_releases_the_modifier_pressed_before_it_but_not_the_one_pressed_after() {
+        let (keys, pastes) = read_in_order(vec![
+            modifier(KeyCode::ControlLeft, ButtonState::Pressed).into(),
+            WindowEvent::KeyboardFocusLost(KeyboardFocusLost),
+            letter("v").into(),
+        ]);
+        assert_eq!(keys, vec![FormKey::Char('v')], "the key-up was never seen");
+        assert_eq!(pastes, 0);
+
+        let (keys, pastes) = read_in_order(vec![
+            WindowEvent::KeyboardFocusLost(KeyboardFocusLost),
+            modifier(KeyCode::ControlLeft, ButtonState::Pressed).into(),
+            letter("v").into(),
+        ]);
+        assert!(keys.is_empty());
+        assert_eq!(pastes, 1);
+    }
+
+    #[test]
+    fn a_window_event_that_is_not_for_the_form_adds_no_key() {
+        let (keys, pastes) = read_in_order(vec![
+            WindowEvent::RequestRedraw(bevy::window::RequestRedraw),
+            WindowEvent::WindowFocused(bevy::window::WindowFocused {
+                window: Entity::PLACEHOLDER,
+                focused: true,
+            }),
+        ]);
+        assert!(keys.is_empty());
+        assert_eq!(pastes, 0);
+    }
+
     #[test]
     fn the_candidate_window_is_placed_at_the_bottom_left_of_the_box_in_logical_pixels() {
         // 중심이 (400, 300)이고 크기가 (200, 40)인 상자의 왼쪽 아래는 (300, 320)입니다. 화면 배율이 2이면 논리 픽셀은 절반입니다.
@@ -721,9 +815,7 @@ mod tests {
     fn app_with_the_start_screen(flow: Flow) -> App {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
-            .add_message::<KeyboardInput>()
-            .add_message::<KeyboardFocusLost>()
-            .add_message::<Ime>()
+            .add_message::<WindowEvent>()
             .insert_resource(ClientFlow(flow))
             .insert_resource(Clipboard::default())
             .insert_non_send(Net::in_memory(None, &MemoryStore::default()))
@@ -740,14 +832,18 @@ mod tests {
         windows.single(world).unwrap().ime_enabled
     }
 
+    /// 운영체제에서 이벤트가 하나 도착한 것으로 합니다. 프레임은 진행하지 않으므로, 한 프레임에 온 이벤트는 부른 차례대로 읽힙니다.
+    fn arrive(app: &mut App, event: impl Into<WindowEvent>) {
+        app.world_mut().write_message(event.into());
+    }
+
     fn send(app: &mut App, key_code: KeyCode, logical_key: Key) {
-        app.world_mut()
-            .write_message(pressed_key(key_code, logical_key, false));
+        arrive(app, pressed_key(key_code, logical_key, false));
         app.update();
     }
 
     fn write_ime(app: &mut App, event: Ime) {
-        app.world_mut().write_message(event);
+        arrive(app, event);
         app.update();
     }
 
@@ -861,11 +957,79 @@ mod tests {
         );
     }
 
+    fn ime_commit(value: &str) -> Ime {
+        Ime::Commit {
+            window: Entity::PLACEHOLDER,
+            value: value.to_string(),
+        }
+    }
+
+    fn ime_preedit(value: &str) -> Ime {
+        Ime::Preedit {
+            window: Entity::PLACEHOLDER,
+            value: value.to_string(),
+            cursor: None,
+        }
+    }
+
+    #[test]
+    fn a_commit_and_the_enter_after_it_in_one_frame_join_with_the_committed_letter() {
+        let launch =
+            LaunchOptions::from_values(None, None, Some("ws://127.0.0.1:1".to_string()), false);
+        let mut app =
+            app_with_the_start_screen(Flow::new(launch, Memory::default(), None, Lang::En).0);
+        write_ime(&mut app, ime_commit("기"));
+        write_ime(&mut app, ime_preedit("태"));
+
+        arrive(&mut app, ime_preedit(""));
+        arrive(&mut app, ime_commit("태"));
+        arrive(&mut app, pressed_key(KeyCode::Enter, Key::Enter, false));
+        app.update();
+
+        let commands = app
+            .world_mut()
+            .resource_mut::<ClientFlow>()
+            .0
+            .on_event(ClientEvent::Connected);
+        assert!(
+            commands.iter().any(
+                |command| matches!(command, Command::Send(ClientMsg::Join { name, .. }) if name == "기태")
+            ),
+            "{commands:?}"
+        );
+    }
+
+    #[test]
+    fn a_commit_and_the_space_after_it_in_one_frame_keep_the_order_they_were_typed() {
+        let mut app = app_with_the_start_screen(start_flow(None));
+        write_ime(&mut app, ime_commit("김"));
+        write_ime(&mut app, ime_preedit("기"));
+
+        arrive(&mut app, ime_commit("기"));
+        arrive(&mut app, key(KeyCode::Space, Key::Space, Some(" ")));
+        app.update();
+        write_ime(&mut app, ime_commit("태"));
+
+        assert_eq!(form_of(&app).name.text(), "김기 태");
+    }
+
+    #[test]
+    fn a_commit_and_the_tab_after_it_in_one_frame_land_in_the_name_before_the_field_changes() {
+        let mut app = app_with_the_start_screen(start_flow(None));
+
+        arrive(&mut app, ime_commit("태"));
+        arrive(&mut app, pressed_key(KeyCode::Tab, Key::Tab, false));
+        app.update();
+
+        assert_eq!(form_of(&app).name.text(), "태");
+        assert_eq!(form_of(&app).focus, Focus::Room);
+    }
+
     #[test]
     fn a_name_typed_in_english_still_comes_in_through_the_keyboard() {
         let mut app = app_with_the_start_screen(start_flow(None));
-        app.world_mut().write_message(letter("K"));
-        app.world_mut().write_message(letter("D"));
+        arrive(&mut app, letter("K"));
+        arrive(&mut app, letter("D"));
         app.update();
         assert_eq!(form_of(&app).name.text(), "KD");
     }
