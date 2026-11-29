@@ -1419,7 +1419,7 @@ mod tests {
     }
 
     #[test]
-    fn two_monsters_that_walk_side_by_side_change_their_cells_in_different_frames_whatever_their_numbers_are()
+    fn two_monsters_whose_numbers_differ_by_one_or_two_change_their_cells_in_different_frames_when_they_walk_side_by_side()
      {
         for (first, second) in [(1, 2), (1, 3)] {
             let mut app = app();

@@ -215,7 +215,7 @@ mod tests {
     }
 
     #[test]
-    fn two_things_that_walk_together_change_their_cell_at_different_moments_whatever_their_numbers_are()
+    fn two_things_whose_numbers_differ_by_one_or_two_change_their_cell_at_different_moments_when_they_walk_together()
      {
         for (first, second) in [(1, 2), (1, 3), (2, 4), (3, 5), (0, 2)] {
             let first_changes = changes_of(2, first);
@@ -242,7 +242,7 @@ mod tests {
         }
         let most = changing.into_iter().max().unwrap();
         assert!(
-            most < CROWD / 2,
+            most <= CROWD / 8,
             "{most} of {CROWD} changed their cell at one look"
         );
 
