@@ -5,7 +5,7 @@ use caravan_protocol::{
     WireStructureKind, WireWeaponKind,
 };
 
-use super::{Control, Phrase, RecordColumn, clock};
+use super::{Control, NamedControl, Phrase, RecordColumn, clock};
 use crate::goal::Goal;
 use crate::hud::InviteKind;
 use crate::launch::{LaunchError, MAX_PROFILE_LEN};
@@ -148,22 +148,18 @@ pub(super) fn say(phrase: &Phrase) -> String {
     }
 }
 
-fn control_name(control: Control) -> &'static str {
+fn control_name(control: NamedControl) -> &'static str {
     match control {
-        Control::Move => "MOVE",
-        Control::Attack => "ATTACK",
-        Control::Sprint => "SPRINT",
-        Control::Swap => "SWAP",
-        Control::Act => "INTERACT",
-        Control::Build => "BUILD",
-        Control::CycleTower => "TOWER",
-        Control::Drop => "DROP",
-        Control::Ready => "READY",
-        Control::Confirm => "TO CAMP",
-        Control::Invite => "INVITE",
-        Control::Language => "LANGUAGE",
-        Control::Help => "CONTROLS",
-        Control::Leave => "LEAVE",
+        NamedControl::Move => "MOVE",
+        NamedControl::Attack => "ATTACK",
+        NamedControl::Sprint => "SPRINT",
+        NamedControl::Swap => "SWAP",
+        NamedControl::Act => "INTERACT",
+        NamedControl::Build => "BUILD",
+        NamedControl::Drop => "DROP",
+        NamedControl::Confirm => "TO CAMP",
+        NamedControl::Help => "CONTROLS",
+        NamedControl::Leave => "LEAVE",
     }
 }
 

@@ -143,7 +143,7 @@ phrases! {
     Phrase::DownedBleeding { .. } => [Phrase::DownedBleeding { secs: 23 }],
     Phrase::BossComing { .. } => [Phrase::BossComing { secs: 5 }],
     Phrase::LeftClick => [Phrase::LeftClick],
-    Phrase::ControlName(_) => Control::ALL.map(Phrase::ControlName),
+    Phrase::ControlName(_) => NamedControl::ALL.map(Phrase::ControlName),
     Phrase::HelpWhat(_) => Control::ALL.map(Phrase::HelpWhat),
     Phrase::BuildLabel { .. } => STRUCTURES.into_iter().flat_map(|kind| {
         [

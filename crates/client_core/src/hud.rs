@@ -16,7 +16,9 @@ use crate::boss;
 use crate::interp::{Frame, PlayerView};
 use crate::seat::Seat;
 use crate::session::Session;
-use crate::text::{Control, Lang, Phrase, RecordColumn, display_width, pad_end, pad_start};
+use crate::text::{
+    Control, Lang, NamedControl, Phrase, RecordColumn, display_width, pad_end, pad_start,
+};
 
 /// 한 프레임에 표시할 모든 것입니다. 없는 값은 `None`이거나 비어 있고, Bevy 쪽은 그 칸을 숨깁니다.
 #[derive(Clone, Debug, PartialEq)]
@@ -383,11 +385,11 @@ fn help_panel(lang: Lang) -> HelpPanel {
 
 /// 조작법 창과 나가기 키의 안내입니다. 키의 이름 뒤에 그 키가 하는 일이 옵니다.
 fn keys_text(lang: Lang) -> String {
-    [Control::Help, Control::Leave]
+    [NamedControl::Help, NamedControl::Leave]
         .map(|control| {
             format!(
                 "{}  {}",
-                control.key(lang),
+                control.control().key(lang),
                 lang.say(&Phrase::ControlName(control))
             )
         })

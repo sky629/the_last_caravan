@@ -146,6 +146,53 @@ impl Control {
     }
 }
 
+/// 짧은 이름이 화면에 적히는 키입니다. 조작 바의 칸과 상태 줄의 두 키(`Help`, `Leave`)입니다.
+/// `R` 칸은 준비했는지에 따라 달라지는 `Phrase::ReadyLabel`이 말하고, 나머지 키는 조작법 창의 줄에만 있으므로(`Control::ALL`, `Phrase::HelpWhat`) 짧은 이름이 없습니다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NamedControl {
+    Move,
+    Attack,
+    Sprint,
+    Swap,
+    Act,
+    Build,
+    Drop,
+    Confirm,
+    Help,
+    Leave,
+}
+
+impl NamedControl {
+    pub const ALL: [NamedControl; 10] = [
+        NamedControl::Move,
+        NamedControl::Attack,
+        NamedControl::Sprint,
+        NamedControl::Swap,
+        NamedControl::Act,
+        NamedControl::Build,
+        NamedControl::Drop,
+        NamedControl::Confirm,
+        NamedControl::Help,
+        NamedControl::Leave,
+    ];
+
+    /// 이 이름이 적히는 키입니다.
+    pub fn control(self) -> Control {
+        match self {
+            NamedControl::Move => Control::Move,
+            NamedControl::Attack => Control::Attack,
+            NamedControl::Sprint => Control::Sprint,
+            NamedControl::Swap => Control::Swap,
+            NamedControl::Act => Control::Act,
+            NamedControl::Build => Control::Build,
+            NamedControl::Drop => Control::Drop,
+            NamedControl::Confirm => Control::Confirm,
+            NamedControl::Help => Control::Help,
+            NamedControl::Leave => Control::Leave,
+        }
+    }
+}
+
 /// 결과 화면의 표에서 한 칸의 머리글입니다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecordColumn {
@@ -308,8 +355,8 @@ pub enum Phrase {
     // 조작 바와 조작법 창과 할 일 한 줄
     /// 마우스의 왼쪽 버튼입니다.
     LeftClick,
-    /// 키가 하는 일의 짧은 이름입니다. 조작 바의 칸에 적습니다.
-    ControlName(Control),
+    /// 키가 하는 일의 짧은 이름입니다. 조작 바의 칸과 상태 줄에 적습니다.
+    ControlName(NamedControl),
     /// 키가 하는 일의 설명입니다. 조작법 창의 줄에 적습니다.
     HelpWhat(Control),
     /// 건설 키가 지을 포탑의 이름과 비용이고, 바꾸는 키가 E라는 것입니다.

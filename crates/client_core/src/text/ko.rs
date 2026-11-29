@@ -6,7 +6,7 @@ use caravan_protocol::{
     WirePrompt, WireStructureKind, WireWeaponKind,
 };
 
-use super::{Control, Phrase, RecordColumn, clock};
+use super::{Control, NamedControl, Phrase, RecordColumn, clock};
 use crate::goal::Goal;
 use crate::hud::InviteKind;
 use crate::launch::{LaunchError, MAX_PROFILE_LEN};
@@ -150,22 +150,18 @@ pub(super) fn say(phrase: &Phrase) -> String {
     }
 }
 
-fn control_name(control: Control) -> &'static str {
+fn control_name(control: NamedControl) -> &'static str {
     match control {
-        Control::Move => "이동",
-        Control::Attack => "공격",
-        Control::Sprint => "달리기",
-        Control::Swap => "교체",
-        Control::Act => "상호작용",
-        Control::Build => "건설",
-        Control::CycleTower => "포탑 바꾸기",
-        Control::Drop => "버리기",
-        Control::Ready => "준비",
-        Control::Confirm => "야영지로",
-        Control::Invite => "초대 복사",
-        Control::Language => "언어",
-        Control::Help => "조작법",
-        Control::Leave => "나가기",
+        NamedControl::Move => "이동",
+        NamedControl::Attack => "공격",
+        NamedControl::Sprint => "달리기",
+        NamedControl::Swap => "교체",
+        NamedControl::Act => "상호작용",
+        NamedControl::Build => "건설",
+        NamedControl::Drop => "버리기",
+        NamedControl::Confirm => "야영지로",
+        NamedControl::Help => "조작법",
+        NamedControl::Leave => "나가기",
     }
 }
 

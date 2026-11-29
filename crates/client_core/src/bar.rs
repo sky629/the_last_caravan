@@ -28,7 +28,7 @@ use caravan_protocol::{
 };
 
 use crate::interp::{Frame, PlayerView};
-use crate::text::{Control, Lang, Phrase};
+use crate::text::{Control, Lang, NamedControl, Phrase};
 
 /// 칸의 수의 상한입니다. 원정은 아홉 칸이고, 야영지(준비)와 결과 화면(확인)은 열 번째 칸이 더 있습니다.
 pub const SLOT_COUNT: usize = 10;
@@ -111,8 +111,8 @@ impl ControlBar {
                 CellState::Inactive
             },
         };
-        let named = |control: Control, active: bool| {
-            cell(control, say(Phrase::ControlName(control)), active)
+        let named = |control: NamedControl, active: bool| {
+            cell(control.control(), say(Phrase::ControlName(control)), active)
         };
 
         let mut cells = vec![
@@ -133,18 +133,18 @@ impl ControlBar {
                     state: CellState::Inactive,
                 },
             },
-            named(Control::Move, (free || crawling) && playing),
-            named(Control::Attack, free && playing),
+            named(NamedControl::Move, (free || crawling) && playing),
+            named(NamedControl::Attack, free && playing),
             // 스냅샷의 달리기 게이지는 다음 Tick에 달릴 수 없으면 0이고 달릴 수 있으면 1 이상입니다.
-            named(Control::Sprint, free && playing && stamina > 0),
-            named(Control::Swap, free && playing && has_spare),
+            named(NamedControl::Sprint, free && playing && stamina > 0),
+            named(NamedControl::Swap, free && playing && has_spare),
         ];
 
         let act = acting(me);
         cells.push(cell(
             Control::Act,
             act.map_or_else(
-                || say(Phrase::ControlName(Control::Act)),
+                || say(Phrase::ControlName(NamedControl::Act)),
                 |prompt| say(Phrase::Prompt(prompt)),
             ),
             playing && act.is_some(),
@@ -165,11 +165,11 @@ impl ControlBar {
                     alive && (building || can_start),
                 )
             }
-            Stage::Camp | Stage::Debrief => named(Control::Build, false),
+            Stage::Camp | Stage::Debrief => named(NamedControl::Build, false),
         });
 
         cells.push(named(
-            Control::Drop,
+            NamedControl::Drop,
             stage == Stage::Expedition && free && has_spare,
         ));
 
@@ -182,7 +182,7 @@ impl ControlBar {
                 true,
             )),
             WirePhase::Debrief { confirmed, .. } => {
-                cells.push(named(Control::Confirm, !confirmed.contains(&me.id)));
+                cells.push(named(NamedControl::Confirm, !confirmed.contains(&me.id)));
             }
             WirePhase::Day { .. } | WirePhase::Night { .. } | WirePhase::Dawn { .. } => {}
         }

@@ -71,4 +71,6 @@ pub use ranges::{RangeRing, range_rings};
 pub use seat::{SEAT_COUNT, Seat};
 pub use session::{Joined, Problem, Session, WelcomeFault};
 pub use start::{Field, Focus, FormKey, JoinRequest, StartForm, TextField};
-pub use text::{Control, Lang, Phrase, RecordColumn, display_width, pad_end, pad_start};
+pub use text::{
+    Control, Lang, NamedControl, Phrase, RecordColumn, display_width, pad_end, pad_start,
+};
