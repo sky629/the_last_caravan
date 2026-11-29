@@ -3,12 +3,12 @@
 //!
 //! 색은 거의 모두 불투명하므로 Bevy가 불투명 단계로 그립니다. 이 단계는 같은 메시와 재질의 개체를 한꺼번에 그리고,
 //! 앞뒤는 깊이 버퍼(개체의 z)로 가립니다. 그래서 개체의 수가 늘어도 그리기 호출은 모양과 색의 가짓수만큼입니다.
-//! 투명한 것은 자리를 비운 플레이어의 몸통(`seats_away`)뿐이고, 플레이어는 네 명 이하라서 비용이 문제가 되지 않습니다.
+//! 캐릭터는 그림(스프라이트)이어서 이 곳의 모양과 재질을 쓰지 않고, 그림에 입히는 색만 `tint_color`가 정합니다.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
-use caravan_client_core::{SEAT_COUNT, ShownEffect, TILE_HEIGHT_PX, TILE_WIDTH_PX};
+use caravan_client_core::{ShownEffect, TILE_HEIGHT_PX, TILE_WIDTH_PX, Tint};
 use caravan_protocol::{WireStructureKind, WireWeaponKind};
 
 use crate::config;
@@ -40,23 +40,8 @@ pub struct Palette {
     pub pile: Handle<ColorMaterial>,
     pub weapons: WeaponPaints,
     pub shadow: Handle<ColorMaterial>,
-    /// 산 플레이어의 몸통입니다. 자리마다 색이 하나이고, 칸의 순서는 `Seat::index`입니다.
-    pub seats: [Handle<ColorMaterial>; SEAT_COUNT],
-    /// 자리를 비운 플레이어의 몸통입니다. 산 플레이어의 색을 투명하게 한 것입니다.
-    pub seats_away: [Handle<ColorMaterial>; SEAT_COUNT],
     /// 내 캐릭터 머리 위의 표시입니다.
     pub me_mark: Handle<ColorMaterial>,
-    pub downed: Handle<ColorMaterial>,
-    pub dead: Handle<ColorMaterial>,
-    pub monster: Handle<ColorMaterial>,
-    pub runner: Handle<ColorMaterial>,
-    pub sapper: Handle<ColorMaterial>,
-    pub scarecrow: Handle<ColorMaterial>,
-    pub boss: Handle<ColorMaterial>,
-    /// 효과에 걸린 몬스터의 몸통입니다. 모든 종류의 몬스터에게 같이 씁니다.
-    pub effects: EffectPaints,
-    pub nose_player: Handle<ColorMaterial>,
-    pub nose_monster: Handle<ColorMaterial>,
     pub bar_back: Handle<ColorMaterial>,
     pub bar_player: Handle<ColorMaterial>,
     pub bar_monster: Handle<ColorMaterial>,
@@ -122,21 +107,18 @@ pub fn tower_color(kind: WireStructureKind) -> Color {
     }
 }
 
-/// 효과에 걸린 몬스터의 몸통 재질입니다. 효과마다 색이 다릅니다.
-pub struct EffectPaints {
-    stun: Handle<ColorMaterial>,
-    slow: Handle<ColorMaterial>,
-    bleed: Handle<ColorMaterial>,
-}
-
-impl EffectPaints {
-    /// `match`가 모든 효과를 다루므로, 보이는 효과를 추가하면 여기서 컴파일 오류가 납니다.
-    pub fn of(&self, effect: ShownEffect) -> &Handle<ColorMaterial> {
-        match effect {
-            ShownEffect::Stun => &self.stun,
-            ShownEffect::Slow => &self.slow,
-            ShownEffect::Bleed => &self.bleed,
-        }
+/// 그림에 입히는 색입니다. 그림의 색을 그대로 쓰는 몬스터는 흰색이고, 흰색은 그림의 색에 곱해도 그림의 색이 그대로입니다.
+/// `match`가 모든 색을 다루므로, 입히는 색을 추가하면 여기서 컴파일 오류가 납니다.
+pub fn tint_color(tint: Tint) -> Color {
+    match tint {
+        Tint::None => Color::WHITE,
+        Tint::Seat(seat) => config::SEATS[seat.index()],
+        Tint::Away(seat) => config::SEATS[seat.index()].with_alpha(config::AWAY_ALPHA),
+        Tint::Downed => config::DOWNED,
+        Tint::Dead => config::DEAD,
+        Tint::Effect(ShownEffect::Stun) => config::EFFECT_STUN,
+        Tint::Effect(ShownEffect::Slow) => config::EFFECT_SLOW,
+        Tint::Effect(ShownEffect::Bleed) => config::EFFECT_BLEED,
     }
 }
 
@@ -171,23 +153,7 @@ pub fn setup_palette(
             rifle: paint(config::WEAPON_RIFLE),
         },
         shadow: paint(config::SHADOW),
-        seats: config::SEATS.map(&mut paint),
-        seats_away: config::SEATS.map(|color| paint(color.with_alpha(config::AWAY_ALPHA))),
         me_mark: paint(config::ME_MARK),
-        downed: paint(config::DOWNED),
-        dead: paint(config::DEAD),
-        monster: paint(config::MONSTER),
-        runner: paint(config::RUNNER),
-        sapper: paint(config::SAPPER),
-        scarecrow: paint(config::SCARECROW),
-        boss: paint(config::BOSS),
-        effects: EffectPaints {
-            stun: paint(config::EFFECT_STUN),
-            slow: paint(config::EFFECT_SLOW),
-            bleed: paint(config::EFFECT_BLEED),
-        },
-        nose_player: paint(config::NOSE_PLAYER),
-        nose_monster: paint(config::NOSE_MONSTER),
         bar_back: paint(config::BAR_BACK),
         bar_player: paint(config::BAR_PLAYER),
         bar_monster: paint(config::BAR_MONSTER),

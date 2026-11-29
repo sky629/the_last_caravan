@@ -42,5 +42,9 @@ web-sys = { workspace = true, features = [
     "Node",
 ] }
 
+# 임시 그림을 다시 그리는 시험(`placeholder_art`)이 PNG 파일을 씁니다.
+[dev-dependencies]
+png = "0.18"
+
 [lints]
 workspace = true

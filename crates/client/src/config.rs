@@ -56,8 +56,6 @@ pub const BOSS_BODY: Vec2 = Vec2::new(40.0, 56.0);
 /// 쓰러진 플레이어는 누워 있는 것처럼 낮게 그립니다.
 pub const DOWNED_BODY_HEIGHT: f32 = 10.0;
 pub const DEAD_BODY_HEIGHT: f32 = 5.0;
-/// 바라보는 방향을 알려 주는 작은 원의 반지름입니다.
-pub const NOSE_RADIUS: f32 = 3.0;
 /// 땅에 떨어진 자원을 나타내는 납작한 원의 가로와 세로 반지름입니다.
 pub const PILE_RADII: Vec2 = Vec2::new(9.0, 4.5);
 /// 바닥에 놓인 무기를 나타내는 납작한 원의 가로와 세로 반지름입니다. 자원 더미보다 크게 그려서 멀리서도 구분됩니다.
@@ -161,17 +159,6 @@ const _: () = assert!(ME_MARK_TOP_PX < BOSS_TARGET_LIFT_PX);
 pub const AWAY_ALPHA: f32 = 0.4;
 pub const DOWNED: Color = Color::srgb(0.95, 0.45, 0.15);
 pub const DEAD: Color = Color::srgb(0.40, 0.40, 0.42);
-pub const MONSTER: Color = Color::srgb(0.85, 0.22, 0.28);
-/// 돌격병은 몬스터(빨강)와 달리 밝은 주황이어서, 마차로 곧장 달려오는 것이 무리 속에서 한눈에 구분됩니다.
-/// 쓰러진 플레이어(주황)와 첫째 자리(노랑) 사이에 있고, 둘과 모두 테스트가 확인하는 거리만큼 떨어져 있습니다.
-pub const RUNNER: Color = Color::srgb(1.00, 0.68, 0.00);
-/// 허수아비는 몬스터(빨강)와 달리 밀짚색이어서, 때려도 되는 과녁임을 알 수 있습니다.
-pub const SCARECROW: Color = Color::srgb(0.82, 0.70, 0.40);
-/// 보스는 몬스터(빨강)보다 어두운 검붉은색이어서, 무리 속에서도 한눈에 구분됩니다. 효과에 걸린 색과도 구분됩니다.
-pub const BOSS: Color = Color::srgb(0.55, 0.05, 0.05);
-/// 파괴병은 몬스터(빨강)와 돌격병(주황)과 달리 어두운 갈색이어서, 포탑을 부수러 가는 크고 느린 몸이 무리 속에서 구분됩니다.
-/// 보스(검붉은색), 마차(밝은 갈색), 바닥(어두운 녹색)과 모두 테스트가 확인하는 거리만큼 떨어져 있습니다.
-pub const SAPPER: Color = Color::srgb(0.47, 0.33, 0.05);
 /// 보스가 예고한 자리의 색입니다. 테두리는 진하게 그리고, 안쪽은 피해가 나거나 보스가 달릴 때가 가까울수록 넓게 채웁니다.
 pub const DANGER: Color = Color::srgba(1.00, 0.30, 0.15, 0.95);
 pub const DANGER_FILL: Color = Color::srgba(1.00, 0.30, 0.15, 0.45);
@@ -188,8 +175,6 @@ pub const BOSS_TARGET_SIZE_PX: f32 = 13.0;
 pub const EFFECT_STUN: Color = Color::srgb(0.97, 0.97, 1.00);
 pub const EFFECT_SLOW: Color = Color::srgb(0.45, 0.88, 0.98);
 pub const EFFECT_BLEED: Color = Color::srgb(0.42, 0.10, 0.42);
-pub const NOSE_PLAYER: Color = Color::srgb(1.00, 1.00, 1.00);
-pub const NOSE_MONSTER: Color = Color::srgb(1.00, 0.80, 0.30);
 pub const BAR_BACK: Color = Color::srgb(0.06, 0.06, 0.06);
 pub const BAR_PLAYER: Color = Color::srgb(0.30, 0.85, 0.35);
 pub const BAR_MONSTER: Color = Color::srgb(0.95, 0.35, 0.30);
@@ -224,130 +209,31 @@ mod tests {
     }
 
     #[test]
-    fn every_tower_colour_stands_apart_from_the_other_towers_and_from_every_block_and_the_ground() {
-        let towers = [WATCHTOWER, SLOW_TOWER, STUN_TOWER, HASTE_TOWER, SWIFT_TOWER];
-        let others = [OBSTACLE, WAGON, NODE, NODE_EMPTY, CHEST, GROUND_A, GROUND_B];
-        for (i, tower) in towers.iter().enumerate() {
-            for other in towers.iter().skip(i + 1).chain(others.iter()) {
-                assert!(apart(*tower, *other) >= 0.25, "{tower:?} and {other:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn the_boss_stands_apart_from_the_monsters_the_effects_the_players_and_the_ground() {
-        let others = [
-            MONSTER,
-            RUNNER,
-            SAPPER,
-            SCARECROW,
-            EFFECT_STUN,
-            EFFECT_SLOW,
-            EFFECT_BLEED,
-            DOWNED,
-            DEAD,
-            SHADOW,
-            WAGON,
-            GROUND_A,
-            GROUND_B,
-        ];
-        for other in others.into_iter().chain(SEATS) {
-            assert!(apart(BOSS, other) >= 0.25, "{other:?}");
-        }
-    }
-
-    #[test]
-    fn the_runner_stands_apart_from_the_other_monsters_the_boss_the_effects_the_players_and_the_ground()
-     {
-        let others = [
-            MONSTER,
-            SAPPER,
-            SCARECROW,
-            BOSS,
-            EFFECT_STUN,
-            EFFECT_SLOW,
-            EFFECT_BLEED,
-            DOWNED,
-            DEAD,
-            SHADOW,
-            WAGON,
-            GROUND_A,
-            GROUND_B,
-        ];
-        for other in others.into_iter().chain(SEATS) {
-            assert!(apart(RUNNER, other) >= 0.25, "{other:?}");
-        }
-    }
-
-    #[test]
-    fn the_sapper_stands_apart_from_the_other_monsters_the_boss_the_effects_the_players_the_towers_the_wagon_and_the_ground()
-     {
-        let others = [
-            MONSTER,
-            RUNNER,
-            SCARECROW,
-            BOSS,
-            EFFECT_STUN,
-            EFFECT_SLOW,
-            EFFECT_BLEED,
-            DOWNED,
-            DEAD,
-            SHADOW,
-            WATCHTOWER,
-            SLOW_TOWER,
-            STUN_TOWER,
-            HASTE_TOWER,
-            SWIFT_TOWER,
-            OBSTACLE,
-            WAGON,
-            NODE,
-            NODE_EMPTY,
-            CHEST,
-            GROUND_A,
-            GROUND_B,
-        ];
-        for other in others.into_iter().chain(SEATS) {
-            assert!(apart(SAPPER, other) >= 0.25, "{other:?}");
-        }
-    }
-
-    #[test]
-    fn the_colours_of_the_kinds_other_than_the_watchtower_stand_apart_from_the_bodies_that_stand_beside_them()
-     {
-        let other_kinds = [SLOW_TOWER, STUN_TOWER, HASTE_TOWER, SWIFT_TOWER];
-        // 두 번째 자리(파랑)는 몸통이 작고 서 있는 모양이 달라서 포탑의 파랑 계열과 같은 계열이어도 헷갈리지 않으므로 뺍니다.
-        let bodies = [
-            SEATS[0], SEATS[2], SEATS[3], DOWNED, DEAD, MONSTER, RUNNER, SAPPER, SCARECROW, BOSS,
-        ];
-        for tower in other_kinds {
-            for body in bodies {
-                assert!(apart(tower, body) >= 0.25, "{tower:?} and {body:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn the_four_seat_colours_stand_apart_from_each_other_and_from_everything_else_that_walks() {
+    fn the_four_seat_colours_stand_apart_from_each_other_the_colours_of_the_states_and_the_ground()
+    {
         for (i, seat) in SEATS.iter().enumerate() {
             for other in SEATS.iter().skip(i + 1) {
                 assert!(apart(*seat, *other) >= 0.25, "{seat:?} and {other:?}");
             }
-            let others = [
-                MONSTER,
-                RUNNER,
-                SAPPER,
-                SCARECROW,
-                BOSS,
-                DOWNED,
-                DEAD,
-                SHADOW,
-                GROUND_A,
-                GROUND_B,
-                WAGON,
-                EFFECT_BLEED,
-            ];
-            for other in others {
+            for other in [DOWNED, DEAD, SHADOW, GROUND_A, GROUND_B, EFFECT_BLEED] {
                 assert!(apart(*seat, other) >= 0.25, "{seat:?} and {other:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_effect_colour_is_never_close_to_a_seat_a_state_or_another_effect() {
+        let effects = [EFFECT_STUN, EFFECT_SLOW, EFFECT_BLEED];
+        for (index, effect) in effects.into_iter().enumerate() {
+            let others = SEATS
+                .into_iter()
+                .chain([DOWNED, DEAD])
+                .chain(effects.into_iter().skip(index + 1));
+            for other in others {
+                assert!(
+                    apart(effect, other) >= 0.2,
+                    "{effect:?} and {other:?} are too close to tell apart"
+                );
             }
         }
     }

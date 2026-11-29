@@ -11,6 +11,7 @@
 // Bevy 시스템은 매개변수가 많고 쿼리 타입이 길어지는 것이 정상입니다.
 #![allow(clippy::too_many_arguments, clippy::type_complexity)]
 
+mod art;
 mod camera;
 mod camp;
 mod characters;
@@ -27,7 +28,10 @@ mod loot;
 mod net;
 mod palette;
 mod parts;
+#[cfg(test)]
+mod placeholder_art;
 mod registry;
+mod sheets;
 mod start;
 mod storage;
 mod supplies;
@@ -85,6 +89,7 @@ fn main() {
             (
                 font::install,
                 palette::setup_palette,
+                art::setup_art,
                 effects::configure_gizmos,
                 hud::setup,
                 camera::setup,

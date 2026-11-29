@@ -317,6 +317,7 @@ mod tests {
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<Mesh>()
             .init_asset::<ColorMaterial>()
+            .init_asset::<Image>()
             .insert_resource(joined_flow())
             .init_resource::<CurrentFrame>()
             .init_resource::<characters::Spawned>()
@@ -324,7 +325,10 @@ mod tests {
             .init_resource::<supplies::SupplyRegistry>()
             .init_resource::<loot::LootRegistry>()
             .init_resource::<camp::StrikeRegistry>()
-            .add_systems(Startup, crate::palette::setup_palette)
+            .add_systems(
+                Startup,
+                (crate::palette::setup_palette, crate::art::setup_art),
+            )
             .add_systems(
                 Update,
                 (
@@ -351,10 +355,11 @@ mod tests {
         app.update();
     }
 
-    /// 화면에 그려진 모양(도형이나 글자)을 가진 개체의 수입니다. 카메라와 HUD는 세지 않습니다.
+    /// 화면에 그려진 모양(도형, 그림, 글자)을 가진 개체의 수입니다. 카메라와 HUD는 세지 않습니다.
     fn drawn(app: &mut App) -> usize {
         let world = app.world_mut();
-        let mut query = world.query_filtered::<Entity, Or<(With<Mesh2d>, With<Text2d>)>>();
+        let mut query =
+            world.query_filtered::<Entity, Or<(With<Mesh2d>, With<Sprite>, With<Text2d>)>>();
         query.iter(world).count()
     }
 
