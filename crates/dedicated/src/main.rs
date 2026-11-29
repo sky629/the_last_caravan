@@ -14,6 +14,10 @@
 //! - `--web-dir DIR`: 같은 포트로 오는 HTTP 요청에 이 폴더(웹 빌드의 출력)의 파일을 내줍니다. 주지 않으면 파일을 내주지 않고, WebSocket 접속만 받습니다.
 //! - `--public-url https://HOST`: 이 서버로 들어오는 공개 주소입니다. `--web-dir`이 필요하고, `http(s)://호스트[:포트]`의 글자만 받습니다.
 //!   내주는 페이지가 이 주소를 알게 되어, 이 컴퓨터의 주소로 연 페이지에서도 초대 링크는 이 주소로 만들어집니다.
+//! - `--client-ip-header NAME`: 상대가 이 컴퓨터의 루프백인 접속은 요청의 `NAME` 머리(예: `cf-connecting-ip`)에 적힌 주소를 상대로 세서, 접속 수와 유지하는 자리의 한도를 주소마다 따로 셉니다.
+//!   이 옵션은 서버가 프록시(터널) 뒤의 루프백에서만 접속을 받을 때 켭니다. 프록시 뒤에서는 모든 접속의 상대 주소가 프록시의 주소(`127.0.0.1`)여서 한도가 모든 사람에게 함께 적용되어,
+//!   한 사람이 접속 16개로 다른 사람의 입장을 막을 수 있기 때문입니다. 프록시가 그 머리를 항상 직접 적어야 하고(손님이 보낸 값을 그대로 넘기면 안 됩니다), 루프백의 다른 프로그램이 이 서버에 접속하지 않아야 합니다.
+//!   그런 프로그램은 머리를 꾸며서 다른 주소인 척할 수 있기 때문입니다. 루프백이 아닌 상대가 보낸 머리는 이 옵션을 켜도 무시하고, 머리가 없거나 주소가 아니거나 둘 이상이면 상대 주소를 그대로 씁니다. 주지 않으면 머리를 읽지 않습니다.
 //! - `--seed 42`: 모든 방의 무작위를 이 씨앗 하나로 정합니다. 씨앗을 주지 않으면 방마다, 서버를 실행할 때마다 다른 씨앗을 씁니다.
 //!   방을 만들 때 출력하는 씨앗을 이 옵션에 주면 같은 상태에서 다시 시작합니다.
 //!
@@ -33,13 +37,13 @@ use caravan_rules::{
     WeaponKind,
 };
 use caravan_server::{GameServer, RandomSource, RoomSeeds};
-use caravan_ws_server::{PublicUrl, WebFiles, WsServer};
+use caravan_ws_server::{ClientIpHeader, PublicUrl, WebFiles, WsServer};
 use report::TickTimer;
 
 const DEFAULT_ADDR: &str = "127.0.0.1:7777";
 /// Tick 사이에도 이 간격으로 접속 방식을 확인합니다. 입장 요청에 답하는 지연의 상한입니다.
 const POLL_INTERVAL: Duration = Duration::from_millis(5);
-const USAGE: &str = "usage: caravan-dedicated [--addr HOST:PORT] [--web-dir DIR [--public-url https://HOST]] [--debug-net] [--stats] [--waves SIZE,SIZE,.../SIZE,...] [--stress] [--seed N]";
+const USAGE: &str = "usage: caravan-dedicated [--addr HOST:PORT] [--web-dir DIR [--public-url https://HOST]] [--client-ip-header NAME] [--debug-net] [--stats] [--waves SIZE,SIZE,.../SIZE,...] [--stress] [--seed N]";
 
 /// 같은 포트로 웹 클라이언트의 파일을 내주는 설정입니다. 공개 주소는 폴더와 함께일 때만 있습니다.
 #[derive(Debug, PartialEq, Eq)]
@@ -53,6 +57,8 @@ struct Options {
     addr: String,
     /// 없으면 파일을 내주지 않습니다.
     web: Option<Web>,
+    /// 프록시(터널) 뒤의 서버가 접속의 상대를 읽는 요청의 머리입니다. 없으면 머리를 읽지 않습니다.
+    client_ip_header: Option<ClientIpHeader>,
     debug_net: bool,
     /// 1초마다 서버의 규모와 Tick 시간을 한 줄로 출력합니다.
     stats: bool,
@@ -67,6 +73,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
     let mut options = Options {
         addr: DEFAULT_ADDR.to_string(),
         web: None,
+        client_ip_header: None,
         debug_net: false,
         stats: false,
         waves: None,
@@ -97,6 +104,20 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
                 None => {
                     return Err(
                         "--public-url needs an address such as https://quiet-river-1234.trycloudflare.com"
+                            .to_string(),
+                    );
+                }
+            },
+            "--client-ip-header" => match rest.next() {
+                Some(value) => {
+                    options.client_ip_header = Some(
+                        ClientIpHeader::parse(value)
+                            .map_err(|err| format!("--client-ip-header: {err}"))?,
+                    );
+                }
+                None => {
+                    return Err(
+                        "--client-ip-header needs a header name such as cf-connecting-ip"
                             .to_string(),
                     );
                 }
@@ -290,9 +311,10 @@ fn main() -> ExitCode {
         },
         None => None,
     };
-    let bound = match files {
-        Some(files) => WsServer::bind_with_files(&options.addr, limits, files),
-        None => WsServer::bind(&options.addr, limits),
+    let bound = match (files, options.client_ip_header.clone()) {
+        (files, Some(header)) => WsServer::bind_behind_proxy(&options.addr, limits, files, header),
+        (Some(files), None) => WsServer::bind_with_files(&options.addr, limits, files),
+        (None, None) => WsServer::bind(&options.addr, limits),
     };
     let ws = match bound {
         Ok(ws) => ws,
@@ -302,6 +324,12 @@ fn main() -> ExitCode {
         }
     };
     eprintln!("listening on ws://{}", ws.local_addr());
+    if let Some(header) = &options.client_ip_header {
+        eprintln!(
+            "counting links from the loopback by the address in the {} header",
+            header.as_str()
+        );
+    }
     if let Some(web) = &options.web {
         eprintln!(
             "serving the web client from {} at http://{}/",
@@ -410,6 +438,7 @@ mod tests {
             Ok(Options {
                 addr: "127.0.0.1:7777".to_string(),
                 web: None,
+                client_ip_header: None,
                 debug_net: false,
                 stats: false,
                 waves: None,
@@ -422,6 +451,7 @@ mod tests {
             Ok(Options {
                 addr: "0.0.0.0:9000".to_string(),
                 web: None,
+                client_ip_header: None,
                 debug_net: true,
                 stats: false,
                 waves: None,
@@ -468,6 +498,25 @@ mod tests {
             &["--web-dir", "web", "--public-url"],
             &["--web-dir", "web", "--public-url", "https://a\"b"],
             &["--web-dir", "web", "--public-url", "https://host/path"],
+        ] {
+            assert!(parse_args(&args(refused)).is_err(), "{refused:?}");
+        }
+    }
+
+    #[test]
+    fn the_client_ip_header_is_off_unless_it_is_given_and_must_be_a_header_name() {
+        assert_eq!(parse_args(&[]).unwrap().client_ip_header, None);
+        let options = parse_args(&args(&["--client-ip-header", "CF-Connecting-IP"])).unwrap();
+        assert_eq!(
+            options.client_ip_header,
+            Some(ClientIpHeader::parse("CF-Connecting-IP").unwrap())
+        );
+
+        for refused in [
+            &["--client-ip-header"][..],
+            &["--client-ip-header", ""],
+            &["--client-ip-header", "a b"],
+            &["--client-ip-header", "cf:ip"],
         ] {
             assert!(parse_args(&args(refused)).is_err(), "{refused:?}");
         }

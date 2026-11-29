@@ -118,7 +118,9 @@ while [ -z "$URL" ]; do
     fi
 done
 
-"$TARGET/release/caravan-dedicated" --addr "127.0.0.1:$PORT" --web-dir "$WEB" --public-url "$URL" >"$OUT/server.log" 2>&1 &
+# 서버는 터널 뒤의 루프백에서만 접속을 받으므로, 터널을 지난 접속은 cloudflared가 적어 주는 cf-connecting-ip 머리의 주소로 셉니다.
+# 이 옵션이 없으면 모든 접속이 127.0.0.1로 보여서, 주소마다의 접속 한도가 모든 사람에게 함께 적용됩니다.
+"$TARGET/release/caravan-dedicated" --addr "127.0.0.1:$PORT" --web-dir "$WEB" --public-url "$URL" --client-ip-header cf-connecting-ip >"$OUT/server.log" 2>&1 &
 SERVER_PID=$!
 
 # 서버가 포트를 잡았다고 알릴 때까지 기다립니다. 다른 프로그램이 그 포트를 먼저 잡았으면 서버가 끝나므로, 링크를 출력하지 않고 끝냅니다.

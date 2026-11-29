@@ -1,6 +1,6 @@
 //! WebSocket으로 `ServerTransport`를 구현합니다. tokio와 tokio-tungstenite는 이 크레이트 안에서만 사용합니다.
 //!
-//! 스레드 두 개가 각자 소유한 것만 씁니다. 그래서 잠금이 없습니다.
+//! 스레드 두 개가 각자 소유한 것만 씁니다. 그래서 두 스레드 사이에는 잠금이 없습니다.
 //!
 //! - 게임 스레드: `WsServer`를 소유하고 `poll`, `send`, `close`를 호출합니다. 접속마다 송신 대기열의 보내는 끝을 가집니다.
 //! - 네트워크 스레드: tokio 실행기 하나가 소켓을 모두 소유합니다. 접속마다 작업(task) 하나가 읽기와 쓰기를 함께 처리합니다.
@@ -15,11 +15,15 @@
 //! `Upgrade: websocket` 머리가 있으면 읽은 바이트를 그대로 tungstenite에 다시 읽혀서 게임 접속으로 받고, 없으면 파일 요청으로 답한 뒤 닫습니다.
 //! 파일 요청은 머리를 읽는 동안만 접속의 자리를 차지하고, 파일을 보내는 동안에는 파일 응답의 자리(`max_file_responses`)를 차지합니다.
 //! `bind`로 만든 서버는 머리를 미리 읽지 않고 모든 접속을 WebSocket으로 받습니다.
+//!
+//! `bind_behind_proxy`로 만든 서버는 프록시(터널) 뒤에 있습니다. 상대가 루프백인 접속은 요청의 머리(`ClientIpHeader`)에 적힌 주소를 상대로 세고(`proxy`),
+//! 그 밖의 상대는 머리를 무시합니다. 접속 자리의 상대별 수는 그 주소를 알 수 있게 되는 때(머리를 읽은 뒤)에 세므로, 접속 자리의 표(`Seats`)를 접속 작업들이 함께 씁니다.
+//! 네트워크 스레드 하나 안의 작업들이 쓰므로 `Mutex`를 쥐는 동안 기다리는 일은 없습니다.
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, Cursor};
-use std::net::SocketAddr;
-use std::sync::Arc;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -38,9 +42,12 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Error, Message};
 
 mod files;
+mod proxy;
 
 use files::Answer;
 pub use files::{PublicUrl, PublicUrlError, WebFiles};
+pub use proxy::{ClientIpHeader, ClientIpHeaderError};
+use proxy::{counted_address, may_be_a_proxy};
 
 /// 접속을 받지 못했을 때(예: 열린 파일이 너무 많음) 다시 시도하기 전에 쉬는 시간입니다.
 /// 쉬지 않으면 같은 오류가 반복되는 동안 네트워크 스레드가 CPU를 모두 씁니다.
@@ -86,7 +93,7 @@ impl WsServer {
     /// 주소를 바로 점유하므로, 이미 사용 중인 주소는 여기서 오류가 됩니다.
     /// `"127.0.0.1:0"`을 넘기면 운영체제가 빈 포트를 고르고, `local_addr`가 그 포트를 알려 줍니다.
     pub fn bind(addr: &str, limits: ServerLimits) -> io::Result<WsServer> {
-        WsServer::start(addr, limits, None)
+        WsServer::start(addr, limits, None, None)
     }
 
     /// `bind`와 같고, 같은 포트로 오는 HTTP 요청(`Upgrade: websocket` 머리가 없는 요청)에 `files`를 내줍니다.
@@ -95,14 +102,30 @@ impl WsServer {
         limits: ServerLimits,
         files: WebFiles,
     ) -> io::Result<WsServer> {
-        let web = Web {
-            files,
-            slots: Semaphore::new(limits.max_file_responses),
-        };
-        WsServer::start(addr, limits, Some(Arc::new(web)))
+        WsServer::start(addr, limits, Some(Web::new(files, &limits)), None)
     }
 
-    fn start(addr: &str, limits: ServerLimits, web: Option<Arc<Web>>) -> io::Result<WsServer> {
+    /// 서버가 프록시(터널) 뒤의 루프백에서만 접속을 받을 때 씁니다. 상대가 루프백인 접속은 요청의 `client_ip_header` 머리에 적힌 주소를 상대로 세고,
+    /// 접속 수의 한도(`max_links_per_ip`)와 게임 서버가 유지하는 자리의 한도(`max_held_seats_per_ip`)가 모두 그 주소를 씁니다.
+    /// 상대가 루프백이 아니면 머리를 무시합니다. 누구나 머리를 꾸밀 수 있기 때문입니다. 머리가 없거나 주소가 아니거나 둘 이상이면 상대 주소를 그대로 씁니다.
+    /// `files`가 있으면 `bind_with_files`처럼 같은 포트로 파일도 내주고, 없으면 `bind`처럼 WebSocket만 받습니다.
+    /// 이 서버는 요청의 머리를 모든 접속에서 읽으므로, 머리가 끝나지 않는 접속은 `handshake_timeout`에 닫습니다.
+    pub fn bind_behind_proxy(
+        addr: &str,
+        limits: ServerLimits,
+        files: Option<WebFiles>,
+        client_ip_header: ClientIpHeader,
+    ) -> io::Result<WsServer> {
+        let web = files.map(|files| Web::new(files, &limits));
+        WsServer::start(addr, limits, web, Some(Arc::new(client_ip_header)))
+    }
+
+    fn start(
+        addr: &str,
+        limits: ServerLimits,
+        web: Option<Arc<Web>>,
+        client_ip: Option<Arc<ClientIpHeader>>,
+    ) -> io::Result<WsServer> {
         let std_listener = std::net::TcpListener::bind(addr)?;
         std_listener.set_nonblocking(true)?;
         let local_addr = std_listener.local_addr()?;
@@ -125,6 +148,7 @@ impl WsServer {
                     inbound_tx,
                     limits,
                     web,
+                    client_ip,
                     shutdown_signal,
                 ));
             })?;
@@ -217,10 +241,10 @@ async fn accept_loop(
     inbound: mpsc::Sender<Inbound>,
     limits: ServerLimits,
     web: Option<Arc<Web>>,
+    client_ip: Option<Arc<ClientIpHeader>>,
     mut shutdown: oneshot::Receiver<()>,
 ) {
-    let mut seats = Seats::new(limits);
-    let (release, mut released) = mpsc::unbounded_channel();
+    let seats = Arc::new(Mutex::new(Seats::new(limits)));
     let mut next_link = 1;
     loop {
         let accepted = tokio::select! {
@@ -237,17 +261,10 @@ async fn accept_loop(
                 continue;
             }
         };
-        while let Ok(key) = released.try_recv() {
-            seats.give_back(key);
-        }
         // 자리가 없으면 `stream`을 버려서 접속을 바로 닫습니다.
-        let key = PeerKey::of(peer.ip());
-        if !seats.take(key) {
+        let behind_a_proxy = client_ip.is_some() && may_be_a_proxy(peer.ip());
+        let Some(seat) = Seat::take(&seats, peer.ip(), behind_a_proxy) else {
             continue;
-        }
-        let seat = Seat {
-            key,
-            release: release.clone(),
         };
         let link = LinkId(next_link);
         next_link += 1;
@@ -258,11 +275,12 @@ async fn accept_loop(
             limits,
             seat,
             web.clone(),
+            client_ip.clone(),
         ));
     }
 }
 
-/// 열려 있는 접속(연결 절차 중인 접속 포함)의 수를 전체와 상대(`PeerKey`)별로 셉니다. accept 반복만 이 값을 소유합니다.
+/// 열려 있는 접속(연결 절차 중인 접속 포함)의 수를 전체와 상대(`PeerKey`)별로 셉니다. 접속 작업과 접속을 받는 반복이 `Seat`으로 함께 씁니다.
 struct Seats {
     total: usize,
     per_key: HashMap<PeerKey, usize>,
@@ -280,19 +298,39 @@ impl Seats {
         }
     }
 
-    /// 전체 자리와 그 열쇠의 자리가 모두 남아 있으면 하나씩 차지하고 `true`를 돌려줍니다.
-    fn take(&mut self, key: PeerKey) -> bool {
-        let used_by_key = self.per_key.get(&key).copied().unwrap_or(0);
-        if self.total >= self.max_links || used_by_key >= self.max_links_per_ip {
+    /// 전체 자리가 남아 있으면 하나를 차지합니다. `key`가 있으면 그 열쇠의 자리도 남아 있어야 하고, 하나를 함께 차지합니다.
+    /// 열쇠가 없는 자리는 `claim`으로 열쇠를 정합니다.
+    fn take(&mut self, key: Option<PeerKey>) -> bool {
+        if self.total >= self.max_links
+            || key.is_some_and(|key| self.used_by(key) >= self.max_links_per_ip)
+        {
             return false;
         }
         self.total += 1;
-        self.per_key.insert(key, used_by_key + 1);
+        if let Some(key) = key {
+            *self.per_key.entry(key).or_insert(0) += 1;
+        }
         true
     }
 
-    fn give_back(&mut self, key: PeerKey) {
+    /// 열쇠가 없는 자리의 열쇠를 정합니다. 그 열쇠의 자리가 남아 있어야 하고, 하나를 차지하면 참을 돌려줍니다.
+    fn claim(&mut self, key: PeerKey) -> bool {
+        if self.used_by(key) >= self.max_links_per_ip {
+            return false;
+        }
+        *self.per_key.entry(key).or_insert(0) += 1;
+        true
+    }
+
+    fn used_by(&self, key: PeerKey) -> usize {
+        self.per_key.get(&key).copied().unwrap_or(0)
+    }
+
+    fn give_back(&mut self, key: Option<PeerKey>) {
         self.total = self.total.saturating_sub(1);
+        let Some(key) = key else {
+            return;
+        };
         if let Some(count) = self.per_key.get_mut(&key) {
             *count -= 1;
             if *count == 0 {
@@ -303,16 +341,52 @@ impl Seats {
 }
 
 /// 접속 하나가 차지한 자리입니다. 접속 작업이 어느 경로로 끝나든(연결 절차의 실패나 시간 초과 포함)
-/// 이 값이 버려지면서 accept 반복에 자리를 돌려줍니다.
+/// 이 값이 버려지면서 자리를 돌려줍니다.
 struct Seat {
-    key: PeerKey,
-    release: mpsc::UnboundedSender<PeerKey>,
+    seats: Arc<Mutex<Seats>>,
+    /// 소켓의 상대 주소입니다.
+    peer: IpAddr,
+    /// 이 접속이 센 상대의 열쇠입니다. 프록시 뒤의 접속은 요청의 머리를 읽어서 `settle`할 때까지 없습니다.
+    key: Option<PeerKey>,
+}
+
+impl Seat {
+    /// 전체 자리를 차지합니다. `behind_a_proxy`가 아니면 상대 주소의 자리도 함께 차지하고, 프록시 뒤의 접속은 머리를 읽은 뒤에 `settle`이 정합니다.
+    fn take(seats: &Arc<Mutex<Seats>>, peer: IpAddr, behind_a_proxy: bool) -> Option<Seat> {
+        let key = (!behind_a_proxy).then(|| PeerKey::of(peer));
+        let taken = lock(seats).take(key);
+        taken.then(|| Seat {
+            seats: Arc::clone(seats),
+            peer,
+            key,
+        })
+    }
+
+    /// 요청의 머리가 알려 준 주소(`forwarded`)로 이 접속의 상대를 정하고 그 열쇠를 돌려줍니다. 그 상대의 자리가 없으면 `None`입니다.
+    /// 상대가 프록시일 수 없는 접속은 이미 상대 주소로 열쇠가 정해져 있고, 머리가 있어도 바뀌지 않습니다.
+    fn settle(&mut self, forwarded: Option<IpAddr>) -> Option<PeerKey> {
+        if let Some(key) = self.key {
+            return Some(key);
+        }
+        let key = PeerKey::of(counted_address(self.peer, forwarded));
+        if lock(&self.seats).claim(key) {
+            self.key = Some(key);
+            Some(key)
+        } else {
+            None
+        }
+    }
 }
 
 impl Drop for Seat {
     fn drop(&mut self) {
-        let _ = self.release.send(self.key);
+        lock(&self.seats).give_back(self.key);
     }
+}
+
+/// 자리의 표를 잠급니다. 표는 짧은 계산 사이에만 잠기므로, 다른 작업이 패닉으로 끝나서 잠금이 오염되었어도 표의 값은 그대로 믿을 수 있습니다.
+fn lock(seats: &Mutex<Seats>) -> std::sync::MutexGuard<'_, Seats> {
+    seats.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// 접속 하나를 처리합니다. 받은 프레임을 해석해서 게임 스레드에 넘기고, 송신 대기열의 메시지를 소켓에 씁니다.
@@ -323,22 +397,31 @@ async fn serve_link(
     link: LinkId,
     inbound: mpsc::Sender<Inbound>,
     limits: ServerLimits,
-    seat: Seat,
+    mut seat: Seat,
     web: Option<Arc<Web>>,
+    client_ip: Option<Arc<ClientIpHeader>>,
 ) {
     let config = WebSocketConfig::default()
         .max_message_size(Some(limits.max_message_bytes))
         .max_frame_size(Some(limits.max_message_bytes));
     // 요청의 머리를 읽는 시간과 WebSocket 연결 절차를 합쳐서 `handshake_timeout` 안에 끝나야 합니다.
     let deadline = Instant::now() + limits.handshake_timeout;
-    let replayed = match tokio::time::timeout_at(deadline, route(stream, web.as_ref())).await {
-        Ok(Some(Routed::Game(replayed))) => replayed,
-        Ok(Some(Routed::File(web, stream, request))) => {
+    let routed =
+        tokio::time::timeout_at(deadline, route(stream, web.as_ref(), client_ip.as_deref()));
+    let Ok(Some((routed, forwarded))) = routed.await else {
+        return;
+    };
+    // 한도에 닿은 상대의 요청은 답하지 않고 닫습니다.
+    let Some(peer_key) = seat.settle(forwarded) else {
+        return;
+    };
+    let replayed = match routed {
+        Routed::Game(replayed) => replayed,
+        Routed::File(web, stream, request) => {
             drop(seat);
             send_file(stream, &request, &web, &limits).await;
             return;
         }
-        _ => return,
     };
     let handshake = tokio_tungstenite::accept_async_with_config(replayed, Some(config));
     let Ok(Ok(mut ws)) = tokio::time::timeout_at(deadline, handshake).await else {
@@ -348,7 +431,7 @@ async fn serve_link(
     if inbound
         .send(Inbound::Opened {
             link,
-            peer: seat.key,
+            peer: peer_key,
             outbox,
         })
         .await
@@ -455,6 +538,15 @@ struct Web {
     slots: Semaphore,
 }
 
+impl Web {
+    fn new(files: WebFiles, limits: &ServerLimits) -> Arc<Web> {
+        Arc::new(Web {
+            files,
+            slots: Semaphore::new(limits.max_file_responses),
+        })
+    }
+}
+
 /// 이미 읽은 요청의 머리를 먼저 돌려주고, 그다음부터는 소켓에서 읽는 스트림입니다.
 /// tungstenite는 접속을 한 바이트도 읽지 않은 것처럼 요청을 처음부터 읽고 검사합니다.
 type Replayed = Join<Chain<Cursor<Vec<u8>>, OwnedReadHalf>, OwnedWriteHalf>;
@@ -475,19 +567,25 @@ struct Request {
 enum Head {
     /// 머리가 아직 끝나지 않았습니다.
     Incomplete,
-    /// 머리를 끝까지 읽었고, `Upgrade: websocket` 머리가 있었는지를 함께 가집니다.
-    Complete(Request, bool),
+    /// 머리를 끝까지 읽었고, `Upgrade: websocket` 머리가 있었는지와 프록시가 알려 준 주소를 함께 가집니다.
+    Complete(Request, bool, Option<IpAddr>),
     /// HTTP 요청이 아니거나 머리 줄의 수가 한도를 넘었습니다.
     Refused,
 }
 
-/// 파일을 내주는 서버(`web`)는 요청의 머리를 읽어서 `Upgrade: websocket` 머리가 없으면 파일 요청으로 돌려줍니다.
-/// 파일을 내주지 않는 서버는 머리를 읽지 않고, 모든 접속을 게임 접속으로 넘깁니다.
+/// 파일을 내주는 서버(`web`)와 프록시 뒤의 서버(`client_ip`)는 요청의 머리를 읽습니다. `Upgrade: websocket` 머리가 있으면 게임 접속이고,
+/// 없으면 파일 요청입니다. 파일을 내주지 않는 서버는 웹소켓이 아닌 요청에 답하지 않고 닫습니다.
+/// 둘 다 아닌 서버는 머리를 읽지 않고, 모든 접속을 게임 접속으로 넘깁니다.
+/// 돌려주는 주소는 `client_ip`의 머리가 알려 준 주소이고, 머리를 읽지 않았거나 머리가 없거나 읽을 수 없으면 `None`입니다.
 /// 읽을 수 없는 요청과 한도를 넘는 머리는 `None`입니다.
-async fn route(mut stream: TcpStream, web: Option<&Arc<Web>>) -> Option<Routed> {
-    let Some(web) = web else {
-        return Some(Routed::Game(replay(Vec::new(), stream)));
-    };
+async fn route(
+    mut stream: TcpStream,
+    web: Option<&Arc<Web>>,
+    client_ip: Option<&ClientIpHeader>,
+) -> Option<(Routed, Option<IpAddr>)> {
+    if web.is_none() && client_ip.is_none() {
+        return Some((Routed::Game(replay(Vec::new(), stream)), None));
+    }
     let mut read = Vec::new();
     loop {
         let mut chunk = [0u8; 2048];
@@ -497,10 +595,12 @@ async fn route(mut stream: TcpStream, web: Option<&Arc<Web>>) -> Option<Routed> 
             return None;
         }
         read.extend_from_slice(&chunk[..n]);
-        match parse_head(&read) {
-            Head::Complete(_, true) => return Some(Routed::Game(replay(read, stream))),
-            Head::Complete(request, false) => {
-                return Some(Routed::File(Arc::clone(web), stream, request));
+        match parse_head(&read, client_ip) {
+            Head::Complete(_, true, forwarded) => {
+                return Some((Routed::Game(replay(read, stream)), forwarded));
+            }
+            Head::Complete(request, false, forwarded) => {
+                return Some((Routed::File(Arc::clone(web?), stream, request), forwarded));
             }
             Head::Incomplete if read.len() < MAX_HEAD_BYTES => {}
             Head::Incomplete | Head::Refused => return None,
@@ -513,7 +613,7 @@ fn replay(read: Vec<u8>, stream: TcpStream) -> Replayed {
     tokio::io::join(Cursor::new(read).chain(reader), writer)
 }
 
-fn parse_head(read: &[u8]) -> Head {
+fn parse_head(read: &[u8], client_ip: Option<&ClientIpHeader>) -> Head {
     let mut lines = [httparse::EMPTY_HEADER; MAX_HEAD_LINES];
     let mut parsed = httparse::Request::new(&mut lines);
     match parsed.parse(read) {
@@ -533,7 +633,8 @@ fn parse_head(read: &[u8]) -> Head {
                 method: method.to_string(),
                 target: target.to_string(),
             };
-            Head::Complete(request, websocket)
+            let forwarded = client_ip.and_then(|header| header.address_in(parsed.headers));
+            Head::Complete(request, websocket, forwarded)
         }
         Ok(httparse::Status::Partial) => Head::Incomplete,
         Err(_) => Head::Refused,
