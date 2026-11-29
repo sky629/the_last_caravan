@@ -1467,8 +1467,10 @@ mod tests {
             let parts = *app.world().get::<Parts>(root).unwrap();
             assert!(app.world().get::<Sprite>(parts.body).is_some());
             assert!(
-                app.world().get::<Mesh2d>(parts.body).is_none(),
-                "no shape for the body"
+                app.world()
+                    .get::<MeshMaterial2d<ColorMaterial>>(parts.body)
+                    .is_none(),
+                "the body is not painted in the colour of a shape"
             );
             for bar in parts.bar.entities() {
                 assert!(

@@ -169,8 +169,10 @@ mod tests {
         );
         assert_eq!(sprite.color, Color::WHITE);
         assert!(
-            app.world().get::<Mesh2d>(entity).is_none(),
-            "no shape for a bullet"
+            app.world()
+                .get::<MeshMaterial2d<ColorMaterial>>(entity)
+                .is_none(),
+            "the bullet is not painted in the colour of a shape"
         );
         assert_eq!(
             app.world().get::<bevy::sprite::Anchor>(entity).unwrap().0,

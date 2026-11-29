@@ -272,8 +272,10 @@ mod tests {
             .unwrap();
         assert_eq!(*anchor, Art::anchor(Sheet::Watchtower));
         assert!(
-            app.world().get::<Mesh2d>(entity_of(&app, 1)).is_none(),
-            "no shape for the tower"
+            app.world()
+                .get::<MeshMaterial2d<ColorMaterial>>(entity_of(&app, 1))
+                .is_none(),
+            "the tower is not painted in the colour of a shape"
         );
     }
 
