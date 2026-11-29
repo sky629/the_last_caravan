@@ -33,6 +33,8 @@ mod storage;
 mod supplies;
 #[cfg(test)]
 mod testing;
+#[cfg(test)]
+mod timing;
 mod towers;
 mod view;
 mod web_ime;
