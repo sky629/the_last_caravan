@@ -306,7 +306,7 @@ pub fn setup_art(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::placeholder_art::png_bytes;
+    use crate::testing::png_bytes;
 
     fn art() -> Art {
         Art {

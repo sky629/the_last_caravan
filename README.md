@@ -452,7 +452,7 @@ trunk serve
 
 `crates/client/src/art.rs`의 테스트가 이 절차를 확인합니다. `a_file_drawn_to_the_same_spec_replaces_a_picture_and_nothing_else_moves`는 몬스터의 파일을 같은 크기의 다른 그림으로 바꾸면 그림판의 그 자리의 점이 새 그림의 점이 되고 다른 그림의 자리와 점은 그대로인 것을, `a_picture_of_another_size_than_the_spec_is_refused`와 `a_tinted_picture_with_a_coloured_pixel_is_refused_at_that_pixel`은 규격에 맞지 않는 파일이 파일의 이름과 함께 거절되는 것을 확인합니다. `every_cell_of_the_atlas_holds_the_pixels_of_the_file_it_comes_from`은 모든 칸이 파일의 칸과 점 하나하나 같은 것을 확인합니다.
 
-**임시 그림:** 지금 `crates/client/assets/sprites/`의 파일은 이 저장소에서 코드로 그린 임시 그림이고, 내려받은 그림이 아닙니다. 그리는 코드(`crates/client/src/placeholder_art/`)는 시험할 때만 컴파일되고, 크기는 규격(`sheets.rs`)에서 색은 `config.rs`와 `placeholder_art/colors.rs`에서 가져옵니다. 설치하는 것이 없고, 다음 명령이 파일을 다시 그립니다. 진짜 그림으로 모든 파일을 바꾸면 `placeholder_art/`와 `main.rs`의 `mod placeholder_art;`와 `png` 개발 의존(`crates/client/Cargo.toml`)을 지웁니다.
+**임시 그림:** 지금 `crates/client/assets/sprites/`의 파일은 이 저장소에서 코드로 그린 임시 그림이고, 내려받은 그림이 아닙니다. 그리는 코드(`crates/client/src/placeholder_art/`)는 시험할 때만 컴파일되고, 크기는 규격(`sheets.rs`)에서 색은 `config.rs`와 `placeholder_art/colors.rs`에서 가져옵니다. 설치하는 것이 없고, 다음 명령이 파일을 다시 그립니다. 진짜 그림으로 모든 파일을 바꾸면 `placeholder_art/`와 `main.rs`의 `mod placeholder_art;`를 지웁니다. `png` 개발 의존(`crates/client/Cargo.toml`)은 지우지 않습니다. `art.rs`의 시험이 `testing.rs`의 `png_bytes`로 PNG 파일의 내용을 만들기 때문입니다. `config.rs`와 `palette.rs`의 포탑 색의 주석에서 `placeholder_art`를 말한 부분은 함께 고칩니다.
 
 ```sh
 cargo test -p caravan_client --locked --bin caravan-client redraw_the_placeholder_sheets -- --ignored

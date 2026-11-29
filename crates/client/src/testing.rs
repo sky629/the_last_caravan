@@ -1,4 +1,4 @@
-//! Bevy 시스템 테스트가 함께 쓰는 도구입니다. 화면과 GPU 없이 입장을 마친 화면 흐름을 만듭니다.
+//! Bevy 시스템 테스트가 함께 쓰는 도구입니다. 화면과 GPU 없이 입장을 마친 화면 흐름을 만들고, PNG 파일의 내용을 만듭니다.
 
 use caravan_client_core::{Flow, Frame, Lang, LaunchOptions, Memory, PlayerView};
 use std::cell::RefCell;
@@ -70,6 +70,21 @@ pub fn joined_flow_with(adjust: impl FnOnce(&mut Welcome)) -> ClientFlow {
     flow.on_event(ClientEvent::Connected);
     flow.on_event(ClientEvent::Message(ServerMsg::Welcome(Box::new(welcome))));
     ClientFlow(flow)
+}
+
+/// 점마다 빨강, 초록, 파랑, 투명도 8비트씩의 PNG 파일의 내용입니다.
+pub fn png_bytes(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_compression(png::Compression::High);
+    let mut writer = encoder.write_header().expect("a PNG header is written");
+    writer
+        .write_image_data(rgba)
+        .expect("the pixels are written");
+    writer.finish().expect("the PNG is finished");
+    bytes
 }
 
 /// 서버가 보낸 명단이 도착한 것으로 합니다. 각 항목은 (플레이어 번호, 이름)이고, 모두 자리에 있습니다.

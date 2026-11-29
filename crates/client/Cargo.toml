@@ -42,7 +42,7 @@ web-sys = { workspace = true, features = [
     "Node",
 ] }
 
-# 임시 그림을 다시 그리는 시험(`placeholder_art`)이 PNG 파일을 씁니다.
+# 시험이 PNG 파일의 내용을 만듭니다(`testing.rs`의 `png_bytes`와 `art.rs`의 시험).
 [dev-dependencies]
 png = "0.18"
 

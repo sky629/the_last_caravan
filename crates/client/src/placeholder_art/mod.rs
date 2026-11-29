@@ -15,6 +15,7 @@ use std::path::Path;
 use canvas::Canvas;
 
 use crate::sheets::Sheet;
+use crate::testing::png_bytes;
 
 /// 그림 `sheet`의 파일 전체를 그립니다. 칸마다 그려서 규격의 자리에 붙입니다.
 pub fn sheet_picture(sheet: Sheet) -> Canvas {
@@ -37,21 +38,6 @@ pub fn sheet_picture(sheet: Sheet) -> Canvas {
         }
     }
     picture
-}
-
-/// 점마다 빨강, 초록, 파랑, 투명도 8비트씩의 PNG 파일의 내용입니다.
-pub fn png_bytes(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    let mut encoder = png::Encoder::new(&mut bytes, width, height);
-    encoder.set_color(png::ColorType::Rgba);
-    encoder.set_depth(png::BitDepth::Eight);
-    encoder.set_compression(png::Compression::High);
-    let mut writer = encoder.write_header().expect("a PNG header is written");
-    writer
-        .write_image_data(rgba)
-        .expect("the pixels are written");
-    writer.finish().expect("the PNG is finished");
-    bytes
 }
 
 fn write_png(path: &Path, width: u32, height: u32, rgba: &[u8]) {
