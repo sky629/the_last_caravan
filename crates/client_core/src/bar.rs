@@ -567,7 +567,7 @@ mod tests {
     }
 
     #[test]
-    fn a_downed_or_dead_player_has_only_the_weapon_cells_lit_as_they_were() {
+    fn a_downed_or_dead_player_still_has_the_weapon_cells_lit_and_every_key_dark() {
         for life in [
             WireLife::Downed {
                 bleed_secs_left: 10.0,
@@ -657,7 +657,7 @@ mod tests {
     }
 
     #[test]
-    fn the_drop_key_is_lit_under_the_same_condition_as_the_old_drop_hint() {
+    fn the_drop_key_is_lit_in_the_expedition_for_a_free_player_with_a_second_weapon() {
         // 원정 중에, 살아 있고, 하고 있는 일이 없고, 두 칸에 모두 무기가 있을 때만 버려집니다.
         let on_expedition = [
             night(),
