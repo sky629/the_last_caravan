@@ -9,28 +9,23 @@ use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use caravan_client_core::{ShownEffect, TILE_HEIGHT_PX, TILE_WIDTH_PX, Tint};
-use caravan_protocol::{WireStructureKind, WireWeaponKind};
+use caravan_protocol::WireStructureKind;
 
 use crate::config;
 
 #[derive(Resource)]
 pub struct Palette {
-    /// 반지름 1인 원과 한 변이 1인 정사각형입니다. `Transform`의 크기로 늘려서 씁니다.
-    pub circle: Handle<Mesh>,
+    /// 한 변이 1인 정사각형입니다. `Transform`의 크기로 늘려서 씁니다.
     pub square: Handle<Mesh>,
     /// 너비와 높이가 1이고 끝이 아래를 향한 삼각형입니다. 가운데가 원점입니다.
     pub triangle: Handle<Mesh>,
     pub obstacle_block: Handle<Mesh>,
     pub wagon_block: Handle<Mesh>,
-    pub chest_block: Handle<Mesh>,
-    pub rack_block: Handle<Mesh>,
 
     /// 지면 메시의 꼭짓점 색이 그대로 보이게 하는 흰색 재질입니다.
     pub ground: Handle<ColorMaterial>,
     pub obstacle: Handle<ColorMaterial>,
     pub wagon: Handle<ColorMaterial>,
-    pub chest: Handle<ColorMaterial>,
-    pub weapons: WeaponPaints,
     pub shadow: Handle<ColorMaterial>,
     /// 내 캐릭터 머리 위의 표시입니다.
     pub me_mark: Handle<ColorMaterial>,
@@ -40,30 +35,6 @@ pub struct Palette {
     pub bar_tower: Handle<ColorMaterial>,
     pub bar_site: Handle<ColorMaterial>,
     pub bar_node: Handle<ColorMaterial>,
-}
-
-/// 바닥에 놓인 무기의 재질입니다. 무기마다 색이 다릅니다.
-pub struct WeaponPaints {
-    sword: Handle<ColorMaterial>,
-    bow: Handle<ColorMaterial>,
-    greatsword: Handle<ColorMaterial>,
-    spear: Handle<ColorMaterial>,
-    crossbow: Handle<ColorMaterial>,
-    rifle: Handle<ColorMaterial>,
-}
-
-impl WeaponPaints {
-    /// `match`가 모든 무기를 다루므로, 무기를 추가하면 여기서 컴파일 오류가 납니다.
-    pub fn of(&self, kind: WireWeaponKind) -> Handle<ColorMaterial> {
-        match kind {
-            WireWeaponKind::Sword => self.sword.clone(),
-            WireWeaponKind::Bow => self.bow.clone(),
-            WireWeaponKind::Greatsword => self.greatsword.clone(),
-            WireWeaponKind::Spear => self.spear.clone(),
-            WireWeaponKind::Crossbow => self.crossbow.clone(),
-            WireWeaponKind::Rifle => self.rifle.clone(),
-        }
-    }
 }
 
 /// 포탑의 색입니다. 범위의 원은 이 색을 옅게 해서 그리고, 임시 그림(`placeholder_art`)의 포탑도 이 색입니다. `match`가 모든 종류를 다룹니다.
@@ -103,15 +74,6 @@ pub fn setup_palette(
         ground: paint(Color::WHITE),
         obstacle: paint(config::OBSTACLE),
         wagon: paint(config::WAGON),
-        chest: paint(config::CHEST),
-        weapons: WeaponPaints {
-            sword: paint(config::WEAPON_SWORD),
-            bow: paint(config::WEAPON_BOW),
-            greatsword: paint(config::WEAPON_GREATSWORD),
-            spear: paint(config::WEAPON_SPEAR),
-            crossbow: paint(config::WEAPON_CROSSBOW),
-            rifle: paint(config::WEAPON_RIFLE),
-        },
         shadow: paint(config::SHADOW),
         me_mark: paint(config::ME_MARK),
         bar_back: paint(config::BAR_BACK),
@@ -121,7 +83,6 @@ pub fn setup_palette(
         bar_site: paint(config::BAR_SITE),
         bar_node: paint(config::BAR_NODE),
 
-        circle: meshes.add(Circle::new(1.0)),
         square: meshes.add(Rectangle::new(1.0, 1.0)),
         triangle: meshes.add(Triangle2d::new(
             Vec2::new(-0.5, 0.5),
@@ -130,8 +91,6 @@ pub fn setup_palette(
         )),
         obstacle_block: meshes.add(block_mesh(config::OBSTACLE_HEIGHT)),
         wagon_block: meshes.add(block_mesh(config::WAGON_HEIGHT)),
-        chest_block: meshes.add(block_mesh(config::CHEST_HEIGHT)),
-        rack_block: meshes.add(block_mesh(config::RACK_HEIGHT)),
     };
     commands.insert_resource(palette);
 }

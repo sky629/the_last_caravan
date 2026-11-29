@@ -1,22 +1,23 @@
-//! 무기 상자, 바닥에 놓인 무기, 야영지의 무기 진열대를 화면의 도형으로 만들고 갱신합니다.
+//! 무기 상자, 바닥에 놓인 무기, 야영지의 무기 진열대를 화면의 그림으로 만들고 갱신합니다.
 //!
 //! 스냅샷의 번호 목록과 Bevy 개체를 맞춥니다(포탑, 채집 지점과 같은 방식입니다).
-//! 상자는 타일 하나 위에 서 있는 황금색 상자입니다. 움직이지 않고 열면 사라지므로 만들 때 한 번만 놓습니다.
+//! 상자는 타일 하나 위에 서 있는 상자의 그림입니다. 움직이지 않고 열면 사라지므로 만들 때 한 번만 놓습니다.
 //! 상자 안의 무기는 스냅샷에 없으므로 화면에도 나타나지 않습니다.
-//! 바닥의 무기는 무기마다 색이 다른 납작한 원이고 위에 이름이 떠 있습니다. 다른 플레이어가 줍고 맞바꾸면 번호와 자리는 그대로이고 무기만 바뀌므로,
-//! 개체를 새로 만들지 않고 색과 이름을 바꿉니다. 이름의 글자는 지금 언어로 프레임마다 맞춥니다(`name_weapons`).
-//! 진열대는 무기마다 색이 다른 상자이고 위에 무기의 이름이 떠 있습니다. 위치와 무기는 입장 안내에 있고, 야영지의 스냅샷일 때만 보입니다.
+//! 바닥의 무기는 무기 종류의 그림이고 위에 이름이 떠 있습니다. 다른 플레이어가 줍고 맞바꾸면 번호와 자리는 그대로이고 무기만 바뀌므로,
+//! 개체를 새로 만들지 않고 그림의 행과 이름을 바꿉니다. 이름의 글자는 지금 언어로 프레임마다 맞춥니다(`name_weapons`).
+//! 진열대는 무기 종류의 그림이고 위에 무기의 이름이 떠 있습니다. 위치와 무기는 입장 안내에 있고, 야영지의 스냅샷일 때만 보입니다.
 //! 집어도 진열은 그대로이므로 개체를 만들 때 한 번만 놓습니다.
 
 use bevy::prelude::*;
 use caravan_client_core::Phrase;
 use caravan_protocol::{WirePhase, WireWeaponKind};
 
+use crate::art::Art;
 use crate::config;
 use crate::convert;
 use crate::net::{ClientFlow, CurrentFrame};
-use crate::palette::Palette;
 use crate::registry::Registry;
+use crate::sheets::{Sheet, weapon_row};
 use crate::view::Scene;
 
 #[derive(Resource, Default)]
@@ -34,12 +35,12 @@ pub struct ChestView;
 #[derive(Component)]
 pub struct RackView;
 
-/// 바닥에 놓인 무기의 개체입니다. 지금 어떤 무기로 그리고 있는지와, 색을 가진 원과 이름을 띄운 글자를 기억합니다.
-/// 원은 납작하게 늘려서 그리므로 글자와 같은 개체에 둘 수 없어서, 둘 다 이 개체의 자식입니다.
+/// 바닥에 놓인 무기의 개체입니다. 지금 어떤 무기로 그리고 있는지와, 무기의 그림과 이름을 띄운 글자를 기억합니다.
+/// 그림과 글자는 이 개체의 자식이고, 이름이 그림보다 앞에 그려집니다.
 #[derive(Component)]
 pub struct GroundWeaponView {
     kind: WireWeaponKind,
-    disc: Entity,
+    picture: Entity,
     label: Entity,
 }
 
@@ -61,7 +62,7 @@ pub fn name_weapons(flow: Res<ClientFlow>, mut labels: Query<(&WeaponLabel, &mut
 /// 스냅샷의 무기 상자에 맞게 상자를 만들고 지웁니다. 낮이 끝나거나 상자를 열면 스냅샷에서 사라져서 지워집니다.
 pub fn sync_chests(
     frame: Res<CurrentFrame>,
-    palette: Res<Palette>,
+    art: Res<Art>,
     mut loot: ResMut<LootRegistry>,
     mut commands: Commands,
 ) {
@@ -73,10 +74,11 @@ pub fn sync_chests(
         if loot.chests.find(chest.id).is_some() {
             continue;
         }
+        let (sprite, anchor) = art.sprite(Sheet::Chest, 0, 0, false, Color::WHITE);
         let entity = commands
             .spawn((
-                Mesh2d(palette.chest_block.clone()),
-                MeshMaterial2d(palette.chest.clone()),
+                sprite,
+                anchor,
                 Transform::from_translation(convert::placement(chest.tile.to_tile().center())),
                 ChestView,
             ))
@@ -100,7 +102,7 @@ fn rack_label_lift(index: usize) -> f32 {
 pub fn sync_racks(
     frame: Res<CurrentFrame>,
     scene: Res<Scene>,
-    palette: Res<Palette>,
+    art: Res<Art>,
     mut loot: ResMut<LootRegistry>,
     mut commands: Commands,
 ) {
@@ -126,10 +128,12 @@ pub fn sync_racks(
                     Transform::from_xyz(0.0, rack_label_lift(index), config::RACK_LABEL_Z_LIFT),
                 ))
                 .id();
+            let (sprite, anchor) =
+                art.sprite(Sheet::Rack, weapon_row(rack.kind), 0, false, Color::WHITE);
             let entity = commands
                 .spawn((
-                    Mesh2d(palette.rack_block.clone()),
-                    MeshMaterial2d(palette.weapons.of(rack.kind)),
+                    sprite,
+                    anchor,
                     Transform::from_translation(convert::placement(rack.pos.to_tiles())),
                     RackView,
                 ))
@@ -141,14 +145,14 @@ pub fn sync_racks(
     loot.racks.despawn_unseen(&mut commands);
 }
 
-/// 스냅샷의 바닥에 놓인 무기에 맞게 원을 만들고 지우고, 무기가 바뀌었으면 색과 이름을 바꿉니다.
+/// 스냅샷의 바닥에 놓인 무기에 맞게 그림을 만들고 지우고, 무기가 바뀌었으면 그림의 행과 이름을 바꿉니다.
 pub fn sync_ground_weapons(
     frame: Res<CurrentFrame>,
-    palette: Res<Palette>,
+    art: Res<Art>,
     mut loot: ResMut<LootRegistry>,
     mut commands: Commands,
     mut views: Query<&mut GroundWeaponView>,
-    mut discs: Query<&mut MeshMaterial2d<ColorMaterial>>,
+    mut sprites: Query<&mut Sprite>,
     mut labels: Query<&mut WeaponLabel>,
 ) {
     let Some(frame) = &frame.0 else {
@@ -165,21 +169,22 @@ pub fn sync_ground_weapons(
                     continue;
                 }
                 view.kind = weapon.kind;
-                if let Ok(mut material) = discs.get_mut(view.disc) {
-                    material.0 = palette.weapons.of(weapon.kind);
+                if let Ok(mut sprite) = sprites.get_mut(view.picture) {
+                    sprite.rect = Some(art.rect(Sheet::Weapon, weapon_row(weapon.kind), 0, false));
                 }
                 if let Ok(mut label) = labels.get_mut(view.label) {
                     label.0 = weapon.kind;
                 }
             }
             None => {
-                let disc = commands
-                    .spawn((
-                        Mesh2d(palette.circle.clone()),
-                        MeshMaterial2d(palette.weapons.of(weapon.kind)),
-                        Transform::from_scale(config::GROUND_WEAPON_RADII.extend(1.0)),
-                    ))
-                    .id();
+                let (sprite, anchor) = art.sprite(
+                    Sheet::Weapon,
+                    weapon_row(weapon.kind),
+                    0,
+                    false,
+                    Color::WHITE,
+                );
+                let picture = commands.spawn((sprite, anchor)).id();
                 let label = commands
                     .spawn((
                         Text2d::new(""),
@@ -202,11 +207,11 @@ pub fn sync_ground_weapons(
                         Visibility::default(),
                         GroundWeaponView {
                             kind: weapon.kind,
-                            disc,
+                            picture,
                             label,
                         },
                     ))
-                    .add_children(&[disc, label])
+                    .add_children(&[picture, label])
                     .id();
                 loot.weapons.insert(&mut commands, weapon.id, entity);
             }
@@ -218,6 +223,7 @@ pub fn sync_ground_weapons(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::art::Located;
     use crate::testing::joined_flow;
     use crate::view::{self, Scene};
     use caravan_client_core::Frame;
@@ -229,10 +235,14 @@ mod tests {
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<Mesh>()
             .init_asset::<ColorMaterial>()
+            .init_asset::<Image>()
             .insert_resource(joined_flow())
             .init_resource::<CurrentFrame>()
             .init_resource::<LootRegistry>()
-            .add_systems(Startup, crate::palette::setup_palette)
+            .add_systems(
+                Startup,
+                (crate::palette::setup_palette, crate::art::setup_art),
+            )
             .add_systems(
                 Update,
                 (
@@ -295,8 +305,27 @@ mod tests {
         world.query::<&T>().iter(world).count()
     }
 
+    /// 개체 `entity`의 그림이 그림판의 어느 그림의 어느 행과 칸을 보이는지입니다.
+    fn shown(app: &App, entity: Entity) -> Located {
+        let sprite = app.world().get::<Sprite>(entity).unwrap();
+        app.world()
+            .resource::<Art>()
+            .locate(sprite)
+            .expect("the entity shows a cell of the atlas")
+    }
+
+    fn weapon_picture(app: &App, id: u32) -> Entity {
+        let entity = app
+            .world()
+            .resource::<LootRegistry>()
+            .weapons
+            .entity_of(id)
+            .unwrap();
+        app.world().get::<GroundWeaponView>(entity).unwrap().picture
+    }
+
     #[test]
-    fn a_weapon_on_the_ground_shows_its_name_and_its_own_color() {
+    fn a_weapon_on_the_ground_shows_its_name_and_the_picture_of_its_own_kind() {
         let mut app = app();
         show(
             &mut app,
@@ -308,11 +337,17 @@ mod tests {
         );
 
         assert_eq!(count::<GroundWeaponView>(&mut app), 2);
-        let palette = app.world().resource::<Palette>();
-        assert_ne!(
-            palette.weapons.of(WireWeaponKind::Spear),
-            palette.weapons.of(WireWeaponKind::Greatsword)
+        let spear = shown(&app, weapon_picture(&app, 1));
+        let greatsword = shown(&app, weapon_picture(&app, 2));
+        assert_eq!(
+            (spear.sheet, spear.row),
+            (Sheet::Weapon, weapon_row(WireWeaponKind::Spear))
         );
+        assert_eq!(
+            (greatsword.sheet, greatsword.row),
+            (Sheet::Weapon, weapon_row(WireWeaponKind::Greatsword))
+        );
+        assert_ne!(spear.row, greatsword.row);
         let world = app.world_mut();
         let mut names: Vec<String> = world
             .query::<&Text2d>()
@@ -324,7 +359,7 @@ mod tests {
     }
 
     #[test]
-    fn a_swap_changes_the_color_and_the_name_and_keeps_the_entity() {
+    fn a_swap_changes_the_picture_and_the_name_and_keeps_the_entity() {
         let mut app = app();
         show(&mut app, Vec::new(), vec![lying(1, WireWeaponKind::Spear)]);
         let kept = app
@@ -342,19 +377,8 @@ mod tests {
         );
         let view = app.world().get::<GroundWeaponView>(kept).unwrap();
         assert_eq!(view.kind, WireWeaponKind::Bow);
-        let (disc, label) = (view.disc, view.label);
-        let bow_color = app
-            .world()
-            .resource::<Palette>()
-            .weapons
-            .of(WireWeaponKind::Bow);
-        assert_eq!(
-            app.world()
-                .get::<MeshMaterial2d<ColorMaterial>>(disc)
-                .unwrap()
-                .0,
-            bow_color
-        );
+        let (picture, label) = (view.picture, view.label);
+        assert_eq!(shown(&app, picture).row, weapon_row(WireWeaponKind::Bow));
         assert_eq!(app.world().get::<Text2d>(label).unwrap().0, "BOW");
     }
 
@@ -444,6 +468,15 @@ mod tests {
         assert!(spots[0].distance(expected(17, 32)) < 1e-3);
         assert!(spots[1].distance(expected(47, 32)) < 1e-3);
 
+        let world = app.world_mut();
+        let mut pictures = world.query_filtered::<&Sprite, With<ChestView>>();
+        assert!(
+            pictures
+                .iter(world)
+                .all(|sprite| { sprite.color == Color::WHITE && sprite.custom_size.is_none() }),
+            "a chest keeps the colours of its picture and is not scaled"
+        );
+
         show(&mut app, vec![chest(2, 17, 32)], Vec::new());
         assert_eq!(count::<ChestView>(&mut app), 1, "one chest was opened");
 
@@ -527,6 +560,32 @@ mod tests {
         show(&mut app, Vec::new(), Vec::new());
         assert_eq!(count::<RackView>(&mut app), 0, "the expedition started");
         assert_eq!(count::<Text2d>(&mut app), 0, "and the names went with them");
+    }
+
+    #[test]
+    fn every_rack_is_drawn_from_the_row_of_its_own_weapon() {
+        let mut app = app();
+        show_in(&mut app, camp(), Vec::new(), Vec::new());
+
+        let racks: Vec<_> = app.world().resource::<Scene>().racks.clone();
+        assert_eq!(racks.len(), caravan_rules::WeaponKind::ALL.len());
+        for (index, rack) in racks.iter().enumerate() {
+            let entity = app
+                .world()
+                .resource::<LootRegistry>()
+                .racks
+                .entity_of(index as u32 + 1)
+                .unwrap();
+            let picture = shown(&app, entity);
+            assert_eq!(
+                (picture.sheet, picture.row),
+                (Sheet::Rack, weapon_row(rack.kind)),
+                "rack {index}"
+            );
+        }
+        let rows: std::collections::HashSet<usize> =
+            racks.iter().map(|rack| weapon_row(rack.kind)).collect();
+        assert_eq!(rows.len(), racks.len(), "each weapon has its own row");
     }
 
     #[test]

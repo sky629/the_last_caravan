@@ -401,6 +401,19 @@ pub const WEAPON_ORDER: [caravan_protocol::WireWeaponKind; 6] = {
     ]
 };
 
+/// 무기 종류의 행입니다. `match`가 모든 종류를 다루므로, 무기를 추가하면 여기서 컴파일 오류가 납니다.
+pub fn weapon_row(kind: caravan_protocol::WireWeaponKind) -> usize {
+    use caravan_protocol::WireWeaponKind as Kind;
+    match kind {
+        Kind::Sword => 0,
+        Kind::Bow => 1,
+        Kind::Greatsword => 2,
+        Kind::Spear => 3,
+        Kind::Crossbow => 4,
+        Kind::Rifle => 5,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -527,6 +540,29 @@ mod tests {
         assert_eq!(WAGON.check(size, &opaque(size, [250, 10, 10, 255])), Ok(()));
         let size = GRUNT.size();
         assert_eq!(GRUNT.check(size, &opaque(size, [250, 10, 10, 255])), Ok(()));
+    }
+
+    #[test]
+    fn the_row_of_a_weapon_is_its_place_in_the_order_the_sheets_are_drawn_in() {
+        for (index, kind) in WEAPON_ORDER.into_iter().enumerate() {
+            assert_eq!(weapon_row(kind), index);
+        }
+        assert_eq!(WEAPON_ORDER.len(), WEAPON_ROWS.len());
+    }
+
+    #[test]
+    fn every_kind_of_tower_has_its_own_sheet() {
+        use caravan_protocol::WireStructureKind as Kind;
+        let sheets = [
+            (Kind::Watchtower, Sheet::Watchtower),
+            (Kind::SlowTower, Sheet::SlowTower),
+            (Kind::StunTower, Sheet::StunTower),
+            (Kind::HasteTower, Sheet::HasteTower),
+            (Kind::SwiftTower, Sheet::SwiftTower),
+        ];
+        for (kind, sheet) in sheets {
+            assert_eq!(Sheet::of_tower(kind), sheet);
+        }
     }
 
     #[test]

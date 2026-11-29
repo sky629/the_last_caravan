@@ -56,8 +56,6 @@ pub const BOSS_BODY: Vec2 = Vec2::new(40.0, 56.0);
 /// 쓰러진 플레이어는 누워 있는 것처럼 낮게 그립니다.
 pub const DOWNED_BODY_HEIGHT: f32 = 10.0;
 pub const DEAD_BODY_HEIGHT: f32 = 5.0;
-/// 바닥에 놓인 무기를 나타내는 납작한 원의 가로와 세로 반지름입니다. 자원 더미보다 크게 그려서 멀리서도 구분됩니다.
-pub const GROUND_WEAPON_RADII: Vec2 = Vec2::new(13.0, 6.5);
 /// 진열대 위에 진열된 무기의 이름이 떠 있는 높이(픽셀)입니다. 글자 크기와 색은 바닥의 무기와 같습니다.
 pub const RACK_LABEL_LIFT: f32 = RACK_HEIGHT + 14.0;
 /// 진열대는 1.2타일 간격이라 이름이 서로 닿으므로, 번호가 홀수인 진열대는 이름을 위가 아니라 아래(진열대의 바닥 중심에서 이만큼 아래)에 둡니다.
@@ -116,15 +114,6 @@ pub const SWIFT_TOWER: Color = Color::srgb(0.65, 0.92, 0.30);
 /// 범위형 포탑의 범위를 그리는 원의 불투명도입니다. 건설 미리 보기의 원은 조금 더 진합니다.
 pub const RANGE_ALPHA: f32 = 0.30;
 pub const PREVIEW_RANGE_ALPHA: f32 = 0.65;
-/// 무기 상자입니다. 채집 지점(청록)과 포탑(파랑, 하늘색, 흰색, 장미색, 연두색)과 구분되는 황금색입니다.
-pub const CHEST: Color = Color::srgb(0.86, 0.64, 0.16);
-/// 바닥에 놓인 무기의 색입니다. 무기마다 달라서, 이름을 읽기 전에도 어떤 무기인지 알 수 있습니다.
-pub const WEAPON_SWORD: Color = Color::srgb(0.85, 0.88, 0.92);
-pub const WEAPON_BOW: Color = Color::srgb(0.55, 0.85, 0.40);
-pub const WEAPON_GREATSWORD: Color = Color::srgb(0.95, 0.45, 0.30);
-pub const WEAPON_SPEAR: Color = Color::srgb(0.95, 0.80, 0.35);
-pub const WEAPON_CROSSBOW: Color = Color::srgb(0.30, 0.78, 0.85);
-pub const WEAPON_RIFLE: Color = Color::srgb(0.88, 0.45, 0.82);
 pub const SHADOW: Color = Color::srgb(0.07, 0.09, 0.07);
 /// 자리마다의 색입니다. 칸의 순서는 `Seat::index`이고, 플레이어의 몸통, 동료의 HP 막대 옆의 띠, 야영지의 준비 목록의 줄이 같은 색을 씁니다.
 /// 네 색은 서로, 그리고 몬스터(빨강), 쓰러진 플레이어(주황), 효과에 걸린 몸통과 구분됩니다(테스트가 확인합니다).
