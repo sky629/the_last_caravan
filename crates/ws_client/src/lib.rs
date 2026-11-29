@@ -3,7 +3,9 @@
 //! ewebsock은 PC에서는 별도 스레드의 tungstenite로, 웹에서는 브라우저의 WebSocket으로 동작합니다.
 //! 웹의 송신 핸들은 다른 스레드로 옮길 수 없으므로, Bevy 앱은 이 값을 non-send 리소스로 보관합니다.
 
-use caravan_protocol::{ClientEvent, ClientMsg, ClientTransport, decode_server, encode_client};
+use caravan_protocol::{
+    ClientEvent, ClientMsg, ClientTransport, Disconnect, decode_server, encode_client,
+};
 use ewebsock::{Options, WsEvent, WsMessage, WsReceiver, WsSender};
 
 /// 서버가 보내는 메시지 하나의 최대 크기(바이트)입니다. 몬스터 한 마리가 약 10바이트이므로 수만 마리까지 담는 크기입니다.
@@ -35,7 +37,7 @@ impl WsClient {
         })
     }
 
-    fn finish(&mut self, reason: String) -> Option<ClientEvent> {
+    fn finish(&mut self, reason: Disconnect) -> Option<ClientEvent> {
         self.finished = true;
         self.sender.close();
         Some(ClientEvent::Disconnected { reason })
@@ -52,22 +54,22 @@ impl ClientTransport for WsClient {
                 WsEvent::Opened => return Some(ClientEvent::Connected),
                 WsEvent::Message(WsMessage::Binary(bytes)) => {
                     if bytes.len() > MAX_SERVER_MESSAGE_BYTES {
-                        return self.finish(format!(
-                            "the server sent a message of {} bytes, above the limit of {MAX_SERVER_MESSAGE_BYTES}",
-                            bytes.len()
-                        ));
+                        return self.finish(Disconnect::TooLarge {
+                            bytes: bytes.len(),
+                            limit: MAX_SERVER_MESSAGE_BYTES,
+                        });
                     }
                     return match decode_server(&bytes) {
                         Ok(msg) => Some(ClientEvent::Message(msg)),
-                        Err(err) => self.finish(format!("bad message from the server: {err}")),
+                        Err(err) => self.finish(Disconnect::BadMessage {
+                            detail: err.to_string(),
+                        }),
                     };
                 }
                 // 서버는 이진 프레임만 보냅니다. Ping과 Pong은 ewebsock이 처리합니다.
                 WsEvent::Message(_) => {}
-                WsEvent::Error(err) => return self.finish(err),
-                WsEvent::Closed => {
-                    return self.finish("the server closed the connection".to_string());
-                }
+                WsEvent::Error(err) => return self.finish(Disconnect::Transport(err)),
+                WsEvent::Closed => return self.finish(Disconnect::Closed),
             }
         }
     }

@@ -1,13 +1,25 @@
 //! 시작 화면의 상태입니다. Bevy를 모르므로 키 하나를 넣고 결과를 보는 테스트로 확인합니다.
 //! 화면을 그리는 것과 Bevy의 키보드 이벤트를 `FormKey`로 바꾸는 것은 `caravan_client`의 `start.rs`가 합니다.
+//! 언어는 기기가 기억하는 값이므로 `Flow`가 가지고, 이 화면은 언어 칸에 입력이 있는지(`Focus::Language`)만 압니다.
 
 use caravan_protocol::{PlayerName, RoomCode};
 
-/// 입력 칸입니다. 칸마다 받는 문자와 길이의 상한이 다릅니다.
+use crate::text::Phrase;
+
+/// 글자를 넣는 입력 칸입니다. 칸마다 받는 문자와 길이의 상한이 다릅니다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
     Name,
     Room,
+}
+
+/// 키가 가는 곳입니다. 글자를 넣는 칸 둘과, 언어를 고르는 칸입니다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Focus {
+    Name,
+    Room,
+    /// 글자를 넣지 않고 왼쪽과 오른쪽 화살표로 언어를 고르는 칸입니다.
+    Language,
 }
 
 impl Field {
@@ -39,8 +51,16 @@ pub enum FormKey {
     /// 다음 칸으로 갑니다. 마지막 칸이면 첫 칸으로 돌아갑니다.
     Tab,
     Enter,
+    /// 왼쪽 화살표입니다. 언어 칸에서만 일을 하고, `Flow`가 언어를 바꿉니다.
+    Left,
+    /// 오른쪽 화살표입니다. 언어 칸에서만 일을 하고, `Flow`가 언어를 바꿉니다.
+    Right,
     /// 클립보드에서 읽은 글자입니다. 이름 칸에는 한 글자씩 넣은 것과 같고, 방 코드 칸에는 칸의 글자를 바꿔 넣습니다.
     Paste(String),
+    /// 한글 입력기가 조합을 끝내고 확정한 글자입니다. 한 글자씩 넣은 것과 같습니다.
+    Commit(String),
+    /// 한글 입력기가 조합하는 중인 글자입니다. 아직 칸의 글자가 아니고, 이름 칸의 끝에 보여 주기만 합니다. 비어 있으면 조합이 끝났거나 취소되었습니다.
+    Compose(String),
 }
 
 /// 글자 입력 칸 하나입니다. 글자는 끝에만 더하고 끝에서만 지웁니다(커서 이동은 없습니다).
@@ -111,41 +131,46 @@ pub struct JoinRequest {
 pub struct StartForm {
     pub name: TextField,
     pub room: TextField,
-    pub focus: Field,
-    /// 칸 아래에 보이는 한 줄입니다. 거절된 이유, 끊긴 이유, 잘못 입력한 값의 이유입니다.
-    pub notice: Option<String>,
+    pub focus: Focus,
+    /// 칸 아래에 보이는 한 줄입니다. 거절된 이유, 끊긴 이유, 잘못 입력한 값의 이유입니다. 문구의 종류로 가지고 있어서 언어를 바꾸면 곧바로 바뀝니다.
+    pub notice: Option<Phrase>,
+    /// 입력기가 이름 칸에서 조합하는 중인 글자입니다. 이름의 글자가 아니므로 입장 요청에 들어가지 않고, 확정되면 `name`에 들어갑니다.
+    pub preedit: String,
 }
 
 impl StartForm {
     /// 칸을 미리 채운 시작 화면입니다. 이름 칸이 비어 있으면 이름 칸에서, 아니면 방 코드 칸에서 시작합니다.
-    pub fn new(name: &str, room: &str, notice: Option<String>) -> StartForm {
+    pub fn new(name: &str, room: &str, notice: Option<Phrase>) -> StartForm {
         let name = TextField::new(Field::Name, name);
         let focus = if name.text().trim().is_empty() {
-            Field::Name
+            Focus::Name
         } else {
-            Field::Room
+            Focus::Room
         };
         StartForm {
             name,
             room: TextField::new(Field::Room, room),
             focus,
             notice,
+            preedit: String::new(),
         }
     }
 
     /// Enter가 하는 일의 안내입니다. 방 코드 칸이 비어 있으면 새 방을 만든다고 알려 줍니다.
-    pub fn enter_hint(&self) -> &'static str {
+    pub fn enter_hint(&self) -> Phrase {
         if self.room.text().trim().is_empty() {
-            "ENTER  CREATE A NEW ROOM"
+            Phrase::EnterCreate
         } else {
-            "ENTER  JOIN"
+            Phrase::EnterJoin
         }
     }
 
-    fn focused(&mut self) -> &mut TextField {
+    /// 글자가 들어가는 칸입니다. 언어 칸에는 글자가 들어가지 않습니다.
+    fn focused(&mut self) -> Option<&mut TextField> {
         match self.focus {
-            Field::Name => &mut self.name,
-            Field::Room => &mut self.room,
+            Focus::Name => Some(&mut self.name),
+            Focus::Room => Some(&mut self.room),
+            Focus::Language => None,
         }
     }
 
@@ -167,33 +192,59 @@ impl StartForm {
         match key {
             FormKey::Char(c) => {
                 self.notice = None;
-                self.focused().push(c);
+                if let Some(field) = self.focused() {
+                    field.push(c);
+                }
+            }
+            FormKey::Commit(text) => {
+                self.notice = None;
+                self.preedit.clear();
+                if let Some(field) = self.focused() {
+                    text.chars().for_each(|c| field.push(c));
+                }
+            }
+            FormKey::Compose(text) => {
+                // 조합은 이름 칸에서만 보여 줍니다. 다른 칸에 들어온 조합은 입력기가 아직 이전 칸을 보고 있는 것이므로 버립니다.
+                self.preedit = if self.focus == Focus::Name {
+                    text
+                } else {
+                    String::new()
+                };
             }
             FormKey::Paste(text) => {
                 self.notice = None;
                 match self.focus {
-                    Field::Name => text.chars().for_each(|c| self.name.push(c)),
-                    Field::Room => self.paste_room(&text),
+                    Focus::Name => text.chars().for_each(|c| self.name.push(c)),
+                    Focus::Room => self.paste_room(&text),
+                    Focus::Language => {}
                 }
             }
-            FormKey::Backspace => self.focused().backspace(),
+            FormKey::Backspace => {
+                if let Some(field) = self.focused() {
+                    field.backspace();
+                }
+            }
             FormKey::Tab => {
+                self.preedit.clear();
                 self.focus = match self.focus {
-                    Field::Name => Field::Room,
-                    Field::Room => Field::Name,
+                    Focus::Name => Focus::Room,
+                    Focus::Room => Focus::Language,
+                    Focus::Language => Focus::Name,
                 };
             }
+            FormKey::Left | FormKey::Right => {}
             FormKey::Enter => return self.submit(),
         }
         None
     }
 
     fn submit(&mut self) -> Option<JoinRequest> {
+        self.preedit.clear();
         let name = match PlayerName::parse(self.name.text()) {
             Ok(name) => name,
             Err(err) => {
-                self.notice = Some(err.to_string());
-                self.focus = Field::Name;
+                self.notice = Some(Phrase::NameProblem(err));
+                self.focus = Focus::Name;
                 return None;
             }
         };
@@ -203,8 +254,8 @@ impl StartForm {
             match RoomCode::parse(self.room.text()) {
                 Ok(room) => Some(room),
                 Err(err) => {
-                    self.notice = Some(err.to_string());
-                    self.focus = Field::Room;
+                    self.notice = Some(Phrase::RoomProblem(err));
+                    self.focus = Focus::Room;
                     return None;
                 }
             }
@@ -216,6 +267,7 @@ impl StartForm {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use caravan_protocol::NameError;
 
     fn type_text(form: &mut StartForm, text: &str) {
         for c in text.chars() {
@@ -226,7 +278,7 @@ mod tests {
     #[test]
     fn pasting_an_invite_link_into_the_room_field_takes_only_its_room_code() {
         let mut form = StartForm::new("KANG", "", None);
-        assert_eq!(form.focus, Field::Room);
+        assert_eq!(form.focus, Focus::Room);
         form.press(FormKey::Paste(
             "http://127.0.0.1:8080/?room=K7m2q&server=ws://10.0.0.5:7777".to_string(),
         ));
@@ -237,7 +289,7 @@ mod tests {
         assert_eq!(plain.room.text(), "k7m2q", "a bare code is taken as it is");
 
         let mut name = StartForm::new("", "", None);
-        assert_eq!(name.focus, Field::Name);
+        assert_eq!(name.focus, Focus::Name);
         name.press(FormKey::Paste("room=abc".to_string()));
         assert_eq!(
             name.name.text(),
@@ -250,7 +302,7 @@ mod tests {
     fn pasting_into_a_room_field_that_is_already_filled_replaces_it_instead_of_joining_two_codes() {
         // 칸이 마지막 방 코드로 채워져 있을 때 붙여 넣으면 두 코드가 이어 붙어서 빈 새 방에 혼자 들어가게 됩니다.
         let mut form = StartForm::new("KANG", "oldroom", None);
-        assert_eq!(form.focus, Field::Room);
+        assert_eq!(form.focus, Focus::Room);
         form.press(FormKey::Paste("k7m2q".to_string()));
         assert_eq!(form.room.text(), "k7m2q");
 
@@ -317,10 +369,14 @@ mod tests {
     #[test]
     fn a_field_takes_only_the_letters_its_kind_allows() {
         let mut name = TextField::new(Field::Name, "");
-        for c in "Ka ng_1-!한\t\n".chars() {
+        for c in "Ka ng_1-!한ㄱ漢😀\t\n".chars() {
             name.push(c);
         }
-        assert_eq!(name.text(), "Ka ng_1-");
+        assert_eq!(
+            name.text(),
+            "Ka ng_1-한",
+            "a hangul syllable stays, a jamo and the rest do not"
+        );
 
         let mut room = TextField::new(Field::Room, "");
         for c in "K7m 2Q_-!한".chars() {
@@ -349,7 +405,7 @@ mod tests {
     #[test]
     fn a_value_from_the_device_is_filtered_like_typing() {
         let name = TextField::new(Field::Name, "KANG\n\t한글!!!");
-        assert_eq!(name.text(), "KANG");
+        assert_eq!(name.text(), "KANG한글");
         let room = TextField::new(Field::Room, "../etc/passwd");
         assert_eq!(room.text(), "etcpasswd");
     }
@@ -366,9 +422,9 @@ mod tests {
 
     #[test]
     fn the_form_starts_on_the_name_when_it_is_empty_and_on_the_room_otherwise() {
-        assert_eq!(StartForm::new("", "", None).focus, Field::Name);
-        assert_eq!(StartForm::new("  ", "k7m2q", None).focus, Field::Name);
-        assert_eq!(StartForm::new("KANG", "", None).focus, Field::Room);
+        assert_eq!(StartForm::new("", "", None).focus, Focus::Name);
+        assert_eq!(StartForm::new("  ", "k7m2q", None).focus, Focus::Name);
+        assert_eq!(StartForm::new("KANG", "", None).focus, Focus::Room);
     }
 
     #[test]
@@ -386,7 +442,13 @@ mod tests {
             "backspace works on the focused field"
         );
         form.press(FormKey::Tab);
-        assert_eq!(form.focus, Field::Name, "tab goes round");
+        assert_eq!(
+            form.focus,
+            Focus::Language,
+            "the language field comes after the room"
+        );
+        form.press(FormKey::Tab);
+        assert_eq!(form.focus, Focus::Name, "tab goes round");
         form.press(FormKey::Backspace);
         assert_eq!(form.name.text(), "KAN");
     }
@@ -394,7 +456,7 @@ mod tests {
     #[test]
     fn a_paste_goes_in_letter_by_letter_through_the_same_filter() {
         let mut form = StartForm::new("KANG", "", None);
-        assert_eq!(form.focus, Field::Room);
+        assert_eq!(form.focus, Focus::Room);
         form.press(FormKey::Paste("  K7M-2Q!\n".to_string()));
         assert_eq!(form.room.text(), "k7m-2q");
         form.press(FormKey::Paste("x".repeat(40)));
@@ -423,10 +485,10 @@ mod tests {
     #[test]
     fn enter_without_a_name_says_so_and_moves_to_the_name() {
         let mut form = StartForm::new("   ", "k7m2q", None);
-        form.focus = Field::Room;
+        form.focus = Focus::Room;
         assert_eq!(form.press(FormKey::Enter), None);
-        assert_eq!(form.notice.as_deref(), Some("Enter a name"));
-        assert_eq!(form.focus, Field::Name);
+        assert_eq!(form.notice, Some(Phrase::NameProblem(NameError::Empty)));
+        assert_eq!(form.focus, Focus::Name);
         assert_eq!(form.room.text(), "k7m2q", "what was typed stays");
     }
 
@@ -434,11 +496,11 @@ mod tests {
     fn the_enter_hint_says_whether_a_room_is_made_or_joined() {
         assert_eq!(
             StartForm::new("KANG", "", None).enter_hint(),
-            "ENTER  CREATE A NEW ROOM"
+            Phrase::EnterCreate
         );
         assert_eq!(
             StartForm::new("KANG", "k7m2q", None).enter_hint(),
-            "ENTER  JOIN"
+            Phrase::EnterJoin
         );
     }
 
@@ -451,5 +513,132 @@ mod tests {
         assert!(form.notice.is_some());
         form.press(FormKey::Char('a'));
         assert_eq!(form.notice, None);
+    }
+
+    #[test]
+    fn a_hangul_name_is_typed_pasted_and_counted_in_letters() {
+        let mut form = StartForm::new("", "", None);
+        type_text(&mut form, "기태");
+        assert_eq!(form.name.text(), "기태");
+        form.press(FormKey::Paste("님 7".to_string()));
+        assert_eq!(form.name.text(), "기태님 7");
+
+        let mut full = StartForm::new("", "", None);
+        form_paste(&mut full, "가나다라마바사아자차카타파하");
+        assert_eq!(
+            full.name.text(),
+            "가나다라마바사아자차카타",
+            "twelve letters, which is thirty-six bytes"
+        );
+        let request = full.press(FormKey::Enter).expect("a full hangul name fits");
+        assert_eq!(request.name.as_str(), "가나다라마바사아자차카타");
+    }
+
+    fn form_paste(form: &mut StartForm, text: &str) {
+        form.press(FormKey::Paste(text.to_string()));
+    }
+
+    #[test]
+    fn a_hangul_letter_that_is_not_finished_is_not_typed_into_the_name() {
+        let mut form = StartForm::new("", "", None);
+        type_text(&mut form, "ㄱㅏ기ㅎ");
+        assert_eq!(form.name.text(), "기");
+        form_paste(&mut form, "ㄴㅏ漢😀태");
+        assert_eq!(form.name.text(), "기태");
+    }
+
+    #[test]
+    fn what_the_input_method_commits_goes_in_like_typing_and_what_it_composes_does_not() {
+        let mut form = StartForm::new("", "", None);
+        form.press(FormKey::Compose("ㅎ".to_string()));
+        assert_eq!(form.preedit, "ㅎ", "shown while it is composed");
+        assert_eq!(form.name.text(), "", "but it is not part of the name yet");
+        form.press(FormKey::Compose("하".to_string()));
+        assert_eq!(form.preedit, "하");
+
+        form.press(FormKey::Commit("한".to_string()));
+        assert_eq!(form.name.text(), "한");
+        assert_eq!(
+            form.preedit, "",
+            "the composition is over once it is committed"
+        );
+
+        form.press(FormKey::Compose("ㄱ".to_string()));
+        form.press(FormKey::Compose(String::new()));
+        assert_eq!(form.preedit, "", "an empty composition clears it");
+        assert_eq!(form.name.text(), "한");
+    }
+
+    #[test]
+    fn a_commit_goes_through_the_same_filter_and_limit_as_typing() {
+        let mut form = StartForm::new("", "", None);
+        form.press(FormKey::Commit("ㄱ한ㅏ漢😀글!".to_string()));
+        assert_eq!(form.name.text(), "한글");
+
+        form.press(FormKey::Commit("가나다라마바사아자차카타파".to_string()));
+        assert_eq!(form.name.text().chars().count(), 12);
+
+        let mut room = StartForm::new("KANG", "", None);
+        assert_eq!(room.focus, Focus::Room);
+        room.press(FormKey::Commit("K7한".to_string()));
+        assert_eq!(room.room.text(), "k7", "the room code takes no hangul");
+    }
+
+    #[test]
+    fn a_composition_is_shown_only_in_the_name_and_ends_when_the_field_changes() {
+        let mut form = StartForm::new("", "", None);
+        form.press(FormKey::Compose("하".to_string()));
+        form.press(FormKey::Tab);
+        assert_eq!(
+            form.preedit, "",
+            "tab leaves the name, and the composition with it"
+        );
+
+        form.press(FormKey::Compose("하".to_string()));
+        assert_eq!(form.preedit, "", "the room code has nothing to show");
+
+        let mut entering = StartForm::new("", "", None);
+        entering.press(FormKey::Compose("ㅎ".to_string()));
+        entering.press(FormKey::Enter);
+        assert_eq!(
+            entering.preedit, "",
+            "an empty name asks again with nothing half-typed"
+        );
+    }
+
+    #[test]
+    fn tab_goes_from_the_name_to_the_room_to_the_language_and_round() {
+        let mut form = StartForm::new("", "", None);
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            seen.push(form.focus);
+            form.press(FormKey::Tab);
+        }
+        assert_eq!(
+            seen,
+            [Focus::Name, Focus::Room, Focus::Language, Focus::Name]
+        );
+    }
+
+    #[test]
+    fn the_language_field_takes_no_letters_and_the_arrows_change_nothing_in_the_form() {
+        let mut form = StartForm::new("KANG", "k7m2q", None);
+        form.focus = Focus::Language;
+        type_text(&mut form, "abc한");
+        form_paste(&mut form, "xyz");
+        form.press(FormKey::Commit("한".to_string()));
+        form.press(FormKey::Backspace);
+        form.press(FormKey::Left);
+        form.press(FormKey::Right);
+
+        assert_eq!((form.name.text(), form.room.text()), ("KANG", "k7m2q"));
+        assert_eq!(form.focus, Focus::Language);
+    }
+
+    #[test]
+    fn enter_on_the_language_field_still_asks_to_join() {
+        let mut form = StartForm::new("KANG", "k7m2q", None);
+        form.focus = Focus::Language;
+        assert!(form.press(FormKey::Enter).is_some());
     }
 }

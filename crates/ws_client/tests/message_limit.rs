@@ -7,8 +7,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use caravan_protocol::{
-    ClientEvent, ClientTransport, RejectReason, ServerMsg, Snapshot, WireAngle, WireMonster,
-    WireMonsterKind, WireMonsterStatus, WirePhase, WirePos, WireWagon, encode_server,
+    ClientEvent, ClientTransport, Disconnect, RejectReason, ServerMsg, Snapshot, WireAngle,
+    WireMonster, WireMonsterKind, WireMonsterStatus, WirePhase, WirePos, WireWagon, encode_server,
 };
 use caravan_ws_client::{MAX_SERVER_MESSAGE_BYTES, WsClient};
 use tungstenite::Message;
@@ -122,6 +122,12 @@ fn a_message_above_the_limit_ends_the_connection_with_a_reason() {
     let Some(ClientEvent::Disconnected { reason }) = events.last() else {
         panic!("expected Disconnected last, got {events:?}");
     };
-    assert!(!reason.is_empty());
+    assert!(
+        matches!(
+            reason,
+            Disconnect::TooLarge { .. } | Disconnect::Transport(_)
+        ),
+        "{reason:?}"
+    );
     assert_eq!(client.poll().map(|_| ()), None, "nothing after the end");
 }

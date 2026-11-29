@@ -9,7 +9,7 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 
 use crate::messages::{ClientMsg, ServerMsg};
 use crate::transport::{
-    ClientEvent, ClientTransport, LinkId, PeerKey, ServerEvent, ServerTransport,
+    ClientEvent, ClientTransport, Disconnect, LinkId, PeerKey, ServerEvent, ServerTransport,
 };
 
 /// 서버 쪽 끝과, 클라이언트 쪽 끝을 원하는 만큼 만드는 연결기를 만듭니다.
@@ -139,8 +139,8 @@ impl ClientTransport for LoopbackClient {
             ClientState::Finished => None,
             ClientState::Open => match self.inbox.try_recv() {
                 Ok(ToClient::Msg(msg)) => Some(ClientEvent::Message(msg)),
-                Ok(ToClient::Closed) => self.finish("closed by the server"),
-                Err(TryRecvError::Disconnected) => self.finish("the server is gone"),
+                Ok(ToClient::Closed) => self.finish(),
+                Err(TryRecvError::Disconnected) => self.finish(),
                 Err(TryRecvError::Empty) => None,
             },
         }
@@ -154,10 +154,11 @@ impl ClientTransport for LoopbackClient {
 }
 
 impl LoopbackClient {
-    fn finish(&mut self, reason: &str) -> Option<ClientEvent> {
+    /// 서버가 닫았거나 사라졌으므로 이유는 하나입니다.
+    fn finish(&mut self) -> Option<ClientEvent> {
         self.state = ClientState::Finished;
         Some(ClientEvent::Disconnected {
-            reason: reason.to_string(),
+            reason: Disconnect::Closed,
         })
     }
 }

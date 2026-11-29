@@ -5,7 +5,8 @@
 //! 웹(서버가 내준 페이지): `sh scripts/playtest.sh`, 또는 `caravan-dedicated --web-dir <trunk build의 출력 폴더>` 뒤에 `http://127.0.0.1:7777/` 열기
 //!
 //! 시작 화면에서 이름과 방 코드를 넣고 입장하면, 서버가 Tick마다 보내는 방 전체의 상태를 받아서 쿼터뷰로 그립니다.
-//! 읽는 순서는 `main`(한 프레임의 순서), `net`, `start`, `storage`, `view`, `camera`, `towers`, `supplies`, `loot`, `camp`, `characters`입니다.
+//! 화면의 글자는 한국어나 영어이고(`caravan_client_core::Lang`), 모두 갈무리 글꼴(`font`)로 그립니다. 처음의 언어는 기기의 언어(`locale`)이고 사람이 고르면 기억합니다.
+//! 읽는 순서는 `main`(한 프레임의 순서), `net`, `start`, `storage`, `font`, `locale`, `view`, `camera`, `towers`, `supplies`, `loot`, `camp`, `characters`입니다.
 
 // Bevy 시스템은 매개변수가 많고 쿼리 타입이 길어지는 것이 정상입니다.
 #![allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -17,8 +18,10 @@ mod config;
 mod convert;
 mod diagnostics;
 mod effects;
+mod font;
 mod hud;
 mod input;
+mod locale;
 mod loot;
 mod net;
 mod palette;
@@ -31,6 +34,7 @@ mod supplies;
 mod testing;
 mod towers;
 mod view;
+mod web_ime;
 
 use bevy::prelude::*;
 use caravan_client_core::{Flow, LaunchError, LaunchOptions, Page};
@@ -45,11 +49,11 @@ fn main() {
         .ok()
         .and_then(|launch| launch.profile.clone());
     let device = storage::Device::new(profile);
-    let (flow, first) = Flow::new(launch, device.load(), page);
+    let (flow, first) = Flow::new(launch, device.load(), page, locale::system_lang());
     let mut app = App::new();
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window {
-            title: "THE LAST CARAVAN".to_string(),
+            title: config::GAME_TITLE.to_string(),
             // 웹에서는 index.html의 이 캔버스에 그립니다. PC에서는 무시됩니다.
             canvas: Some("#bevy".to_string()),
             fit_canvas_to_parent: true,
@@ -58,6 +62,11 @@ fn main() {
         ..default()
     }));
     net::install(&mut app, flow, first, debug_net, Box::new(device));
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_ime::install(&mut app);
+        app.add_systems(Update, web_ime::focus.after(start::draw_form));
+    }
     app.insert_resource(ClearColor(config::BACKGROUND))
         .init_resource::<input::HeldControls>()
         .init_resource::<characters::Spawned>()
@@ -70,6 +79,7 @@ fn main() {
         .add_systems(
             Startup,
             (
+                font::install,
                 palette::setup_palette,
                 effects::configure_gizmos,
                 hud::setup,
@@ -101,6 +111,7 @@ fn main() {
                     loot::sync_chests.run_if(resource_exists::<view::Scene>),
                     loot::sync_ground_weapons.run_if(resource_exists::<view::Scene>),
                     loot::sync_racks.run_if(resource_exists::<view::Scene>),
+                    loot::name_weapons.run_if(resource_exists::<view::Scene>),
                     camp::sync_strikes.run_if(resource_exists::<view::Scene>),
                     characters::sync_characters.run_if(resource_exists::<view::Scene>),
                     characters::sync_name_labels.run_if(resource_exists::<view::Scene>),

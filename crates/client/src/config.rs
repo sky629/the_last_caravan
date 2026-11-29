@@ -3,6 +3,9 @@
 
 use bevy::prelude::*;
 
+/// 게임의 이름입니다. 이름이므로 번역하지 않고, 창의 제목과 시작 화면의 제목에 같은 글자를 씁니다.
+pub const GAME_TITLE: &str = "THE LAST CARAVAN";
+
 // 카메라. 세로로 보이는 범위(월드 픽셀)입니다. 가로는 창의 비율에 따라 달라집니다.
 pub const VIEW_HEIGHT_PX: f32 = 800.0;
 

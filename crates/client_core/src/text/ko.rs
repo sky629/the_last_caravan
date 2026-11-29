@@ -1,0 +1,289 @@
+//! 한국어의 문구표입니다. 게임 화면의 짧은 말투로, 이름표와 숫자는 명사로 쓰고 안내와 거절 이유는 합니다체의 문장으로 씁니다.
+//! 키의 이름(`Enter`, `Esc`, `R`)은 글쇠에 적힌 대로 쓰고, 그 키가 하는 일을 한글로 덧붙입니다.
+
+use caravan_protocol::{
+    Disconnect, NameError, PROTOCOL_VERSION, RejectReason, RoomCodeError, WireCannotBuild,
+    WireStructureKind, WireWeaponKind,
+};
+
+use super::{Phrase, RecordColumn, clock};
+use crate::hud::InviteKind;
+use crate::launch::{LaunchError, MAX_PROFILE_LEN};
+use crate::session::Problem;
+
+pub(super) fn say(phrase: &Phrase) -> String {
+    match phrase {
+        Phrase::Connecting { room: Some(room) } => format!("접속하는 중... (방 {room})"),
+        Phrase::Connecting { room: None } => "접속하는 중... (새 방)".to_string(),
+        Phrase::Joining { room: Some(room) } => format!("방 {room}에 입장하는 중..."),
+        Phrase::Joining { room: None } => "방을 만드는 중...".to_string(),
+        Phrase::Connected => "접속됨".to_string(),
+        Phrase::WaitingForSnapshot => "방의 상태를 기다리는 중...".to_string(),
+        Phrase::Problem(problem) => format!("{}: {}", heading(problem), reason(problem)),
+        Phrase::Reject(why) => reject(*why),
+
+        Phrase::NameLabel => "이름".to_string(),
+        Phrase::RoomLabel => "방".to_string(),
+        Phrase::LanguageLabel => "언어".to_string(),
+        Phrase::RoomBlankHint => "방 코드를 비우면 새 방을 만듭니다".to_string(),
+        Phrase::EnterCreate => "Enter  새 방 만들기".to_string(),
+        Phrase::EnterJoin => "Enter  입장".to_string(),
+        Phrase::FormKeys => {
+            "Tab  다음 칸      ← / →  언어 바꾸기      Ctrl+V / Cmd+V  붙여넣기".to_string()
+        }
+        Phrase::NameProblem(err) => name_problem(err),
+        Phrase::RoomProblem(err) => room_problem(err),
+        Phrase::LaunchProblem(err) => launch_problem(err),
+        Phrase::ClipboardUnreadable => "클립보드를 읽을 수 없습니다. 직접 입력하십시오".to_string(),
+
+        Phrase::Room(room) => format!("방 {room}"),
+        Phrase::Expedition(number) => format!("원정 {number}"),
+        Phrase::Stash(amount) => format!("보관함  {amount}"),
+        Phrase::Carry { carried, capacity } => format!("소지  {carried} / {capacity}"),
+        Phrase::CarryFull { carried, capacity } => {
+            format!("소지  {carried} / {capacity}  가득 참. 마차에 맡기십시오")
+        }
+        Phrase::DayOf { day, day_count } => format!("낮 {day} / {day_count}"),
+        Phrase::NightOf { day, day_count } => format!("밤 {day} / {day_count}"),
+        Phrase::Dawn => "새벽".to_string(),
+        Phrase::Camp => "야영지".to_string(),
+        Phrase::NightIn(secs) => format!("밤까지 {secs}초"),
+        Phrase::WaveIn {
+            wave,
+            wave_count,
+            secs,
+        } => format!("무리 {wave} / {wave_count}까지 {secs}초"),
+        Phrase::Wave { wave, wave_count } => format!("무리 {wave} / {wave_count}"),
+        Phrase::BossIn(secs) => format!("보스까지 {secs}초"),
+        Phrase::Boss => "보스".to_string(),
+        Phrase::DayIn {
+            day,
+            day_count,
+            secs,
+        } => format!("낮 {day} / {day_count}까지 {secs}초"),
+        Phrase::Weapons { held, spare } => format!(
+            "무기  [{}]  {}  [Q]",
+            weapon_name(*held),
+            spare.map_or("-", weapon_name)
+        ),
+        Phrase::DropWeapon => "G  버리기".to_string(),
+        Phrase::Haste => "공속".to_string(),
+        Phrase::Swift => "이속".to_string(),
+        Phrase::Build { kind, cost } => match cost {
+            Some(cost) => format!("건설  {}  {cost}", structure_name(*kind)),
+            None => format!("건설  {}", structure_name(*kind)),
+        },
+        Phrase::WeaponName(kind) => weapon_name(*kind).to_string(),
+        Phrase::StructureName(kind) => structure_name(*kind).to_string(),
+
+        Phrase::You { hp, max_hp } => format!("나  {hp} / {max_hp}"),
+        Phrase::YouDowned => "나  쓰러짐".to_string(),
+        Phrase::YouDead => "나  사망".to_string(),
+        Phrase::Stamina => "기력".to_string(),
+        Phrase::Wagon { hp, max_hp } => format!("마차  {hp} / {max_hp}"),
+        Phrase::BossHp { hp, max_hp } => format!("보스  {hp} / {max_hp}"),
+        Phrase::AllyHp { id, hp, max_hp } => format!("{id}P  {hp} / {max_hp}"),
+        Phrase::AllyReviving { id, percent } => format!("{id}P  부활 중 {percent}%"),
+        Phrase::AllyDowned { id, secs } => format!("{id}P  쓰러짐 {secs}초"),
+        Phrase::AllyDead { id } => format!("{id}P  사망"),
+        Phrase::Reviving { target } => format!("{target}P 부활시키는 중"),
+        Phrase::RepairingWagon { hp, max_hp } => format!("마차 수리 중  {hp} / {max_hp}"),
+        Phrase::RepairingTower { hp, max_hp } => format!("포탑 수리 중  {hp} / {max_hp}"),
+        Phrase::Gathering { amount, total } => format!("채집 중  {amount} / {total}"),
+        Phrase::BuildingTower => "포탑 건설 중".to_string(),
+        Phrase::OpeningChest => "상자 여는 중".to_string(),
+        Phrase::BeingRevived => "부활되는 중".to_string(),
+
+        Phrase::OpenChest => "F  상자 열기".to_string(),
+        Phrase::TakeWeapon(kind) => format!("F  {} 줍기", weapon_name(*kind)),
+        Phrase::CannotBuild(why) => format!("건설 불가: {}", cannot_build(*why)),
+        Phrase::CannotRepairStash => "수리 불가: 보관함의 자원이 모자랍니다".to_string(),
+        Phrase::DownedBeingRevived { secs } => {
+            format!("쓰러짐  부활되는 중  ({secs}초 남음)")
+        }
+        Phrase::DownedBleeding { secs } => format!("쓰러짐  {secs}초 뒤 사망"),
+        Phrase::BossComing { secs } => format!("보스가 다가옵니다  {secs}"),
+
+        Phrase::RoomCopy { room, kind } => format!("방 {room}   C  {} 복사", invite(*kind)),
+        Phrase::RoomCopied { room, kind } => {
+            format!("방 {room}   {}를 복사했습니다", invite(*kind))
+        }
+        Phrase::PlayerNumber(id) => format!("플레이어 {id}"),
+        Phrase::YouMark => "(나)".to_string(),
+        Phrase::Away => "자리 비움".to_string(),
+        Phrase::Ready => "준비".to_string(),
+        Phrase::ReadyHint { ready: false } => "R  준비".to_string(),
+        Phrase::ReadyHint { ready: true } => "R  준비 취소".to_string(),
+        Phrase::StartingIn(secs) => format!("{secs}초 뒤 출발"),
+
+        Phrase::ExpeditionSuccess => "원정 성공".to_string(),
+        Phrase::ExpeditionFailed => "원정 실패".to_string(),
+        Phrase::Summary {
+            day,
+            day_count,
+            elapsed_secs,
+            tower_kills,
+        } => format!(
+            "버틴 날 {day} / {day_count}    시간 {}    포탑 처치 {tower_kills}",
+            clock(*elapsed_secs)
+        ),
+        Phrase::RecordHead(column) => match column {
+            RecordColumn::Name => "이름",
+            RecordColumn::Kills => "처치",
+            RecordColumn::Revives => "부활",
+            RecordColumn::Downs => "쓰러짐",
+            RecordColumn::Deposited => "맡김",
+        }
+        .to_string(),
+        Phrase::WaitingForOthers { done, required } => {
+            format!("다른 사람을 기다리는 중  ({done} / {required})")
+        }
+        Phrase::BackToCamp { done, required } => {
+            format!("Enter  야영지로  ({done} / {required})")
+        }
+        Phrase::BackToCampIn(secs) => format!("{secs}초 뒤 야영지로 돌아갑니다"),
+
+        Phrase::LeaveTitle => "방을 나가시겠습니까?".to_string(),
+        Phrase::LeaveKeys => "Enter  나가기      Esc  머무르기".to_string(),
+
+        Phrase::WagonAt(tiles) => format!("마차 {tiles}"),
+        Phrase::BossAt(tiles) => format!("보스 {tiles}"),
+    }
+}
+
+/// 「링크」와 「코드」는 모두 받침이 없으므로 뒤에 붙는 조사 `를`이 같습니다.
+fn invite(kind: InviteKind) -> &'static str {
+    match kind {
+        InviteKind::Link => "링크",
+        InviteKind::Code => "코드",
+    }
+}
+
+fn weapon_name(kind: WireWeaponKind) -> &'static str {
+    match kind {
+        WireWeaponKind::Sword => "검",
+        WireWeaponKind::Bow => "활",
+        WireWeaponKind::Greatsword => "대검",
+        WireWeaponKind::Spear => "창",
+        WireWeaponKind::Crossbow => "석궁",
+        WireWeaponKind::Rifle => "소총",
+    }
+}
+
+fn structure_name(kind: WireStructureKind) -> &'static str {
+    match kind {
+        WireStructureKind::Watchtower => "감시탑",
+        WireStructureKind::SlowTower => "감속탑",
+        WireStructureKind::StunTower => "기절탑",
+        WireStructureKind::HasteTower => "공속탑",
+        WireStructureKind::SwiftTower => "이속탑",
+    }
+}
+
+fn cannot_build(why: WireCannotBuild) -> &'static str {
+    match why {
+        WireCannotBuild::NotEnoughStash => "보관함의 자원이 모자랍니다",
+        WireCannotBuild::TowerLimit => "포탑을 더 지을 수 없습니다",
+        WireCannotBuild::OutsideVillage => "마차에서 너무 멉니다",
+        WireCannotBuild::TileTaken => "이미 차 있는 칸입니다",
+        WireCannotBuild::WouldBlockPath => "마차로 가는 길을 막게 됩니다",
+        WireCannotBuild::InCamp => "야영지에서는 지을 수 없습니다",
+    }
+}
+
+fn reject(why: RejectReason) -> String {
+    match why {
+        RejectReason::RoomFull { capacity } => {
+            format!("방이 가득 찼습니다 ({capacity} / {capacity})")
+        }
+        RejectReason::BadRoomCode => "올바르지 않은 방 코드입니다".to_string(),
+        RejectReason::BadName => {
+            "이름은 한글, 영문자, 숫자, 띄어쓰기, -, _로 1~12자여야 합니다".to_string()
+        }
+        RejectReason::ServerFull => "서버가 가득 찼습니다. 나중에 다시 시도하십시오".to_string(),
+        RejectReason::VersionMismatch { server } => format!(
+            "게임을 업데이트하거나 새로 고치십시오. 서버의 프로토콜은 {server}이고, 이 게임의 프로토콜은 {PROTOCOL_VERSION}입니다"
+        ),
+    }
+}
+
+fn name_problem(err: &NameError) -> String {
+    match err {
+        NameError::Empty => "이름을 입력하십시오".to_string(),
+        NameError::TooLong { max } => format!("이름은 {max}자 이하여야 합니다"),
+        NameError::BadChar(c) => format!(
+            "이름에 쓸 수 없는 글자가 있습니다 ('{c}'). 한글, 영문자, 숫자, 띄어쓰기, -, _만 쓸 수 있습니다"
+        ),
+    }
+}
+
+fn room_problem(err: &RoomCodeError) -> String {
+    match err {
+        RoomCodeError::Empty => "방 코드가 비어 있습니다".to_string(),
+        RoomCodeError::TooLong { max } => format!("방 코드는 {max}자 이하여야 합니다"),
+        RoomCodeError::BadChar(c) => {
+            format!("방 코드에 쓸 수 없는 글자가 있습니다 ('{c}'). a-z, 0-9, -, _만 쓸 수 있습니다")
+        }
+    }
+}
+
+fn launch_problem(err: &LaunchError) -> String {
+    match err {
+        LaunchError::UnknownArgument(arg) => format!("알 수 없는 인자입니다: {arg}"),
+        LaunchError::MissingValue(flag) => format!("{flag}에는 값이 필요합니다"),
+        LaunchError::BadRoomCode(err) => room_problem(err),
+        LaunchError::BadServerUrl(url) => {
+            format!("서버 주소는 ws:// 또는 wss://로 시작해야 합니다 (입력: {url})")
+        }
+        LaunchError::BadProfile(profile) => format!(
+            "--profile 값은 영문자, 숫자, -, _로 1~{MAX_PROFILE_LEN}자여야 합니다 (입력: {profile})"
+        ),
+    }
+}
+
+fn heading(problem: &Problem) -> &'static str {
+    match problem {
+        Problem::Rejected(_) => "입장이 거절되었습니다",
+        Problem::Disconnected(_) => "접속이 끊겼습니다",
+        Problem::Unreachable { .. } => "서버에 접속할 수 없습니다",
+        Problem::Failed { .. } => "시작할 수 없습니다",
+        Problem::TakenOver => "자리를 넘겨주었습니다",
+    }
+}
+
+fn disconnect(why: &Disconnect) -> String {
+    match why {
+        Disconnect::Closed => "서버가 접속을 닫았습니다".to_string(),
+        Disconnect::TooLarge { bytes, limit } => {
+            format!("서버가 보낸 메시지({bytes}바이트)가 한도({limit}바이트)를 넘었습니다")
+        }
+        Disconnect::BadMessage { detail } => {
+            format!("서버가 보낸 메시지를 해석할 수 없습니다 ({detail})")
+        }
+        Disconnect::Transport(detail) => detail.clone(),
+    }
+}
+
+fn reason(problem: &Problem) -> String {
+    match problem {
+        Problem::Rejected(why) => reject(*why),
+        Problem::Disconnected(why) => disconnect(why),
+        Problem::Unreachable {
+            server,
+            reason: Some(reason),
+        } => format!(
+            "{server}에 접속하지 못했습니다 ({}). 주소가 맞는지, 서버가 켜져 있는지 확인하십시오",
+            disconnect(reason)
+        ),
+        Problem::Unreachable {
+            server,
+            reason: None,
+        } => format!(
+            "{server}에 접속하지 못했습니다. 주소가 맞는지, 서버가 켜져 있는지 확인하십시오"
+        ),
+        Problem::Failed { detail } => {
+            format!("서버가 보낸 입장 안내를 쓸 수 없습니다: {detail}")
+        }
+        Problem::TakenOver => "다른 창이 이 자리를 이어받았습니다".to_string(),
+    }
+}

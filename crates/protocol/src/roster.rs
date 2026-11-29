@@ -11,7 +11,7 @@ pub struct WireRoster {
     pub members: Vec<WireMember>,
 }
 
-/// 방에 있는 사람 하나입니다. 네 명이 모두 12자 이름이면 명단 하나가 약 65바이트입니다.
+/// 방에 있는 사람 하나입니다. 네 명이 모두 한글 12자 이름이면(이름 하나가 36바이트) 명단 하나가 약 160바이트입니다.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireMember {
     /// 플레이어 번호입니다. 스냅샷의 `WirePlayer::id`와 같습니다.

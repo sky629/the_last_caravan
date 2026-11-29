@@ -3,12 +3,13 @@
 //! 한계는 측정한 크기보다 3%에서 6% 큰 값입니다. 한계를 넘으면 접속 하나가 쓰는 대역폭이 늘어난 것이므로, 다음 단계의 설계를 다시 정해야 합니다.
 
 use caravan_protocol::{
-    ServerMsg, Snapshot, WireAim, WireAngle, WireAttack, WireBoss, WireBossAct, WireBuffs,
-    WireGroundWeapon, WireInteraction, WireLife, WireLoadout, WireMonster, WireMonsterEffects,
-    WireMonsterKind, WireMonsterStatus, WireNightStep, WireNode, WirePhase, WirePile, WirePlayer,
-    WirePos, WireProjectile, WirePrompt, WireRecordRow, WireReport, WireShot, WireStruck,
+    ClientMsg, PROTOCOL_VERSION, PlayerName, RoomCode, ServerLimits, ServerMsg, Snapshot, WireAim,
+    WireAngle, WireAttack, WireBoss, WireBossAct, WireBuffs, WireGroundWeapon, WireInteraction,
+    WireLife, WireLoadout, WireMember, WireMonster, WireMonsterEffects, WireMonsterKind,
+    WireMonsterStatus, WireNightStep, WireNode, WirePhase, WirePile, WirePlayer, WirePos,
+    WireProjectile, WirePrompt, WireRecordRow, WireReport, WireRoster, WireShot, WireStruck,
     WireStructureKind, WireTile, WireTower, WireTowerState, WireWagon, WireWeaponKind,
-    encode_server,
+    encode_client, encode_server,
 };
 
 /// 세 효과가 모두 걸린 몬스터의 종류와 효과입니다. 효과가 크기를 늘리지 않는다는 것을 가장 큰 경우로 확인하려고 모든 몬스터가 이 상태입니다.
@@ -437,6 +438,91 @@ fn the_result_of_four_players_with_the_longest_names_is_sent_once_and_is_small()
     let size = encode_server(&result).len();
     println!(
         "result: 4 players with 12-letter names, sent once when the result opens: {size} bytes"
+    );
+    assert!(size < 200, "{size} bytes");
+}
+
+/// 한글 완성형 12자의 이름입니다. 한 글자가 UTF-8에서 3바이트이므로 이름 하나가 36바이트이고, 이름이 될 수 있는 가장 긴 글자입니다.
+fn longest_name(index: usize) -> String {
+    let letters: Vec<char> = "가나다라마바사아자차카타파하".chars().collect();
+    (0..PlayerName::MAX_CHARS)
+        .map(|offset| letters[(index + offset) % letters.len()])
+        .collect()
+}
+
+#[test]
+fn the_longest_hangul_name_is_thirty_six_bytes_and_the_longest_name_of_any_letters() {
+    let name = longest_name(0);
+    assert_eq!(name.chars().count(), 12);
+    assert_eq!(name.len(), 36);
+    assert!(PlayerName::parse(&name).is_ok());
+}
+
+#[test]
+fn a_join_with_the_longest_name_and_room_code_is_far_under_the_limit_for_a_client_message() {
+    let join = ClientMsg::Join {
+        version: PROTOCOL_VERSION,
+        room: Some("a".repeat(RoomCode::MAX_LEN)),
+        name: longest_name(0),
+        token: Some(caravan_protocol::SeatToken([0xFF; 16])),
+    };
+    let size = encode_client(&join).len();
+    println!("join: the longest room code and name: {size} bytes");
+    assert_eq!(size, 1 + 1 + 1 + 1 + 16 + 1 + 36 + 1 + 16, "{size} bytes");
+    assert!(
+        size < ServerLimits::default().max_message_bytes / 20,
+        "{size} bytes"
+    );
+}
+
+#[test]
+fn the_roster_of_four_players_with_twelve_hangul_letters_each_is_small_and_sent_only_when_it_changes()
+ {
+    let roster = ServerMsg::Roster(WireRoster {
+        revision: 16_384,
+        members: (0..4)
+            .map(|index| WireMember {
+                id: 1_000_000 + index as u32,
+                name: longest_name(index),
+                here: true,
+            })
+            .collect(),
+    });
+    let size = encode_server(&roster).len();
+    println!(
+        "roster: 4 players with 12 hangul letters, 3-byte ids and a 3-byte revision: {size} bytes"
+    );
+    // 변형 1바이트, 번호 3바이트, 목록의 길이 1바이트, 플레이어마다 번호 3바이트와 이름의 길이 1바이트와 이름 36바이트와 자리 1바이트입니다.
+    assert_eq!(size, 1 + 3 + 1 + 4 * (3 + 1 + 36 + 1), "{size} bytes");
+    assert!(size < 200, "{size} bytes");
+}
+
+#[test]
+fn the_result_of_four_players_with_twelve_hangul_letters_each_is_sent_once_and_is_small() {
+    let result = ServerMsg::Debrief(WireReport {
+        expedition: 7,
+        day: 3,
+        elapsed_secs: 3_600,
+        tower_kills: 1_000,
+        rows: (0..4)
+            .map(|index| WireRecordRow {
+                name: longest_name(index),
+                kills: 5_000,
+                revives: 20,
+                downs: 20,
+                deposited: 2_000,
+            })
+            .collect(),
+    });
+    let size = encode_server(&result).len();
+    println!(
+        "result: 4 players with 12 hangul letters, sent once when the result opens: {size} bytes"
+    );
+    // 변형 1, 원정 1, 날 1, 시간 2, 처치 2, 목록의 길이 1에 이어서, 플레이어마다 이름 37, 처치 2, 부활 1, 쓰러짐 1, 맡긴 자원 2바이트입니다.
+    assert_eq!(
+        size,
+        1 + 1 + 1 + 2 + 2 + 1 + 4 * (37 + 2 + 1 + 1 + 2),
+        "{size} bytes"
     );
     assert!(size < 200, "{size} bytes");
 }

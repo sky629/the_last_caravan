@@ -1,19 +1,21 @@
 //! 화면 위에 표시할 내용(HUD)을 정하는 곳입니다. 문구, 막대의 채움 비율, 색의 종류만 정하고, 그리는 일은 Bevy 쪽이 합니다.
 //!
-//! 문구는 영어입니다. Bevy의 기본 글꼴이 영문만 표시하고, 글꼴 파일을 따로 넣지 않기 때문입니다.
+//! 문구는 `Phrase`(문구의 종류와 값)로 만들고 지금 언어(`Lang`)로 글자를 만듭니다. `Hud`는 글자를 가지므로 그리는 쪽은 언어를 모릅니다.
+//! `Hud::of`가 프레임마다 지금의 언어로 새로 만드므로, 언어를 바꾸면 바로 다음 프레임의 모든 문구가 바뀝니다.
+//! 두 언어의 `Hud`는 같은 상황에서 같은 칸을 채우고, 칸의 글자만 다릅니다.
 //! 모든 값은 지금 그리는 `Frame`에서 오므로, 막대는 그 피해를 일으킨 공격이 화면에 나타난 뒤에 줄어듭니다.
 
 use caravan_protocol::{
-    PROTOCOL_VERSION, RejectReason, RoomCode, WireBuildRefusal, WireCannotBuild, WireInteraction,
-    WireLife, WireLoadout, WireMember, WireNightStep, WireOutcome, WirePhase, WirePrompt,
-    WireRecordRow, WireRepairTarget, WireReport, WireStructureKind, WireTowerState, WireWeaponKind,
-    WorldInfo,
+    RoomCode, WireInteraction, WireLife, WireLoadout, WireMember, WireNightStep, WireOutcome,
+    WirePhase, WirePrompt, WireRecordRow, WireRepairTarget, WireReport, WireStructureKind,
+    WireTowerState, WorldInfo,
 };
 use caravan_rules::Team;
 
 use crate::boss;
 use crate::interp::{Frame, PlayerView};
 use crate::session::Session;
+use crate::text::{Lang, Phrase, RecordColumn, display_width, pad_end, pad_start};
 
 /// 한 프레임에 표시할 모든 것입니다. 없는 값은 `None`이거나 비어 있고, Bevy 쪽은 그 칸을 숨깁니다.
 #[derive(Clone, Debug, PartialEq)]
@@ -22,7 +24,7 @@ pub struct Hud {
     pub connection: String,
     pub room: Option<String>,
     pub expedition: Option<String>,
-    /// 「DAY 1 / 3」이나 「NIGHT 2 / 3」처럼 지금이 몇 번째 날의 낮인지 밤인지입니다. 야영지에서는 `CAMP`이고, 결과를 보여 주는 동안에는 없습니다.
+    /// 「DAY 1 / 3」이나 「NIGHT 2 / 3」(한국어는 「낮 1 / 3」, 「밤 2 / 3」)처럼 지금이 몇 번째 날의 낮인지 밤인지입니다. 야영지에서는 야영지의 이름이고, 결과를 보여 주는 동안에는 없습니다.
     pub day: Option<String>,
     /// 낮의 남은 시간, 밤의 무리 번호, 새벽이 끝나기까지의 시간입니다. 결과를 보여 주는 동안에는 없습니다.
     pub timer: Option<String>,
@@ -32,12 +34,12 @@ pub struct Hud {
     pub carry: Option<String>,
     /// 내가 들고 있는 무기와 바꾸는 키입니다. 내 캐릭터가 화면에 있으면 항상 있고, 쓰러졌어도 무기는 들고 있습니다.
     pub weapon: Option<String>,
-    /// 무기를 버리는 키의 안내입니다. `G  DROP`이고, 서버가 G를 눌렀을 때 실제로 버려 줄 때만 있습니다. 원정 중에 살아 있고, 부활, 수리, 채집, 건설, 상자 열기, 밀려남을 하고 있지 않고, 두 칸에 모두 무기가 있어야 합니다.
+    /// 무기를 버리는 키의 안내입니다. `G` 키와 하는 일이고, 서버가 G를 눌렀을 때 실제로 버려 줄 때만 있습니다. 원정 중에 살아 있고, 부활, 수리, 채집, 건설, 상자 열기, 밀려남을 하고 있지 않고, 두 칸에 모두 무기가 있어야 합니다.
     pub drop_weapon: Option<String>,
-    /// 내가 받은 버프의 이름입니다. `HASTE`(공격 속도)와 `SWIFT`(이동 속도) 가운데 받은 것을 두 칸 띄워 적습니다.
+    /// 내가 받은 버프의 이름입니다. 공격 속도와 이동 속도의 버프 가운데 받은 것을 두 칸 띄워 적습니다.
     /// 살아 있고 버프가 있을 때만 있고, 결과를 보여 주는 동안에도 없습니다. 다른 플레이어의 버프는 보이지 않습니다.
     pub buffs: Option<String>,
-    /// 건설 키(B)가 지을 포탑의 종류와 비용입니다. `BUILD  SLOW TOWER  15`처럼 적습니다. 원정 중에만 있고, E를 누르면 바뀝니다.
+    /// 건설 키(B)가 지을 포탑의 종류와 비용입니다. 원정 중에만 있고, E를 누르면 바뀝니다.
     pub build: Option<String>,
     /// F를 누르면 하게 되는 일의 안내입니다. 서버가 정해서 스냅샷에 실어 보내고, 내 캐릭터의 것만 표시합니다.
     pub hint: Option<String>,
@@ -67,12 +69,12 @@ pub struct Hud {
 /// 야영지의 준비 목록입니다.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CampPanel {
-    /// 방 코드와 C로 하게 되는 일입니다. 웹은 `ROOM k7m2q   C  COPY LINK`, PC는 `ROOM k7m2q   C  COPY CODE`이고, 복사한 직후에는 `ROOM k7m2q   LINK COPIED`처럼 바뀝니다.
+    /// 방 코드와 C로 하게 되는 일입니다. 웹은 링크를, PC는 방 코드를 복사하고, 복사한 직후에는 복사했다는 알림으로 바뀝니다.
     pub room_line: String,
-    /// 방에 있는 플레이어마다 한 줄이고 번호 순서입니다. 줄은 플레이어의 이름이고(명단에 아직 없으면 `PLAYER 번호`), 내 줄에는 `(YOU)`가 붙고,
-    /// 자리를 비운 플레이어(접속이 끊겼거나 조작이 없음)는 `AWAY`, 준비한 플레이어는 `READY`, 아니면 `...`입니다.
+    /// 방에 있는 플레이어마다 한 줄이고 번호 순서입니다. 줄은 플레이어의 이름이고(명단에 아직 없으면 플레이어 번호), 내 줄에는 나라는 표시가 붙고,
+    /// 자리를 비운 플레이어(접속이 끊겼거나 조작이 없음)는 자리를 비웠다는 글자, 준비한 플레이어는 준비했다는 글자, 아니면 `...`입니다.
     pub rows: Vec<String>,
-    /// 내가 R을 누르면 하게 되는 일입니다. 준비하지 않았으면 `R  READY`, 준비했으면 `R  CANCEL READY`입니다.
+    /// 내가 R을 누르면 하게 되는 일입니다. 준비하지 않았으면 준비하고, 준비했으면 준비를 취소합니다.
     pub hint: String,
     /// 모두가 준비해서 카운트다운이 도는 동안의 남은 시간입니다.
     pub countdown: Option<String>,
@@ -81,13 +83,13 @@ pub struct CampPanel {
 /// 결과 화면입니다. 위에 원정이 성공했는지와 요약이 있고, 아래에 플레이어마다 한 줄의 기록이 있습니다.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DebriefPanel {
-    /// `EXPEDITION SUCCESS`나 `EXPEDITION FAILED`입니다.
+    /// 원정이 성공했는지 실패했는지입니다.
     pub title: String,
     pub tone: BannerTone,
-    /// `DAYS 3 / 3    TIME 14:32    TOWER KILLS 41`입니다. 버틴 날은 원정이 끝난 날이고, 시간은 분과 초입니다.
+    /// 버틴 날, 걸린 시간(분과 초), 포탑이 처치한 수입니다. 버틴 날은 원정이 끝난 날입니다.
     /// 지금 그리는 원정의 결과가 아직 도착하지 않았으면 없습니다.
     pub summary: Option<String>,
-    /// 표의 머리 줄 하나와 플레이어마다 한 줄이고, 플레이어 번호 순서입니다. 칸은 글자 수를 맞춰서 한 줄씩 세로로 나란히 서고,
+    /// 표의 머리 줄 하나와 플레이어마다 한 줄이고, 플레이어 번호 순서입니다. 칸은 글꼴의 칸(영문자는 한 칸, 한글은 두 칸)을 맞춰서 한 줄씩 세로로 나란히 서고,
     /// 이름은 왼쪽에 맞추고 수는 오른쪽에 맞춥니다. 요약과 같이 결과가 아직 도착하지 않았으면 비어 있습니다.
     pub table: Vec<String>,
     /// 내가 Enter를 누르면 하게 되는 일과 확인한 사람의 수입니다. 내가 확인했으면 기다리라는 안내입니다.
@@ -99,9 +101,9 @@ pub struct DebriefPanel {
 /// 나가기 확인 창입니다. 질문 한 줄과 두 키가 하는 일입니다.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LeavePanel {
-    /// `LEAVE THE ROOM?`입니다.
+    /// 방을 나갈지 묻는 질문입니다.
     pub title: String,
-    /// `ENTER  LEAVE      ESC  STAY`입니다.
+    /// Enter와 Esc가 하는 일입니다.
     pub action: String,
 }
 
@@ -155,15 +157,18 @@ pub struct Invite {
 }
 
 impl Invite {
-    fn line(self, room: &RoomCode) -> String {
-        let what = match self.kind {
-            InviteKind::Link => "LINK",
-            InviteKind::Code => "CODE",
-        };
+    fn phrase(self, room: &RoomCode) -> Phrase {
+        let room = room.to_string();
         if self.copied {
-            format!("ROOM {room}   {what} COPIED")
+            Phrase::RoomCopied {
+                room,
+                kind: self.kind,
+            }
         } else {
-            format!("ROOM {room}   C  COPY {what}")
+            Phrase::RoomCopy {
+                room,
+                kind: self.kind,
+            }
         }
     }
 }
@@ -199,24 +204,24 @@ impl Hud {
         }
     }
 
-    /// 접속 상태와 지금 그릴 방의 모습에서 HUD에 표시할 내용을 만듭니다. 방에 들어가기 전에는 `frame`이 없습니다.
-    pub fn of(session: &Session, frame: Option<&Frame>, invite: Invite) -> Hud {
+    /// 접속 상태와 지금 그릴 방의 모습에서 HUD에 표시할 내용을 `lang`으로 만듭니다. 방에 들어가기 전에는 `frame`이 없습니다.
+    pub fn of(session: &Session, frame: Option<&Frame>, invite: Invite, lang: Lang) -> Hud {
         let mut hud = Hud {
-            connection: session.status_text(),
+            connection: lang.say(&session.status()),
             ..Hud::none()
         };
         if let Some(joined) = session.joined() {
-            hud.room = Some(format!("ROOM {}", joined.room));
-            hud.leave = joined.leave_prompt.is_open().then(leave_panel);
+            hud.room = Some(lang.say(&Phrase::Room(joined.room.to_string())));
+            hud.leave = joined.leave_prompt.is_open().then(|| leave_panel(lang));
         }
-        hud.banner = session_banner(session, frame);
+        hud.banner = session_banner(session, frame, lang);
 
         let (Some(joined), Some(frame)) = (session.joined(), frame) else {
             return hud;
         };
         let you = joined.welcome.you;
         let my_team = Team(joined.welcome.team);
-        (hud.day, hud.timer) = phase_text(&frame.phase, joined.welcome.world.day_count);
+        (hud.day, hud.timer) = phase_text(&frame.phase, joined.welcome.world.day_count, lang);
         match &frame.phase {
             WirePhase::Camp {
                 ready, starting_in, ..
@@ -229,13 +234,14 @@ impl Hud {
                     ready,
                     *starting_in,
                     &joined.roster,
-                    invite.line(&joined.room),
+                    lang.say(&invite.phrase(&joined.room)),
+                    lang,
                 ));
             }
             phase => {
                 // 보관함은 원정의 것이므로 야영지에서는 보이지 않습니다.
-                hud.expedition = Some(format!("EXPEDITION {}", frame.expedition));
-                hud.stash = Some(format!("STASH  {}", frame.stash));
+                hud.expedition = Some(lang.say(&Phrase::Expedition(frame.expedition)));
+                hud.stash = Some(lang.say(&Phrase::Stash(frame.stash)));
                 if let WirePhase::Debrief {
                     outcome,
                     secs_left,
@@ -254,40 +260,44 @@ impl Hud {
                         you,
                         agreement(&joined.roster, &frame.players, confirmed),
                         report.map(|report| (report, joined.welcome.world.day_count)),
+                        lang,
                     ));
                 }
             }
         }
         hud.wagon = Some(Meter {
-            label: format!("WAGON  {} / {}", frame.wagon.hp, frame.wagon.max_hp),
+            label: lang.say(&Phrase::Wagon {
+                hp: frame.wagon.hp,
+                max_hp: frame.wagon.max_hp,
+            }),
             fraction: bar_fraction(frame.wagon.hp, frame.wagon.max_hp),
             tone: Tone::Wagon,
         });
-        hud.boss = boss::boss_view(frame).map(|view| view.meter());
+        hud.boss = boss::boss_view(frame).map(|view| view.meter(lang));
         // 보스가 나타나기를 기다리는 동안 화면 가운데에 크게 위험을 알립니다. 방에 들어간 뒤에는 접속 안내가 없으므로 겹치지 않습니다.
-        hud.banner = warning_banner(frame);
+        hud.banner = warning_banner(frame, lang);
         hud.allies = frame
             .players
             .iter()
             .filter(|player| player.id != you && player.team.is_allied_with(my_team))
-            .map(ally_meter)
+            .map(|ally| ally_meter(ally, lang))
             .collect();
 
         if let Some(me) = frame.player(you) {
-            hud.me = Some(my_meter(me));
-            hud.weapon = Some(weapon_text(me.loadout));
-            hud.stamina = stamina_meter(me);
+            hud.me = Some(my_meter(me, lang));
+            hud.weapon = Some(weapon_text(me.loadout, lang));
+            hud.stamina = stamina_meter(me, lang);
             // 결과 화면에서는 세계가 멈춰 있고 F와 B를 처리하지 않습니다. 그래서 원정이 끝난 순간에 멈춘 안내(F의 안내, 진행 막대, 거절 이유, 출혈 시간)는 보여 주지 않습니다.
             if matches!(frame.phase, WirePhase::Debrief { .. }) {
                 return hud;
             }
-            hud.buffs = buffs_text(me);
+            hud.buffs = buffs_text(me, lang);
             // 야영지에서는 건설할 수 없고 종류도 바뀌지 않으므로 원정 중에만 보여 줍니다.
             if !matches!(frame.phase, WirePhase::Camp { .. }) {
-                hud.build = Some(build_text(me.build_kind, &joined.welcome.world));
+                hud.build = Some(build_text(me.build_kind, &joined.welcome.world, lang));
             }
-            hud.hint = me.prompt.map(prompt_text);
-            hud.action = action_meter(me, frame, &joined.welcome.world);
+            hud.hint = me.prompt.map(|prompt| prompt_text(prompt, lang));
+            hud.action = action_meter(me, frame, &joined.welcome.world, lang);
             if let WireLife::Alive {
                 carried,
                 interaction,
@@ -297,15 +307,19 @@ impl Hud {
             {
                 // 든 자원은 원정의 것이므로 야영지에서는 보이지 않습니다.
                 if !matches!(frame.phase, WirePhase::Camp { .. }) {
-                    hud.carry = Some(carry_text(carried, joined.welcome.world.carry_capacity));
+                    hud.carry = Some(carry_text(
+                        carried,
+                        joined.welcome.world.carry_capacity,
+                        lang,
+                    ));
                     // 서버는 원정 중에, 하고 있는 일이 없는 플레이어가 두 칸에 모두 무기를 가졌을 때만 버려 줍니다(`loot::drops_this_tick`).
                     // 하고 있는 일은 이 스냅샷이 보여 주는 값이고, 서버가 다음 Tick이 시작될 때 보는 값과 같습니다.
                     hud.drop_weapon = (interaction.is_none() && me.loadout.spare.is_some())
-                        .then(|| DROP_HINT.to_string());
+                        .then(|| lang.say(&Phrase::DropWeapon));
                 }
                 hud.refusal = build_refusal
-                    .map(refusal_text)
-                    .or_else(|| repair_refusal_text(interaction));
+                    .map(|refusal| lang.say(&Phrase::CannotBuild(refusal.why)))
+                    .or_else(|| repair_refusal_text(interaction, lang));
             }
             if let WireLife::Downed {
                 bleed_secs_left,
@@ -313,47 +327,44 @@ impl Hud {
             } = me.life
             {
                 let secs = whole_secs(bleed_secs_left);
-                hud.bleed = Some(if revive_progress.is_some() {
-                    format!("DOWNED  BEING REVIVED  ({secs}s LEFT)")
+                hud.bleed = Some(lang.say(&if revive_progress.is_some() {
+                    Phrase::DownedBeingRevived { secs }
                 } else {
-                    format!("DOWNED  BLEEDING OUT IN {secs}s")
-                });
+                    Phrase::DownedBleeding { secs }
+                }));
             }
         }
         hud
     }
 }
 
-/// 무기를 버리는 키의 안내 문구입니다.
-const DROP_HINT: &str = "G  DROP";
-
 /// 나가기 확인 창의 문구입니다. 방에 들어간 뒤라면 첫 스냅샷을 기다리는 동안과 결과 화면에서도 같습니다.
-fn leave_panel() -> LeavePanel {
+fn leave_panel(lang: Lang) -> LeavePanel {
     LeavePanel {
-        title: "LEAVE THE ROOM?".to_string(),
-        action: "ENTER  LEAVE      ESC  STAY".to_string(),
+        title: lang.say(&Phrase::LeaveTitle),
+        action: lang.say(&Phrase::LeaveKeys),
     }
 }
 
 /// 마지막 무리를 모두 처치하고 보스가 나타나기를 기다리는 동안의 경고입니다. 남은 시간은 올림한 초입니다.
-fn warning_banner(frame: &Frame) -> Option<Banner> {
+fn warning_banner(frame: &Frame, lang: Lang) -> Option<Banner> {
     boss::warning_secs(frame).map(|secs| Banner {
-        title: format!("THE BOSS IS COMING  {secs}"),
+        title: lang.say(&Phrase::BossComing { secs }),
         tone: BannerTone::Bad,
     })
 }
 
 /// 방에 들어가기 전과 첫 스냅샷을 기다리는 동안 화면 가운데에 띄울 안내입니다.
 /// 끝난 세션은 `Flow`가 곧바로 시작 화면으로 돌아가서 이유를 시작 화면에 보여 주므로, 이 함수에 오지 않습니다.
-fn session_banner(session: &Session, frame: Option<&Frame>) -> Option<Banner> {
+fn session_banner(session: &Session, frame: Option<&Frame>, lang: Lang) -> Option<Banner> {
     match session {
         Session::InRoom(_) if frame.is_some() => None,
         Session::InRoom(_) => Some(Banner {
-            title: "Waiting for the first snapshot...".to_string(),
+            title: lang.say(&Phrase::WaitingForSnapshot),
             tone: BannerTone::Info,
         }),
         _ => Some(Banner {
-            title: session.status_text(),
+            title: lang.say(&session.status()),
             tone: BannerTone::Info,
         }),
     }
@@ -369,65 +380,70 @@ fn debrief_panel(
     you: u32,
     (done, required): (usize, usize),
     report: Option<(&WireReport, u32)>,
+    lang: Lang,
 ) -> DebriefPanel {
     let (title, tone) = match outcome {
-        WireOutcome::Victory => ("EXPEDITION SUCCESS", BannerTone::Good),
-        WireOutcome::Defeat => ("EXPEDITION FAILED", BannerTone::Bad),
+        WireOutcome::Victory => (Phrase::ExpeditionSuccess, BannerTone::Good),
+        WireOutcome::Defeat => (Phrase::ExpeditionFailed, BannerTone::Bad),
     };
-    let count = format!("({done} / {required})");
     let action = if confirmed.contains(&you) {
-        format!("WAITING FOR THE OTHERS  {count}")
+        Phrase::WaitingForOthers { done, required }
     } else {
-        format!("ENTER  BACK TO CAMP  {count}")
+        Phrase::BackToCamp { done, required }
     };
     DebriefPanel {
-        title: title.to_string(),
+        title: lang.say(&title),
         tone,
         summary: report.map(|(report, day_count)| {
-            format!(
-                "DAYS {} / {day_count}    TIME {}    TOWER KILLS {}",
-                report.day,
-                minutes_and_seconds(report.elapsed_secs),
-                report.tower_kills
-            )
+            lang.say(&Phrase::Summary {
+                day: report.day,
+                day_count,
+                elapsed_secs: report.elapsed_secs,
+                tower_kills: report.tower_kills,
+            })
         }),
-        table: report.map_or_else(Vec::new, |(report, _)| record_table(&report.rows)),
-        action,
-        countdown: format!("BACK TO CAMP IN {}s", whole_secs(secs_left)),
+        table: report.map_or_else(Vec::new, |(report, _)| record_table(&report.rows, lang)),
+        action: lang.say(&action),
+        countdown: lang.say(&Phrase::BackToCampIn(whole_secs(secs_left))),
     }
 }
 
-/// `872`초는 `14:32`이고 `307`초는 `05:07`입니다. 한 시간이 넘어도 분으로 셉니다.
-fn minutes_and_seconds(secs: u32) -> String {
-    format!("{:02}:{:02}", secs / 60, secs % 60)
-}
-
 /// 개인별 기록의 표입니다. 머리 줄 하나와 플레이어마다 한 줄이고, 칸의 너비는 머리 글자와 그 칸에서 가장 긴 값 가운데 긴 쪽입니다.
-/// 글꼴의 글자 너비가 같으므로 칸이 세로로 나란히 섭니다. 이름은 왼쪽에, 수는 오른쪽에 맞춥니다.
-fn record_table(rows: &[WireRecordRow]) -> Vec<String> {
+/// 너비는 글꼴의 칸으로 셉니다. 글꼴(GalmuriMono)에서 영문자와 숫자는 한 칸이고 한글은 두 칸이므로, 칸의 수를 맞추면 칸이 세로로 나란히 섭니다.
+/// 이름은 왼쪽에, 수는 오른쪽에 맞춥니다.
+fn record_table(rows: &[WireRecordRow], lang: Lang) -> Vec<String> {
     let numbers = |row: &WireRecordRow| {
         [row.kills, row.revives, row.downs, row.deposited].map(|value| value.to_string())
     };
-    let heads = ["KILLS", "REVIVES", "DOWNS", "DEPOSITED"];
+    let head = |column| lang.say(&Phrase::RecordHead(column));
+    let name_head = head(RecordColumn::Name);
+    let heads = [
+        RecordColumn::Kills,
+        RecordColumn::Revives,
+        RecordColumn::Downs,
+        RecordColumn::Deposited,
+    ]
+    .map(head);
     let name_width = rows
         .iter()
-        .map(|row| row.name.len())
-        .fold("NAME".len(), usize::max);
+        .map(|row| display_width(&row.name))
+        .fold(display_width(&name_head), usize::max);
     let widths: Vec<usize> = (0..heads.len())
         .map(|column| {
             rows.iter()
-                .map(|row| numbers(row)[column].len())
-                .fold(heads[column].len(), usize::max)
+                .map(|row| display_width(&numbers(row)[column]))
+                .fold(display_width(&heads[column]), usize::max)
         })
         .collect();
     let line = |name: &str, cells: [String; 4]| {
-        let mut line = format!("{name:<name_width$}");
+        let mut line = pad_end(name, name_width);
         for (cell, width) in cells.iter().zip(&widths) {
-            line.push_str(&format!("   {cell:>width$}"));
+            line.push_str("   ");
+            line.push_str(&pad_start(cell, *width));
         }
         line
     };
-    let mut table = vec![line("NAME", heads.map(str::to_string))];
+    let mut table = vec![line(&name_head, heads)];
     table.extend(rows.iter().map(|row| line(&row.name, numbers(row))));
     table
 }
@@ -449,6 +465,7 @@ fn camp_panel(
     starting_in: Option<f32>,
     roster: &[WireMember],
     room_line: String,
+    lang: Lang,
 ) -> CampPanel {
     let rows = players
         .iter()
@@ -456,92 +473,92 @@ fn camp_panel(
             let member = roster.iter().find(|member| member.id == player.id);
             let called = match member {
                 Some(member) => member.name.clone(),
-                None => format!("PLAYER {}", player.id),
+                None => lang.say(&Phrase::PlayerNumber(player.id)),
             };
             let name = if player.id == you {
-                format!("{called}  (YOU)")
+                format!("{called}  {}", lang.say(&Phrase::YouMark))
             } else {
                 called
             };
             // 자리를 비운 사람은 「모두 준비」에서 빠지므로, 준비했는지보다 자리에 없다는 것을 보여 줍니다.
             let state = if member.is_some_and(|member| !member.here) {
-                "AWAY"
+                lang.say(&Phrase::Away)
             } else if ready.contains(&player.id) {
-                "READY"
+                lang.say(&Phrase::Ready)
             } else {
-                "..."
+                "...".to_string()
             };
             format!("{name}  {state}")
         })
         .collect();
-    let hint = if ready.contains(&you) {
-        "R  CANCEL READY"
-    } else {
-        "R  READY"
-    };
     CampPanel {
         room_line,
         rows,
-        hint: hint.to_string(),
-        countdown: starting_in.map(|secs| format!("STARTING IN {}", whole_secs(secs))),
+        hint: lang.say(&Phrase::ReadyHint {
+            ready: ready.contains(&you),
+        }),
+        countdown: starting_in.map(|secs| lang.say(&Phrase::StartingIn(whole_secs(secs)))),
     }
 }
 
 /// 화면 오른쪽 위에 적는 두 줄입니다. 첫 줄은 몇 번째 날의 낮인지 밤인지이고, 둘째 줄은 거기서 기다리는 것입니다.
-fn phase_text(phase: &WirePhase, day_count: u32) -> (Option<String>, Option<String>) {
+fn phase_text(phase: &WirePhase, day_count: u32, lang: Lang) -> (Option<String>, Option<String>) {
     let (day, timer) = match *phase {
         WirePhase::Day { day, secs_left } => (
-            format!("DAY {day} / {day_count}"),
-            format!("NIGHT IN {}s", whole_secs(secs_left)),
+            Phrase::DayOf { day, day_count },
+            Phrase::NightIn(whole_secs(secs_left)),
         ),
         WirePhase::Night {
             day,
             wave_count,
             step,
         } => (
-            format!("NIGHT {day} / {day_count}"),
+            Phrase::NightOf { day, day_count },
             match step {
                 WireNightStep::Waiting {
                     next_wave,
                     secs_left,
-                } => format!(
-                    "WAVE {next_wave} / {wave_count} IN {}s",
-                    whole_secs(secs_left)
-                ),
-                WireNightStep::Fighting { wave } => format!("WAVE {wave} / {wave_count}"),
-                WireNightStep::Warning { secs_left } => {
-                    format!("BOSS IN {}s", whole_secs(secs_left))
-                }
-                WireNightStep::Boss(_) => "BOSS".to_string(),
+                } => Phrase::WaveIn {
+                    wave: next_wave,
+                    wave_count,
+                    secs: whole_secs(secs_left),
+                },
+                WireNightStep::Fighting { wave } => Phrase::Wave { wave, wave_count },
+                WireNightStep::Warning { secs_left } => Phrase::BossIn(whole_secs(secs_left)),
+                WireNightStep::Boss(_) => Phrase::Boss,
             },
         ),
         WirePhase::Dawn {
             next_day,
             secs_left,
         } => (
-            "DAWN".to_string(),
-            format!("DAY {next_day} / {day_count} IN {}s", whole_secs(secs_left)),
+            Phrase::Dawn,
+            Phrase::DayIn {
+                day: next_day,
+                day_count,
+                secs: whole_secs(secs_left),
+            },
         ),
-        WirePhase::Camp { .. } => return (Some("CAMP".to_string()), None),
+        WirePhase::Camp { .. } => return (Some(lang.say(&Phrase::Camp)), None),
         WirePhase::Debrief { .. } => return (None, None),
     };
-    (Some(day), Some(timer))
+    (Some(lang.say(&day)), Some(lang.say(&timer)))
 }
 
-fn my_meter(me: &PlayerView) -> Meter {
+fn my_meter(me: &PlayerView, lang: Lang) -> Meter {
     match me.life {
         WireLife::Alive { hp, max_hp, .. } => Meter {
-            label: format!("YOU  {hp} / {max_hp}"),
+            label: lang.say(&Phrase::You { hp, max_hp }),
             fraction: bar_fraction(hp, max_hp),
             tone: Tone::Health,
         },
         WireLife::Downed { .. } => Meter {
-            label: "YOU  DOWNED".to_string(),
+            label: lang.say(&Phrase::YouDowned),
             fraction: 0.0,
             tone: Tone::Downed,
         },
         WireLife::Dead => Meter {
-            label: "YOU  DEAD".to_string(),
+            label: lang.say(&Phrase::YouDead),
             fraction: 0.0,
             tone: Tone::Gone,
         },
@@ -549,10 +566,10 @@ fn my_meter(me: &PlayerView) -> Meter {
 }
 
 /// 내 달리기 게이지입니다. 서버가 백분율을 보내므로 100에 대한 비율입니다. 쓰러졌거나 사망했으면 게이지가 없습니다.
-fn stamina_meter(me: &PlayerView) -> Option<Meter> {
+fn stamina_meter(me: &PlayerView, lang: Lang) -> Option<Meter> {
     match me.life {
         WireLife::Alive { stamina, .. } => Some(Meter {
-            label: "STAMINA".to_string(),
+            label: lang.say(&Phrase::Stamina),
             fraction: bar_fraction(u32::from(stamina), 100),
             tone: Tone::Stamina,
         }),
@@ -560,11 +577,11 @@ fn stamina_meter(me: &PlayerView) -> Option<Meter> {
     }
 }
 
-fn ally_meter(ally: &PlayerView) -> Meter {
-    let name = format!("P{}", ally.id);
+fn ally_meter(ally: &PlayerView, lang: Lang) -> Meter {
+    let id = ally.id;
     match ally.life {
         WireLife::Alive { hp, max_hp, .. } => Meter {
-            label: format!("{name}  {hp} / {max_hp}"),
+            label: lang.say(&Phrase::AllyHp { id, hp, max_hp }),
             fraction: bar_fraction(hp, max_hp),
             tone: Tone::Health,
         },
@@ -572,15 +589,21 @@ fn ally_meter(ally: &PlayerView) -> Meter {
             bleed_secs_left,
             revive_progress,
         } => Meter {
-            label: match revive_progress {
-                Some(progress) => format!("{name}  REVIVING {}%", percent(progress)),
-                None => format!("{name}  DOWNED {}s", whole_secs(bleed_secs_left)),
-            },
+            label: lang.say(&match revive_progress {
+                Some(progress) => Phrase::AllyReviving {
+                    id,
+                    percent: percent(progress),
+                },
+                None => Phrase::AllyDowned {
+                    id,
+                    secs: whole_secs(bleed_secs_left),
+                },
+            }),
             fraction: revive_progress.unwrap_or(0.0),
             tone: Tone::Downed,
         },
         WireLife::Dead => Meter {
-            label: format!("{name}  DEAD"),
+            label: lang.say(&Phrase::AllyDead { id }),
             fraction: 0.0,
             tone: Tone::Gone,
         },
@@ -591,13 +614,13 @@ fn ally_meter(ally: &PlayerView) -> Meter {
 /// 수리에는 진행도가 따로 없으므로, 수리하는 포탑이나 마차의 HP가 차오르는 모습을 진행도로 보여 줍니다.
 /// 포탑의 최대 HP는 종류마다 다르므로 입장 안내(`world`)의 종류표에서 읽습니다.
 /// 채집도 마찬가지로 채집하는 지점의 남은 자원(`world.node_amount`가 가득 찬 양)이 줄어드는 모습을 보여 줍니다.
-fn action_meter(me: &PlayerView, frame: &Frame, world: &WorldInfo) -> Option<Meter> {
+fn action_meter(me: &PlayerView, frame: &Frame, world: &WorldInfo, lang: Lang) -> Option<Meter> {
     match me.life {
         WireLife::Alive {
             interaction: Some(WireInteraction::Reviving { target, progress }),
             ..
         } => Some(Meter {
-            label: format!("REVIVING P{target}"),
+            label: lang.say(&Phrase::Reviving { target }),
             fraction: progress,
             tone: Tone::Progress,
         }),
@@ -609,10 +632,10 @@ fn action_meter(me: &PlayerView, frame: &Frame, world: &WorldInfo) -> Option<Met
                 }),
             ..
         } => Some(Meter {
-            label: format!(
-                "REPAIRING WAGON  {} / {}",
-                frame.wagon.hp, frame.wagon.max_hp
-            ),
+            label: lang.say(&Phrase::RepairingWagon {
+                hp: frame.wagon.hp,
+                max_hp: frame.wagon.max_hp,
+            }),
             fraction: bar_fraction(frame.wagon.hp, frame.wagon.max_hp),
             tone: Tone::Progress,
         }),
@@ -633,7 +656,7 @@ fn action_meter(me: &PlayerView, frame: &Frame, world: &WorldInfo) -> Option<Met
             };
             let max_hp = world.structure(tower.kind)?.max_hp;
             Some(Meter {
-                label: format!("REPAIRING TOWER  {hp} / {max_hp}"),
+                label: lang.say(&Phrase::RepairingTower { hp, max_hp }),
                 fraction: bar_fraction(hp, max_hp),
                 tone: Tone::Progress,
             })
@@ -644,7 +667,10 @@ fn action_meter(me: &PlayerView, frame: &Frame, world: &WorldInfo) -> Option<Met
         } => {
             let node = frame.nodes.iter().find(|candidate| candidate.id == node)?;
             Some(Meter {
-                label: format!("GATHERING  {} / {}", node.amount, world.node_amount),
+                label: lang.say(&Phrase::Gathering {
+                    amount: node.amount,
+                    total: world.node_amount,
+                }),
                 fraction: bar_fraction(node.amount, world.node_amount),
                 tone: Tone::Progress,
             })
@@ -661,7 +687,7 @@ fn action_meter(me: &PlayerView, frame: &Frame, world: &WorldInfo) -> Option<Met
                 return None;
             };
             Some(Meter {
-                label: "BUILDING TOWER".to_string(),
+                label: lang.say(&Phrase::BuildingTower),
                 fraction: progress,
                 tone: Tone::Progress,
             })
@@ -670,7 +696,7 @@ fn action_meter(me: &PlayerView, frame: &Frame, world: &WorldInfo) -> Option<Met
             interaction: Some(WireInteraction::Opening { progress, .. }),
             ..
         } => Some(Meter {
-            label: "OPENING CHEST".to_string(),
+            label: lang.say(&Phrase::OpeningChest),
             fraction: progress,
             tone: Tone::Progress,
         }),
@@ -678,7 +704,7 @@ fn action_meter(me: &PlayerView, frame: &Frame, world: &WorldInfo) -> Option<Met
             revive_progress: Some(progress),
             ..
         } => Some(Meter {
-            label: "BEING REVIVED".to_string(),
+            label: lang.say(&Phrase::BeingRevived),
             fraction: progress,
             tone: Tone::Progress,
         }),
@@ -687,88 +713,52 @@ fn action_meter(me: &PlayerView, frame: &Frame, world: &WorldInfo) -> Option<Met
 }
 
 /// 가진 두 칸의 무기와 바꾸는 키입니다. 든 무기가 앞에 오고 대괄호로 묶으며, 빈 칸은 `-`입니다.
-fn weapon_text(loadout: WireLoadout) -> String {
-    let held = weapon_name(loadout.held);
-    let spare = loadout.spare.map_or("-", weapon_name);
-    format!("WEAPON  [{held}]  {spare}  [Q]")
+fn weapon_text(loadout: WireLoadout, lang: Lang) -> String {
+    lang.say(&Phrase::Weapons {
+        held: loadout.held,
+        spare: loadout.spare,
+    })
 }
 
 /// 내가 받은 버프의 이름입니다. 받은 버프가 없으면 `None`입니다. 쓰러지면 버프가 없어지므로 살아 있을 때만 있습니다.
-fn buffs_text(me: &PlayerView) -> Option<String> {
+fn buffs_text(me: &PlayerView, lang: Lang) -> Option<String> {
     let WireLife::Alive { buffs, .. } = me.life else {
         return None;
     };
-    let names: Vec<&str> = [(buffs.haste, "HASTE"), (buffs.swift, "SWIFT")]
+    let names: Vec<String> = [(buffs.haste, Phrase::Haste), (buffs.swift, Phrase::Swift)]
         .into_iter()
-        .filter_map(|(on, name)| on.then_some(name))
+        .filter_map(|(on, name)| on.then(|| lang.say(&name)))
         .collect();
     (!names.is_empty()).then(|| names.join("  "))
 }
 
 /// 지을 포탑의 이름과 비용입니다. 서버가 보내지 않은 종류이면 비용 없이 이름만 적습니다.
-fn build_text(kind: WireStructureKind, world: &WorldInfo) -> String {
-    let name = structure_name(kind);
-    match world.structure(kind) {
-        Some(info) => format!("BUILD  {name}  {}", info.build_cost),
-        None => format!("BUILD  {name}"),
-    }
-}
-
-/// 포탑의 이름입니다. `match`가 모든 종류를 다루므로, 종류를 추가하면 여기서 컴파일 오류가 납니다.
-pub fn structure_name(kind: WireStructureKind) -> &'static str {
-    match kind {
-        WireStructureKind::Watchtower => "WATCHTOWER",
-        WireStructureKind::SlowTower => "SLOW TOWER",
-        WireStructureKind::StunTower => "STUN TOWER",
-        WireStructureKind::HasteTower => "HASTE TOWER",
-        WireStructureKind::SwiftTower => "SWIFT TOWER",
-    }
+fn build_text(kind: WireStructureKind, world: &WorldInfo, lang: Lang) -> String {
+    lang.say(&Phrase::Build {
+        kind,
+        cost: world.structure(kind).map(|info| info.build_cost),
+    })
 }
 
 /// F를 누르면 하게 되는 일의 안내 문구입니다. `match`가 모든 안내를 다루므로, 안내를 추가하면 여기서 컴파일 오류가 납니다.
-fn prompt_text(prompt: WirePrompt) -> String {
-    match prompt {
-        WirePrompt::OpenChest => "F  OPEN CHEST".to_string(),
-        WirePrompt::TakeWeapon(kind) => format!("F  TAKE {}", weapon_name(kind)),
-    }
-}
-
-/// 무기의 이름입니다. `match`가 모든 무기를 다루므로, 무기를 추가하면 여기서 컴파일 오류가 납니다.
-pub fn weapon_name(weapon: WireWeaponKind) -> &'static str {
-    match weapon {
-        WireWeaponKind::Sword => "SWORD",
-        WireWeaponKind::Bow => "BOW",
-        WireWeaponKind::Greatsword => "GREATSWORD",
-        WireWeaponKind::Spear => "SPEAR",
-        WireWeaponKind::Crossbow => "CROSSBOW",
-        WireWeaponKind::Rifle => "RIFLE",
-    }
+fn prompt_text(prompt: WirePrompt, lang: Lang) -> String {
+    lang.say(&match prompt {
+        WirePrompt::OpenChest => Phrase::OpenChest,
+        WirePrompt::TakeWeapon(kind) => Phrase::TakeWeapon(kind),
+    })
 }
 
 /// 든 자원과 상한입니다. 상한까지 들면 더 채집할 수 없으므로, 마차로 가져가라는 안내를 붙입니다.
-fn carry_text(carried: u32, capacity: u32) -> String {
-    if carried >= capacity {
-        format!("CARRY  {carried} / {capacity}  FULL - TAKE IT TO THE WAGON")
+fn carry_text(carried: u32, capacity: u32, lang: Lang) -> String {
+    lang.say(&if carried >= capacity {
+        Phrase::CarryFull { carried, capacity }
     } else {
-        format!("CARRY  {carried} / {capacity}")
-    }
-}
-
-/// 건설이 거절된 이유를 알리는 문구입니다.
-fn refusal_text(refusal: WireBuildRefusal) -> String {
-    let why = match refusal.why {
-        WireCannotBuild::NotEnoughStash => "NOT ENOUGH IN THE STASH",
-        WireCannotBuild::TowerLimit => "TOWER LIMIT REACHED",
-        WireCannotBuild::OutsideVillage => "TOO FAR FROM THE WAGON",
-        WireCannotBuild::TileTaken => "THE TILE IS TAKEN",
-        WireCannotBuild::WouldBlockPath => "IT WOULD BLOCK THE WAY TO THE WAGON",
-        WireCannotBuild::InCamp => "NOTHING CAN BE BUILT IN THE CAMP",
-    };
-    format!("CANNOT BUILD: {why}")
+        Phrase::Carry { carried, capacity }
+    })
 }
 
 /// 수리하는 중인데 보관함의 자원이 수리의 비용보다 적을 때 알리는 문구입니다.
-fn repair_refusal_text(interaction: Option<WireInteraction>) -> Option<String> {
+fn repair_refusal_text(interaction: Option<WireInteraction>, lang: Lang) -> Option<String> {
     matches!(
         interaction,
         Some(WireInteraction::Repairing {
@@ -776,20 +766,7 @@ fn repair_refusal_text(interaction: Option<WireInteraction>) -> Option<String> {
             ..
         })
     )
-    .then(|| "CANNOT REPAIR: NOT ENOUGH IN THE STASH".to_string())
-}
-
-/// 입장이 거절된 이유를 시작 화면의 한 줄로 바꿉니다. `match`가 모든 이유를 다루므로, 이유를 추가하면 여기서 컴파일 오류가 납니다.
-pub fn reject_text(reason: RejectReason) -> String {
-    match reason {
-        RejectReason::RoomFull { capacity } => format!("Room is full ({capacity} / {capacity})"),
-        RejectReason::BadRoomCode => "That room code is not valid".to_string(),
-        RejectReason::BadName => "Name must be 1-12 letters, digits, spaces, - or _".to_string(),
-        RejectReason::ServerFull => "The server is full. Try again later".to_string(),
-        RejectReason::VersionMismatch { server } => format!(
-            "Update or reload: the server speaks protocol {server}, this game speaks {PROTOCOL_VERSION}"
-        ),
-    }
+    .then(|| lang.say(&Phrase::CannotRepairStash))
 }
 
 /// 막대의 채움 비율입니다. 화면에 막대를 그리는 곳은 모두 이 함수로 비율을 구합니다.
@@ -815,9 +792,10 @@ fn whole_secs(secs: f32) -> u32 {
 mod tests {
     use super::*;
     use caravan_protocol::{
-        ClientEvent, PlayerName, RejectReason, RoomCode, SeatToken, ServerMsg, Welcome, WireAim,
-        WireBoss, WireBossAct, WireBuffs, WireMonsterEffects, WireMonsterKind, WireNode,
-        WireRoster, WireShot, WireTile, WireTower, WireWagon,
+        ClientEvent, PlayerName, RoomCode, SeatToken, ServerMsg, Welcome, WireAim, WireBoss,
+        WireBossAct, WireBuffs, WireBuildRefusal, WireCannotBuild, WireMonsterEffects,
+        WireMonsterKind, WireNode, WireRoster, WireShot, WireTile, WireTower, WireWagon,
+        WireWeaponKind,
     };
     use caravan_rules::{Seed, Sim, Team, Tuning, Vec2};
 
@@ -827,6 +805,8 @@ mod tests {
     use crate::start::JoinRequest;
 
     const YOU: u32 = 1;
+    const EN: Lang = Lang::En;
+    const KO: Lang = Lang::Ko;
     const INVITE: Invite = Invite {
         kind: InviteKind::Link,
         copied: false,
@@ -924,7 +904,12 @@ mod tests {
     #[test]
     fn the_day_wave_wagon_stash_and_room_are_shown() {
         let session = session_in_room();
-        let hud = Hud::of(&session, Some(&frame(vec![player(YOU, alive(72))])), INVITE);
+        let hud = Hud::of(
+            &session,
+            Some(&frame(vec![player(YOU, alive(72))])),
+            INVITE,
+            EN,
+        );
 
         assert_eq!(hud.day.as_deref(), Some("NIGHT 2 / 3"));
         assert_eq!(hud.timer.as_deref(), Some("WAVE 2 / 3"));
@@ -944,7 +929,7 @@ mod tests {
         let shown = |phase| {
             let mut frame = frame(vec![player(YOU, alive(100))]);
             frame.phase = phase;
-            let hud = Hud::of(&session, Some(&frame), INVITE);
+            let hud = Hud::of(&session, Some(&frame), INVITE, EN);
             (hud.day, hud.timer)
         };
         let text = |day: &str, timer: &str| (Some(day.to_string()), Some(timer.to_string()));
@@ -1010,7 +995,7 @@ mod tests {
             ),
             player(4, WireLife::Dead),
         ];
-        let hud = Hud::of(&session, Some(&frame(players)), INVITE);
+        let hud = Hud::of(&session, Some(&frame(players)), INVITE, EN);
 
         let me = hud.me.unwrap();
         assert_eq!(me.label, "YOU  72 / 100");
@@ -1035,7 +1020,12 @@ mod tests {
     #[test]
     fn my_stamina_is_a_bar_under_my_hp_that_follows_the_percentage_from_the_server() {
         let session = session_in_room();
-        let full = Hud::of(&session, Some(&frame(vec![player(YOU, alive(72))])), INVITE);
+        let full = Hud::of(
+            &session,
+            Some(&frame(vec![player(YOU, alive(72))])),
+            INVITE,
+            EN,
+        );
         let meter = full.stamina.unwrap();
         assert_eq!(meter.label, "STAMINA");
         assert_eq!(meter.fraction, 1.0);
@@ -1043,7 +1033,7 @@ mod tests {
 
         for (percent, fraction) in [(40, 0.4), (1, 0.01), (0, 0.0)] {
             let me = player(YOU, alive_with_stamina(percent));
-            let hud = Hud::of(&session, Some(&frame(vec![me])), INVITE);
+            let hud = Hud::of(&session, Some(&frame(vec![me])), INVITE, EN);
             let meter = hud.stamina.expect("a living player has a gauge");
             assert!(
                 (meter.fraction - fraction).abs() < 1e-6,
@@ -1052,7 +1042,7 @@ mod tests {
             );
         }
         let over = player(YOU, alive_with_stamina(250));
-        let hud = Hud::of(&session, Some(&frame(vec![over])), INVITE);
+        let hud = Hud::of(&session, Some(&frame(vec![over])), INVITE, EN);
         assert_eq!(
             hud.stamina.unwrap().fraction,
             1.0,
@@ -1071,15 +1061,15 @@ mod tests {
             },
         );
         assert_eq!(
-            Hud::of(&session, Some(&frame(vec![downed])), INVITE).stamina,
+            Hud::of(&session, Some(&frame(vec![downed])), INVITE, EN).stamina,
             None
         );
         let dead = player(YOU, WireLife::Dead);
         assert_eq!(
-            Hud::of(&session, Some(&frame(vec![dead])), INVITE).stamina,
+            Hud::of(&session, Some(&frame(vec![dead])), INVITE, EN).stamina,
             None
         );
-        assert_eq!(Hud::of(&session, None, INVITE).stamina, None);
+        assert_eq!(Hud::of(&session, None, INVITE, EN).stamina, None);
     }
 
     #[test]
@@ -1089,12 +1079,13 @@ mod tests {
             &session,
             Some(&frame(vec![player(YOU, alive(100))])),
             INVITE,
+            EN,
         );
         assert_eq!(sword.weapon.as_deref(), Some("WEAPON  [SWORD]  -  [Q]"));
 
         let mut archer = player(YOU, alive(100));
         archer.loadout = loadout(WireWeaponKind::Bow, Some(WireWeaponKind::Sword));
-        let bow = Hud::of(&session, Some(&frame(vec![archer])), INVITE);
+        let bow = Hud::of(&session, Some(&frame(vec![archer])), INVITE, EN);
         assert_eq!(bow.weapon.as_deref(), Some("WEAPON  [BOW]  SWORD  [Q]"));
     }
 
@@ -1107,7 +1098,8 @@ mod tests {
     #[test]
     fn the_drop_key_is_shown_only_while_it_can_drop_a_weapon() {
         let session = session_in_room();
-        let shown = |me: PlayerView| Hud::of(&session, Some(&frame(vec![me])), INVITE).drop_weapon;
+        let shown =
+            |me: PlayerView| Hud::of(&session, Some(&frame(vec![me])), INVITE, EN).drop_weapon;
         assert_eq!(
             shown(with_two_weapons(alive(100))).as_deref(),
             Some("G  DROP")
@@ -1124,7 +1116,7 @@ mod tests {
         };
         assert_eq!(shown(with_two_weapons(downed)), None, "downed");
         assert_eq!(shown(with_two_weapons(WireLife::Dead)), None, "dead");
-        assert_eq!(Hud::of(&session, None, INVITE).drop_weapon, None);
+        assert_eq!(Hud::of(&session, None, INVITE, EN).drop_weapon, None);
     }
 
     fn alive_doing(interaction: WireInteraction) -> WireLife {
@@ -1142,7 +1134,8 @@ mod tests {
     #[test]
     fn the_drop_key_is_not_shown_while_a_job_is_going_on_because_the_server_ignores_g_then() {
         let session = session_in_room();
-        let shown = |me: PlayerView| Hud::of(&session, Some(&frame(vec![me])), INVITE).drop_weapon;
+        let shown =
+            |me: PlayerView| Hud::of(&session, Some(&frame(vec![me])), INVITE, EN).drop_weapon;
         let jobs = [
             WireInteraction::Reviving {
                 target: 2,
@@ -1190,7 +1183,7 @@ mod tests {
             let mut frame = frame(vec![with_two_weapons(alive(100))]);
             frame.phase = phase.clone();
             assert_eq!(
-                Hud::of(&session, Some(&frame), INVITE).drop_weapon,
+                Hud::of(&session, Some(&frame), INVITE, EN).drop_weapon,
                 None,
                 "{phase:?}"
             );
@@ -1202,6 +1195,7 @@ mod tests {
             &session,
             Some(&frame(vec![player(YOU, alive(100)), ally])),
             INVITE,
+            EN,
         );
         assert_eq!(hud.drop_weapon, None, "only my weapons count");
     }
@@ -1214,21 +1208,22 @@ mod tests {
         let mut ally = player(2, alive(100));
         ally.prompt = Some(WirePrompt::TakeWeapon(WireWeaponKind::Bow));
 
-        let hud = Hud::of(&session, Some(&frame(vec![me, ally])), INVITE);
+        let hud = Hud::of(&session, Some(&frame(vec![me, ally])), INVITE, EN);
         assert_eq!(hud.hint.as_deref(), Some("F  TAKE SPEAR"));
 
         let mut at_a_chest = player(YOU, alive(100));
         at_a_chest.prompt = Some(WirePrompt::OpenChest);
-        let hud = Hud::of(&session, Some(&frame(vec![at_a_chest])), INVITE);
+        let hud = Hud::of(&session, Some(&frame(vec![at_a_chest])), INVITE, EN);
         assert_eq!(hud.hint.as_deref(), Some("F  OPEN CHEST"));
 
         let quiet = Hud::of(
             &session,
             Some(&frame(vec![player(YOU, alive(100))])),
             INVITE,
+            EN,
         );
         assert_eq!(quiet.hint, None, "nothing to do with F");
-        assert_eq!(Hud::of(&session, None, INVITE).hint, None);
+        assert_eq!(Hud::of(&session, None, INVITE, EN).hint, None);
 
         let mut ally_only = player(2, alive(100));
         ally_only.prompt = Some(WirePrompt::TakeWeapon(WireWeaponKind::Bow));
@@ -1236,28 +1231,9 @@ mod tests {
             &session,
             Some(&frame(vec![player(YOU, alive(100)), ally_only])),
             INVITE,
+            EN,
         );
         assert_eq!(hud.hint, None, "an ally's hint is not mine");
-    }
-
-    #[test]
-    fn every_weapon_has_its_own_name_on_the_screen() {
-        let names: Vec<&str> = [
-            WireWeaponKind::Sword,
-            WireWeaponKind::Bow,
-            WireWeaponKind::Greatsword,
-            WireWeaponKind::Spear,
-            WireWeaponKind::Crossbow,
-            WireWeaponKind::Rifle,
-        ]
-        .into_iter()
-        .map(weapon_name)
-        .collect();
-
-        assert_eq!(
-            names,
-            ["SWORD", "BOW", "GREATSWORD", "SPEAR", "CROSSBOW", "RIFLE"]
-        );
     }
 
     #[test]
@@ -1272,12 +1248,12 @@ mod tests {
         );
         downed.loadout = loadout(WireWeaponKind::Bow, Some(WireWeaponKind::Sword));
         assert_eq!(
-            Hud::of(&session, Some(&frame(vec![downed])), INVITE)
+            Hud::of(&session, Some(&frame(vec![downed])), INVITE, EN)
                 .weapon
                 .as_deref(),
             Some("WEAPON  [BOW]  SWORD  [Q]")
         );
-        assert_eq!(Hud::of(&session, None, INVITE).weapon, None);
+        assert_eq!(Hud::of(&session, None, INVITE, EN).weapon, None);
 
         let mut ally = player(2, alive(100));
         ally.loadout = loadout(WireWeaponKind::Bow, None);
@@ -1285,6 +1261,7 @@ mod tests {
             &session,
             Some(&frame(vec![player(YOU, alive(100)), ally])),
             INVITE,
+            EN,
         );
         assert_eq!(
             hud.weapon.as_deref(),
@@ -1310,7 +1287,7 @@ mod tests {
         let session = session_in_room();
         let shown = |haste, swift| {
             let me = player(YOU, alive_with_buffs(haste, swift));
-            Hud::of(&session, Some(&frame(vec![me])), INVITE).buffs
+            Hud::of(&session, Some(&frame(vec![me])), INVITE, EN).buffs
         };
         assert_eq!(shown(false, false), None, "no buff, no line");
         assert_eq!(shown(true, false).as_deref(), Some("HASTE"));
@@ -1322,10 +1299,11 @@ mod tests {
             &session,
             Some(&frame(vec![player(YOU, alive(100)), ally])),
             INVITE,
+            EN,
         );
         assert_eq!(hud.buffs, None, "the buffs of an ally are not mine");
 
-        assert_eq!(Hud::of(&session, None, INVITE).buffs, None);
+        assert_eq!(Hud::of(&session, None, INVITE, EN).buffs, None);
     }
 
     #[test]
@@ -1338,7 +1316,7 @@ mod tests {
             confirmed: vec![],
         };
 
-        let hud = Hud::of(&session, Some(&frame), INVITE);
+        let hud = Hud::of(&session, Some(&frame), INVITE, EN);
 
         assert_eq!(hud.buffs, None);
     }
@@ -1351,6 +1329,7 @@ mod tests {
             &session,
             Some(&frame(vec![player(YOU, alive(100)), tired_ally])),
             INVITE,
+            EN,
         );
         assert_eq!(hud.stamina.unwrap().fraction, 1.0, "only mine");
         assert_eq!(hud.allies[0].label, "P2  100 / 100");
@@ -1376,6 +1355,7 @@ mod tests {
             &session,
             Some(&frame(vec![player(YOU, alive(72)), teammate])),
             INVITE,
+            EN,
         );
         let labels: Vec<&str> = hud.allies.iter().map(|a| a.label.as_str()).collect();
         assert_eq!(labels, ["P2  40 / 100"]);
@@ -1392,6 +1372,7 @@ mod tests {
             &session,
             Some(&frame(vec![player(YOU, alive(72)), rival])),
             INVITE,
+            EN,
         );
         assert_eq!(hud.allies, []);
     }
@@ -1410,6 +1391,7 @@ mod tests {
             &session,
             Some(&frame(vec![player(YOU, alive(100)), ally])),
             INVITE,
+            EN,
         );
         assert_eq!(hud.allies[0].label, "P2  REVIVING 40%");
     }
@@ -1424,7 +1406,7 @@ mod tests {
                 revive_progress: None,
             },
         );
-        let hud_bleeding = Hud::of(&session, Some(&frame(vec![bleeding])), INVITE);
+        let hud_bleeding = Hud::of(&session, Some(&frame(vec![bleeding])), INVITE, EN);
         assert_eq!(
             hud_bleeding.bleed.as_deref(),
             Some("DOWNED  BLEEDING OUT IN 23s")
@@ -1439,7 +1421,7 @@ mod tests {
                 revive_progress: Some(0.25),
             },
         );
-        let hud_rescued = Hud::of(&session, Some(&frame(vec![rescued])), INVITE);
+        let hud_rescued = Hud::of(&session, Some(&frame(vec![rescued])), INVITE, EN);
         let action = hud_rescued.action.unwrap();
         assert_eq!(action.label, "BEING REVIVED");
         assert!((action.fraction - 0.25).abs() < 1e-6);
@@ -1463,7 +1445,7 @@ mod tests {
                 buffs: WireBuffs::NONE,
             },
         );
-        let action = Hud::of(&session, Some(&frame(vec![reviver])), INVITE)
+        let action = Hud::of(&session, Some(&frame(vec![reviver])), INVITE, EN)
             .action
             .unwrap();
         assert_eq!(action.label, "REVIVING P2");
@@ -1488,7 +1470,7 @@ mod tests {
                 buffs: WireBuffs::NONE,
             },
         );
-        let action = Hud::of(&session, Some(&frame(vec![repairer])), INVITE)
+        let action = Hud::of(&session, Some(&frame(vec![repairer])), INVITE, EN)
             .action
             .unwrap();
         assert_eq!(action.label, "REPAIRING TOWER  250 / 300");
@@ -1518,7 +1500,7 @@ mod tests {
             hp: 300,
             max_hp: 500,
         };
-        let action = Hud::of(&session, Some(&frame), INVITE).action.unwrap();
+        let action = Hud::of(&session, Some(&frame), INVITE, EN).action.unwrap();
         assert_eq!(action.label, "REPAIRING WAGON  300 / 500");
         assert!((action.fraction - 0.6).abs() < 1e-6);
     }
@@ -1548,6 +1530,7 @@ mod tests {
             &session,
             Some(&frame(vec![repairer_of_the_wagon(true)])),
             INVITE,
+            EN,
         );
 
         assert_eq!(
@@ -1568,6 +1551,7 @@ mod tests {
             &session,
             Some(&frame(vec![repairer_of_the_wagon(false)])),
             INVITE,
+            EN,
         );
         assert_eq!(hud.refusal, None);
     }
@@ -1583,6 +1567,7 @@ mod tests {
             &session,
             Some(&frame(vec![player(YOU, alive(100)), other])),
             INVITE,
+            EN,
         );
         assert_eq!(hud.refusal, None);
     }
@@ -1602,7 +1587,7 @@ mod tests {
                 buffs: WireBuffs::NONE,
             },
         );
-        let action = Hud::of(&session, Some(&frame(vec![gatherer])), INVITE)
+        let action = Hud::of(&session, Some(&frame(vec![gatherer])), INVITE, EN)
             .action
             .unwrap();
         assert_eq!(action.label, "GATHERING  9 / 15");
@@ -1628,7 +1613,7 @@ mod tests {
             },
         );
 
-        let action = Hud::of(&session, Some(&frame(vec![opener])), INVITE)
+        let action = Hud::of(&session, Some(&frame(vec![opener])), INVITE, EN)
             .action
             .unwrap();
 
@@ -1638,9 +1623,9 @@ mod tests {
 
     #[test]
     fn a_full_load_says_where_to_take_it() {
-        assert_eq!(carry_text(9, 10), "CARRY  9 / 10");
+        assert_eq!(carry_text(9, 10, EN), "CARRY  9 / 10");
         assert_eq!(
-            carry_text(10, 10),
+            carry_text(10, 10, EN),
             "CARRY  10 / 10  FULL - TAKE IT TO THE WAGON"
         );
     }
@@ -1660,7 +1645,7 @@ mod tests {
                 buffs: WireBuffs::NONE,
             },
         );
-        let hud = Hud::of(&session, Some(&frame(vec![carrying])), INVITE);
+        let hud = Hud::of(&session, Some(&frame(vec![carrying])), INVITE, EN);
         assert_eq!(hud.carry.as_deref(), Some("CARRY  7 / 10"));
 
         let downed = player(
@@ -1671,10 +1656,10 @@ mod tests {
             },
         );
         assert_eq!(
-            Hud::of(&session, Some(&frame(vec![downed])), INVITE).carry,
+            Hud::of(&session, Some(&frame(vec![downed])), INVITE, EN).carry,
             None
         );
-        assert_eq!(Hud::of(&session, None, INVITE).carry, None);
+        assert_eq!(Hud::of(&session, None, INVITE, EN).carry, None);
     }
 
     #[test]
@@ -1699,7 +1684,7 @@ mod tests {
             kind: WireStructureKind::Watchtower,
             state: WireTowerState::Building { progress: 0.4 },
         });
-        let hud = Hud::of(&session, Some(&frame), INVITE);
+        let hud = Hud::of(&session, Some(&frame), INVITE, EN);
         let action = hud.action.unwrap();
         assert_eq!(action.label, "BUILDING TOWER");
         assert_eq!(action.fraction, 0.4);
@@ -1737,7 +1722,7 @@ mod tests {
                     buffs: WireBuffs::NONE,
                 },
             );
-            let hud = Hud::of(&session, Some(&frame(vec![refused])), INVITE);
+            let hud = Hud::of(&session, Some(&frame(vec![refused])), INVITE, EN);
             let text = hud.refusal.expect("the reason is shown");
             assert_eq!(text, format!("CANNOT BUILD: {expected}"));
             texts.push(text);
@@ -1769,6 +1754,7 @@ mod tests {
             &session,
             Some(&frame(vec![player(YOU, alive(100)), refused])),
             INVITE,
+            EN,
         );
         assert_eq!(hud.refusal, None);
     }
@@ -1792,7 +1778,7 @@ mod tests {
     fn the_camp_lists_every_player_with_who_is_ready_and_what_r_does() {
         let session = session_in_room();
 
-        let none_ready = Hud::of(&session, Some(&camp_frame(vec![], None)), INVITE);
+        let none_ready = Hud::of(&session, Some(&camp_frame(vec![], None)), INVITE, EN);
         let panel = none_ready.camp.expect("the camp shows the list");
         assert_eq!(
             panel.rows,
@@ -1801,7 +1787,7 @@ mod tests {
         assert_eq!(panel.hint, "R  READY");
         assert_eq!(panel.countdown, None);
 
-        let two_ready = Hud::of(&session, Some(&camp_frame(vec![1, 3], None)), INVITE);
+        let two_ready = Hud::of(&session, Some(&camp_frame(vec![1, 3], None)), INVITE, EN);
         let panel = two_ready.camp.unwrap();
         assert_eq!(
             panel.rows,
@@ -1845,7 +1831,7 @@ mod tests {
     fn the_ready_list_shows_the_names_and_a_player_the_roster_lacks_keeps_a_number() {
         let session = with_roster(session_in_room(), &[(1, "KANG"), (2, "MIRO")]);
 
-        let panel = Hud::of(&session, Some(&camp_frame(vec![2], None)), INVITE)
+        let panel = Hud::of(&session, Some(&camp_frame(vec![2], None)), INVITE, EN)
             .camp
             .unwrap();
 
@@ -1863,7 +1849,7 @@ mod tests {
             &[(1, "KANG", true), (2, "MIRO", false), (3, "JUNE", false)],
         );
 
-        let panel = Hud::of(&session, Some(&camp_frame(vec![1, 3], None)), INVITE)
+        let panel = Hud::of(&session, Some(&camp_frame(vec![1, 3], None)), INVITE, EN)
             .camp
             .unwrap();
 
@@ -1878,7 +1864,7 @@ mod tests {
     fn i_am_shown_as_away_when_the_server_counts_me_as_away() {
         let session = with_presence(session_in_room(), &[(1, "KANG", false), (2, "MIRO", true)]);
 
-        let panel = Hud::of(&session, Some(&camp_frame(vec![], None)), INVITE)
+        let panel = Hud::of(&session, Some(&camp_frame(vec![], None)), INVITE, EN)
             .camp
             .unwrap();
 
@@ -1891,7 +1877,7 @@ mod tests {
         let session = session_in_room();
         let camp_frame = camp_frame(vec![], None);
         let line = |kind, copied| {
-            let hud = Hud::of(&session, Some(&camp_frame), Invite { kind, copied });
+            let hud = Hud::of(&session, Some(&camp_frame), Invite { kind, copied }, EN);
             assert_eq!(hud.room, None, "the camp has the room code in its list");
             hud.camp.unwrap().room_line
         };
@@ -1905,6 +1891,7 @@ mod tests {
             &session,
             Some(&frame(vec![player(YOU, alive(100))])),
             INVITE,
+            EN,
         );
         assert_eq!(expedition.room.as_deref(), Some("ROOM test"));
         assert_eq!(expedition.camp, None);
@@ -1918,6 +1905,7 @@ mod tests {
                 &session,
                 Some(&camp_frame(vec![1, 2, 3], starting_in)),
                 INVITE,
+                EN,
             )
             .camp
             .unwrap()
@@ -1933,7 +1921,7 @@ mod tests {
     fn the_camp_has_no_expedition_or_stash_and_other_stages_have_no_list() {
         let session = session_in_room();
 
-        let camp = Hud::of(&session, Some(&camp_frame(vec![], None)), INVITE);
+        let camp = Hud::of(&session, Some(&camp_frame(vec![], None)), INVITE, EN);
         assert_eq!(camp.expedition, None);
         assert_eq!(camp.stash, None);
         assert_eq!(
@@ -1946,6 +1934,7 @@ mod tests {
             &session,
             Some(&frame(vec![player(YOU, alive(100))])),
             INVITE,
+            EN,
         );
         assert_eq!(expedition.camp, None);
         assert!(expedition.stash.is_some());
@@ -2001,6 +1990,7 @@ mod tests {
             &session,
             Some(&debrief_frame(WireOutcome::Defeat, 59.6, vec![])),
             INVITE,
+            EN,
         );
         let panel = failed.debrief.expect("the result screen has its panel");
         assert_eq!(panel.title, "EXPEDITION FAILED");
@@ -2013,6 +2003,7 @@ mod tests {
             &session,
             Some(&debrief_frame(WireOutcome::Defeat, 40.0, vec![2])),
             INVITE,
+            EN,
         )
         .debrief
         .unwrap();
@@ -2026,6 +2017,7 @@ mod tests {
             &session,
             Some(&debrief_frame(WireOutcome::Defeat, 40.0, vec![1])),
             INVITE,
+            EN,
         )
         .debrief
         .unwrap();
@@ -2035,6 +2027,7 @@ mod tests {
             &session,
             Some(&debrief_frame(WireOutcome::Victory, 1.0, vec![])),
             INVITE,
+            EN,
         );
         assert_eq!(won.camp, None);
         assert_eq!(won.day, None);
@@ -2046,6 +2039,7 @@ mod tests {
             &session,
             Some(&frame(vec![player(YOU, alive(100))])),
             INVITE,
+            EN,
         );
         assert_eq!(
             during_the_expedition.debrief, None,
@@ -2061,6 +2055,7 @@ mod tests {
             &session,
             Some(&debrief_frame(WireOutcome::Defeat, 40.0, vec![])),
             INVITE,
+            EN,
         )
         .debrief
         .unwrap();
@@ -2073,6 +2068,7 @@ mod tests {
             &session,
             Some(&debrief_frame(WireOutcome::Defeat, 40.0, vec![2])),
             INVITE,
+            EN,
         )
         .debrief
         .unwrap();
@@ -2096,6 +2092,7 @@ mod tests {
             &session,
             Some(&debrief_frame(WireOutcome::Victory, 50.0, vec![])),
             INVITE,
+            EN,
         )
         .debrief
         .unwrap();
@@ -2131,6 +2128,7 @@ mod tests {
             &session,
             Some(&debrief_frame(WireOutcome::Victory, 50.0, vec![])),
             INVITE,
+            EN,
         )
         .debrief
         .unwrap();
@@ -2155,6 +2153,7 @@ mod tests {
             &session,
             Some(&debrief_frame(WireOutcome::Defeat, 50.0, vec![])),
             INVITE,
+            EN,
         )
         .debrief
         .unwrap();
@@ -2176,6 +2175,7 @@ mod tests {
                 &session,
                 Some(&debrief_frame(WireOutcome::Defeat, 50.0, vec![])),
                 INVITE,
+                EN,
             )
             .debrief
             .unwrap()
@@ -2204,7 +2204,7 @@ mod tests {
      {
         let frame = debrief_frame(WireOutcome::Defeat, 50.0, vec![]);
 
-        let missing = Hud::of(&session_in_room(), Some(&frame), INVITE)
+        let missing = Hud::of(&session_in_room(), Some(&frame), INVITE, EN)
             .debrief
             .unwrap();
         assert_eq!(missing.summary, None);
@@ -2218,7 +2218,7 @@ mod tests {
             session_in_room(),
             report_of_expedition(1, 872, &[("KANG", [88, 2, 1, 34])]),
         );
-        let stale = Hud::of(&earlier, Some(&frame), INVITE).debrief.unwrap();
+        let stale = Hud::of(&earlier, Some(&frame), INVITE, EN).debrief.unwrap();
         assert_eq!(
             stale.summary, None,
             "the result of the first expedition is not the second one's"
@@ -2242,20 +2242,20 @@ mod tests {
                 revive_progress: None,
             },
         )]);
-        assert!(Hud::of(&session, Some(&downed), INVITE).bleed.is_some());
+        assert!(Hud::of(&session, Some(&downed), INVITE, EN).bleed.is_some());
         downed.phase = debrief.clone();
-        assert_eq!(Hud::of(&session, Some(&downed), INVITE).bleed, None);
+        assert_eq!(Hud::of(&session, Some(&downed), INVITE, EN).bleed, None);
 
         let mut me = player(YOU, alive(100));
         me.prompt = Some(WirePrompt::OpenChest);
         let mut beside_a_chest = frame(vec![me]);
         assert!(
-            Hud::of(&session, Some(&beside_a_chest), INVITE)
+            Hud::of(&session, Some(&beside_a_chest), INVITE, EN)
                 .hint
                 .is_some()
         );
         beside_a_chest.phase = debrief;
-        let hud = Hud::of(&session, Some(&beside_a_chest), INVITE);
+        let hud = Hud::of(&session, Some(&beside_a_chest), INVITE, EN);
         assert_eq!(hud.hint, None);
         assert_eq!(hud.action, None);
         assert!(hud.me.is_some(), "my own meter stays");
@@ -2266,32 +2266,32 @@ mod tests {
         let session = session_in_room();
         let mut me = player(YOU, alive(100));
         me.build_kind = WireStructureKind::SlowTower;
-        let hud = Hud::of(&session, Some(&frame(vec![me.clone()])), INVITE);
+        let hud = Hud::of(&session, Some(&frame(vec![me.clone()])), INVITE, EN);
         assert_eq!(hud.build.as_deref(), Some("BUILD  SLOW TOWER  15"));
 
         me.build_kind = WireStructureKind::StunTower;
-        let hud = Hud::of(&session, Some(&frame(vec![me.clone()])), INVITE);
+        let hud = Hud::of(&session, Some(&frame(vec![me.clone()])), INVITE, EN);
         assert_eq!(hud.build.as_deref(), Some("BUILD  STUN TOWER  20"));
 
         me.build_kind = WireStructureKind::HasteTower;
-        let hud = Hud::of(&session, Some(&frame(vec![me.clone()])), INVITE);
+        let hud = Hud::of(&session, Some(&frame(vec![me.clone()])), INVITE, EN);
         assert_eq!(hud.build.as_deref(), Some("BUILD  HASTE TOWER  15"));
 
         me.build_kind = WireStructureKind::SwiftTower;
-        let hud = Hud::of(&session, Some(&frame(vec![me])), INVITE);
+        let hud = Hud::of(&session, Some(&frame(vec![me])), INVITE, EN);
         assert_eq!(hud.build.as_deref(), Some("BUILD  SWIFT TOWER  15"));
     }
 
     #[test]
     fn the_build_line_is_not_shown_in_the_camp_or_for_an_ally() {
         let session = session_in_room();
-        let hud = Hud::of(&session, Some(&camp_frame(vec![], None)), INVITE);
+        let hud = Hud::of(&session, Some(&camp_frame(vec![], None)), INVITE, EN);
         assert_eq!(hud.build, None);
 
         let mut ally = player(2, alive(100));
         ally.build_kind = WireStructureKind::StunTower;
         let allies = frame(vec![player(YOU, alive(100)), ally]);
-        let hud = Hud::of(&session, Some(&allies), INVITE);
+        let hud = Hud::of(&session, Some(&allies), INVITE, EN);
         assert_eq!(hud.build.as_deref(), Some("BUILD  WATCHTOWER  10"));
     }
 
@@ -2305,23 +2305,8 @@ mod tests {
         });
         let mut me = player(YOU, alive(100));
         me.build_kind = WireStructureKind::SlowTower;
-        let hud = Hud::of(&session, Some(&frame(vec![me])), INVITE);
+        let hud = Hud::of(&session, Some(&frame(vec![me])), INVITE, EN);
         assert_eq!(hud.build.as_deref(), Some("BUILD  SLOW TOWER"));
-    }
-
-    #[test]
-    fn every_tower_kind_has_its_own_name_on_the_screen() {
-        let names: std::collections::BTreeSet<&str> = [
-            WireStructureKind::Watchtower,
-            WireStructureKind::SlowTower,
-            WireStructureKind::StunTower,
-            WireStructureKind::HasteTower,
-            WireStructureKind::SwiftTower,
-        ]
-        .into_iter()
-        .map(structure_name)
-        .collect();
-        assert_eq!(names.len(), 5);
     }
 
     #[test]
@@ -2350,42 +2335,20 @@ mod tests {
         );
         let mut frame = frame(vec![repairer]);
         frame.towers[0].kind = WireStructureKind::SlowTower;
-        let action = Hud::of(&session, Some(&frame), INVITE).action.unwrap();
+        let action = Hud::of(&session, Some(&frame), INVITE, EN).action.unwrap();
         assert_eq!(action.label, "REPAIRING TOWER  250 / 500");
         assert_eq!(action.fraction, 0.5);
     }
 
     #[test]
-    fn every_reason_a_join_can_be_refused_has_a_line_for_the_start_screen() {
-        assert_eq!(
-            reject_text(RejectReason::RoomFull { capacity: 4 }),
-            "Room is full (4 / 4)"
-        );
-        assert_eq!(
-            reject_text(RejectReason::BadRoomCode),
-            "That room code is not valid"
-        );
-        assert!(reject_text(RejectReason::BadName).starts_with("Name must be"));
-        assert_eq!(
-            reject_text(RejectReason::ServerFull),
-            "The server is full. Try again later"
-        );
-        let old = reject_text(RejectReason::VersionMismatch { server: 9 });
-        assert!(
-            old.contains("Update or reload") && old.contains('9'),
-            "{old}"
-        );
-    }
-
-    #[test]
     fn before_the_room_and_before_the_first_snapshot_a_waiting_notice_is_shown() {
         let connecting = Session::new(request("test"), DEFAULT_SERVER.to_string(), None);
-        let banner = Hud::of(&connecting, None, INVITE).banner.unwrap();
+        let banner = Hud::of(&connecting, None, INVITE, EN).banner.unwrap();
         assert_eq!(banner.title, "Connecting... (room test)");
         assert_eq!(banner.tone, BannerTone::Info);
 
         let in_room = session_in_room();
-        let waiting = Hud::of(&in_room, None, INVITE).banner.unwrap();
+        let waiting = Hud::of(&in_room, None, INVITE, EN).banner.unwrap();
         assert_eq!(waiting.title, "Waiting for the first snapshot...");
     }
 
@@ -2425,7 +2388,7 @@ mod tests {
             step: WireNightStep::Warning { secs_left: 4.2 },
         };
 
-        let hud = Hud::of(&session, Some(&frame), INVITE);
+        let hud = Hud::of(&session, Some(&frame), INVITE, EN);
 
         let banner = hud.banner.expect("a warning");
         assert_eq!(banner.title, "THE BOSS IS COMING  5");
@@ -2442,6 +2405,7 @@ mod tests {
             &session,
             Some(&frame(vec![player(YOU, alive(100))])),
             INVITE,
+            EN,
         );
 
         assert_eq!(hud.banner, None);
@@ -2452,7 +2416,7 @@ mod tests {
     fn with_the_boss_on_the_field_a_bar_at_the_top_shows_its_hp_and_the_warning_is_gone() {
         let session = session_in_room();
 
-        let hud = Hud::of(&session, Some(&boss_frame(9_000, boss_step())), INVITE);
+        let hud = Hud::of(&session, Some(&boss_frame(9_000, boss_step())), INVITE, EN);
 
         let meter = hud.boss.expect("the boss bar");
         assert_eq!(meter.label, "BOSS  9000 / 12000");
@@ -2470,6 +2434,7 @@ mod tests {
             &session,
             Some(&boss_frame(9_000, WireNightStep::Fighting { wave: 3 })),
             INVITE,
+            EN,
         );
 
         assert_eq!(hud.boss, None);
@@ -2487,11 +2452,11 @@ mod tests {
     fn the_leave_prompt_asks_and_names_both_keys_only_while_it_is_open() {
         let frame = frame(vec![player(YOU, alive(100))]);
 
-        let closed = Hud::of(&session_in_room(), Some(&frame), INVITE);
+        let closed = Hud::of(&session_in_room(), Some(&frame), INVITE, EN);
         assert_eq!(closed.leave, None);
 
         let session = with_the_leave_prompt_open(session_in_room());
-        let open = Hud::of(&session, Some(&frame), INVITE);
+        let open = Hud::of(&session, Some(&frame), INVITE, EN);
         assert_eq!(
             open.leave,
             Some(LeavePanel {
@@ -2524,7 +2489,7 @@ mod tests {
             let mut frame = frame(vec![player(YOU, alive(100))]);
             frame.phase = phase.clone();
 
-            let hud = Hud::of(&session, Some(&frame), INVITE);
+            let hud = Hud::of(&session, Some(&frame), INVITE, EN);
 
             assert!(hud.leave.is_some(), "{phase:?}");
             assert!(
@@ -2533,8 +2498,722 @@ mod tests {
             );
         }
         assert!(
-            Hud::of(&session, None, INVITE).leave.is_some(),
+            Hud::of(&session, None, INVITE, EN).leave.is_some(),
             "before the first snapshot"
         );
+    }
+
+    /// 화면에 채워진 칸의 이름과 글자입니다. 채워진 칸만 있고, 칸마다 이름이 있어서 두 언어의 `Hud`가 같은 칸을 채웠는지 견줄 수 있습니다.
+    fn cells(hud: &Hud) -> Vec<(String, String)> {
+        let mut cells: Vec<(String, String)> = Vec::new();
+        let mut put = |name: String, text: &str| cells.push((name, text.to_string()));
+        if !hud.connection.is_empty() {
+            put("connection".to_string(), &hud.connection);
+        }
+        for (name, text) in [
+            ("room", &hud.room),
+            ("expedition", &hud.expedition),
+            ("day", &hud.day),
+            ("timer", &hud.timer),
+            ("stash", &hud.stash),
+            ("carry", &hud.carry),
+            ("weapon", &hud.weapon),
+            ("drop_weapon", &hud.drop_weapon),
+            ("buffs", &hud.buffs),
+            ("build", &hud.build),
+            ("hint", &hud.hint),
+            ("bleed", &hud.bleed),
+            ("refusal", &hud.refusal),
+        ] {
+            if let Some(text) = text {
+                put(name.to_string(), text);
+            }
+        }
+        if let Some(banner) = &hud.banner {
+            put("banner".to_string(), &banner.title);
+        }
+        if let Some(camp) = &hud.camp {
+            put("camp.room_line".to_string(), &camp.room_line);
+            for (index, row) in camp.rows.iter().enumerate() {
+                put(format!("camp.rows[{index}]"), row);
+            }
+            put("camp.hint".to_string(), &camp.hint);
+            if let Some(countdown) = &camp.countdown {
+                put("camp.countdown".to_string(), countdown);
+            }
+        }
+        if let Some(debrief) = &hud.debrief {
+            put("debrief.title".to_string(), &debrief.title);
+            if let Some(summary) = &debrief.summary {
+                put("debrief.summary".to_string(), summary);
+            }
+            for (index, line) in debrief.table.iter().enumerate() {
+                put(format!("debrief.table[{index}]"), line);
+            }
+            put("debrief.action".to_string(), &debrief.action);
+            put("debrief.countdown".to_string(), &debrief.countdown);
+        }
+        if let Some(leave) = &hud.leave {
+            put("leave.title".to_string(), &leave.title);
+            put("leave.action".to_string(), &leave.action);
+        }
+        for (name, meter) in [
+            ("me", &hud.me),
+            ("stamina", &hud.stamina),
+            ("wagon", &hud.wagon),
+            ("boss", &hud.boss),
+            ("action", &hud.action),
+        ] {
+            if let Some(meter) = meter {
+                put(format!("{name}.label"), &meter.label);
+            }
+        }
+        for (index, ally) in hud.allies.iter().enumerate() {
+            put(format!("allies[{index}].label"), &ally.label);
+        }
+        cells
+    }
+
+    /// 막대마다 채움 비율과 색의 종류입니다. 글자와 관계없는 값이므로 두 언어에서 같아야 합니다.
+    fn gauges(hud: &Hud) -> Vec<(f32, Tone)> {
+        [&hud.me, &hud.stamina, &hud.wagon, &hud.boss, &hud.action]
+            .into_iter()
+            .flatten()
+            .chain(hud.allies.iter())
+            .map(|meter| (meter.fraction, meter.tone))
+            .collect()
+    }
+
+    fn holding_everything() -> PlayerView {
+        let mut me = player(
+            YOU,
+            WireLife::Alive {
+                hp: 61,
+                max_hp: 100,
+                carried: 10,
+                stamina: 40,
+                interaction: None,
+                build_refusal: Some(WireBuildRefusal {
+                    tile: WireTile { x: 3, y: 4 },
+                    why: WireCannotBuild::TileTaken,
+                }),
+                buffs: WireBuffs {
+                    haste: true,
+                    swift: true,
+                },
+            },
+        );
+        me.loadout = loadout(WireWeaponKind::Rifle, Some(WireWeaponKind::Greatsword));
+        me.prompt = Some(WirePrompt::TakeWeapon(WireWeaponKind::Crossbow));
+        me.build_kind = WireStructureKind::HasteTower;
+        me
+    }
+
+    fn building_frame() -> Frame {
+        let builder = player(YOU, alive_doing(WireInteraction::Building { tower: 2 }));
+        let mut frame = frame(vec![builder]);
+        frame.towers.push(WireTower {
+            id: 2,
+            tile: WireTile { x: 16, y: 11 },
+            kind: WireStructureKind::Watchtower,
+            state: WireTowerState::Building { progress: 0.4 },
+        });
+        frame
+    }
+
+    /// 한 가지씩 다른 상황의 접속 상태와 방의 모습입니다. 이름은 상황을 알려 주고, 사람이 입력한 값(이름)은 한글입니다.
+    fn scenarios() -> Vec<(&'static str, Session, Option<Frame>)> {
+        let named = |session| with_roster(session, &[(1, "기태"), (2, "미로"), (3, "하나")]);
+        let phase = |phase: WirePhase| {
+            let mut frame = frame(vec![player(YOU, alive(100))]);
+            frame.phase = phase;
+            Some(frame)
+        };
+        let doing = |interaction| Some(frame(vec![player(YOU, alive_doing(interaction))]));
+        let tower_repair = |hp: u32| {
+            let mut frame = frame(vec![player(
+                YOU,
+                alive_doing(WireInteraction::Repairing {
+                    target: WireRepairTarget::Tower { tower: 1 },
+                    stash_short: false,
+                }),
+            )]);
+            frame.towers[0].state = WireTowerState::Standing {
+                hp,
+                last_shot: None,
+            };
+            Some(frame)
+        };
+        let downed = |revive_progress| {
+            Some(frame(vec![
+                player(
+                    YOU,
+                    WireLife::Downed {
+                        bleed_secs_left: 22.4,
+                        revive_progress,
+                    },
+                ),
+                player(2, alive(40)),
+            ]))
+        };
+        let with_allies = Some(frame(vec![
+            player(YOU, alive(72)),
+            player(2, alive(40)),
+            player(
+                3,
+                WireLife::Downed {
+                    bleed_secs_left: 22.4,
+                    revive_progress: None,
+                },
+            ),
+            player(
+                4,
+                WireLife::Downed {
+                    bleed_secs_left: 9.0,
+                    revive_progress: Some(0.4),
+                },
+            ),
+        ]));
+        let dead_ally = Some(frame(vec![
+            player(YOU, alive(100)),
+            player(2, WireLife::Dead),
+        ]));
+        let mut camp = camp_frame(vec![1, 3], Some(2.4));
+        camp.players[1].prompt = None;
+        let mut warning = frame(vec![player(YOU, alive(100))]);
+        warning.phase = WirePhase::Night {
+            day: 3,
+            wave_count: 3,
+            step: WireNightStep::Warning { secs_left: 4.2 },
+        };
+        let report = report_of_expedition(
+            2,
+            872,
+            &[("기태", [88, 2, 1, 34]), ("미로", [61, 0, 3, 52])],
+        );
+        let away = vec![(1, "기태", true), (2, "미로", false), (3, "하나", true)];
+        vec![
+            (
+                "connecting",
+                Session::new(request("test"), DEFAULT_SERVER.to_string(), None),
+                None,
+            ),
+            ("waiting for the first snapshot", session_in_room(), None),
+            (
+                "a night wave",
+                named(session_in_room()),
+                Some(frame(vec![player(YOU, alive(72))])),
+            ),
+            (
+                "the first night",
+                session_in_room(),
+                phase(WirePhase::Night {
+                    day: 1,
+                    wave_count: 3,
+                    step: WireNightStep::Waiting {
+                        next_wave: 1,
+                        secs_left: 3.2,
+                    },
+                }),
+            ),
+            (
+                "a day",
+                session_in_room(),
+                phase(WirePhase::Day {
+                    day: 1,
+                    secs_left: 72.2,
+                }),
+            ),
+            (
+                "the dawn",
+                session_in_room(),
+                phase(WirePhase::Dawn {
+                    next_day: 3,
+                    secs_left: 0.4,
+                }),
+            ),
+            (
+                "everything on me",
+                session_in_room(),
+                Some(frame(vec![holding_everything()])),
+            ),
+            ("allies in every state", session_in_room(), with_allies),
+            ("a dead ally", session_in_room(), dead_ally),
+            ("downed and bleeding", session_in_room(), downed(None)),
+            ("downed and revived", session_in_room(), downed(Some(0.25))),
+            (
+                "reviving",
+                session_in_room(),
+                doing(WireInteraction::Reviving {
+                    target: 2,
+                    progress: 0.5,
+                }),
+            ),
+            (
+                "repairing the wagon",
+                session_in_room(),
+                doing(WireInteraction::Repairing {
+                    target: WireRepairTarget::Wagon,
+                    stash_short: true,
+                }),
+            ),
+            ("repairing a tower", session_in_room(), tower_repair(250)),
+            (
+                "gathering",
+                session_in_room(),
+                doing(WireInteraction::Gathering { node: 1 }),
+            ),
+            ("building", session_in_room(), Some(building_frame())),
+            (
+                "opening a chest",
+                session_in_room(),
+                doing(WireInteraction::Opening {
+                    chest: 1,
+                    progress: 0.2,
+                }),
+            ),
+            ("the camp", named(session_in_room()), Some(camp)),
+            (
+                "the camp with someone away",
+                with_presence(session_in_room(), &away),
+                Some(camp_frame(vec![], None)),
+            ),
+            (
+                "the result",
+                with_report(named(session_in_room()), report.clone()),
+                Some(debrief_frame(WireOutcome::Victory, 50.0, vec![1])),
+            ),
+            (
+                "the result of a defeat",
+                with_report(named(session_in_room()), report),
+                Some(debrief_frame(WireOutcome::Defeat, 12.0, vec![])),
+            ),
+            (
+                "a result that has not come",
+                session_in_room(),
+                Some(debrief_frame(WireOutcome::Defeat, 50.0, vec![])),
+            ),
+            ("the boss is coming", session_in_room(), Some(warning)),
+            (
+                "the boss fight",
+                session_in_room(),
+                Some(boss_frame(9_000, boss_step())),
+            ),
+            (
+                "the leave prompt",
+                with_the_leave_prompt_open(session_in_room()),
+                Some(frame(vec![player(YOU, alive(100))])),
+            ),
+        ]
+    }
+
+    #[test]
+    fn both_languages_fill_the_same_cells_in_every_situation_and_only_the_letters_differ() {
+        for (name, session, frame) in scenarios() {
+            let en = Hud::of(&session, frame.as_ref(), INVITE, EN);
+            let ko = Hud::of(&session, frame.as_ref(), INVITE, KO);
+
+            let cell_names = |hud: &Hud| -> Vec<String> {
+                cells(hud).into_iter().map(|(cell, _)| cell).collect()
+            };
+            assert_eq!(cell_names(&en), cell_names(&ko), "{name}");
+            assert!(!cell_names(&en).is_empty() || frame.is_none(), "{name}");
+            assert_eq!(
+                gauges(&en),
+                gauges(&ko),
+                "{name}: bars do not depend on the language"
+            );
+            assert_eq!(
+                en.banner.map(|b| b.tone),
+                ko.banner.map(|b| b.tone),
+                "{name}"
+            );
+            for ((cell, in_english), (_, in_korean)) in
+                cells(&Hud::of(&session, frame.as_ref(), INVITE, EN))
+                    .into_iter()
+                    .zip(cells(&Hud::of(&session, frame.as_ref(), INVITE, KO)))
+            {
+                let digits =
+                    |text: &str| -> String { text.chars().filter(char::is_ascii_digit).collect() };
+                if !cell.contains("table") && !cell.contains("rows") {
+                    assert_eq!(
+                        digits(&in_english),
+                        digits(&in_korean),
+                        "{name}: {cell} says the same numbers"
+                    );
+                }
+            }
+        }
+    }
+
+    /// 한국어의 화면에도 그대로 쓰는 영문자의 낱말입니다. 키의 이름과 플레이어 번호의 `P`, 그리고 이 시험의 방 코드입니다.
+    const NOT_TRANSLATED: [&str; 11] = [
+        "Enter", "Esc", "R", "Q", "F", "G", "C", "P", "V", "Tab", "test",
+    ];
+
+    #[test]
+    fn the_korean_screen_has_no_english_in_any_situation_besides_key_names_and_the_room_code() {
+        for (name, session, frame) in scenarios() {
+            let ko = Hud::of(&session, frame.as_ref(), INVITE, KO);
+            for (cell, text) in cells(&ko) {
+                let english: Vec<&str> = text
+                    .split(|c: char| !c.is_ascii_alphabetic())
+                    .filter(|word| !word.is_empty() && !NOT_TRANSLATED.contains(word))
+                    .collect();
+                assert_eq!(
+                    english,
+                    Vec::<&str>::new(),
+                    "{name}: {cell} is {text:?} in Korean"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_english_screen_has_no_hangul_besides_the_names_people_typed() {
+        for (name, session, frame) in scenarios() {
+            let en = Hud::of(&session, frame.as_ref(), INVITE, EN);
+            for (cell, text) in cells(&en) {
+                let names = ["기태", "미로", "하나"];
+                let cleaned = names
+                    .iter()
+                    .fold(text.clone(), |text, name| text.replace(name, ""));
+                assert!(
+                    !cleaned.chars().any(|c| ('가'..='힣').contains(&c)),
+                    "{name}: {cell} is {text:?} in English"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_day_wave_wagon_stash_and_room_are_shown_in_korean() {
+        let session = session_in_room();
+        let hud = Hud::of(
+            &session,
+            Some(&frame(vec![player(YOU, alive(72))])),
+            INVITE,
+            KO,
+        );
+
+        assert_eq!(hud.day.as_deref(), Some("밤 2 / 3"));
+        assert_eq!(hud.timer.as_deref(), Some("무리 2 / 3"));
+        assert_eq!(hud.expedition.as_deref(), Some("원정 2"));
+        assert_eq!(hud.room.as_deref(), Some("방 test"));
+        assert_eq!(hud.connection, "접속됨");
+        assert_eq!(hud.wagon.unwrap().label, "마차  400 / 500");
+        assert_eq!(hud.stash.as_deref(), Some("보관함  7"));
+        assert_eq!(hud.me.unwrap().label, "나  72 / 100");
+        assert_eq!(hud.stamina.unwrap().label, "기력");
+        assert_eq!(hud.carry.as_deref(), Some("소지  0 / 10"));
+        assert_eq!(hud.weapon.as_deref(), Some("무기  [검]  -  [Q]"));
+        assert_eq!(hud.build.as_deref(), Some("건설  감시탑  10"));
+    }
+
+    #[test]
+    fn every_step_of_the_day_is_in_korean_with_the_time_rounded_up() {
+        let session = session_in_room();
+        let shown = |phase| {
+            let mut frame = frame(vec![player(YOU, alive(100))]);
+            frame.phase = phase;
+            let hud = Hud::of(&session, Some(&frame), INVITE, KO);
+            (hud.day, hud.timer)
+        };
+        let text = |day: &str, timer: &str| (Some(day.to_string()), Some(timer.to_string()));
+
+        assert_eq!(
+            shown(WirePhase::Day {
+                day: 1,
+                secs_left: 72.2
+            }),
+            text("낮 1 / 3", "밤까지 73초")
+        );
+        assert_eq!(
+            shown(WirePhase::Night {
+                day: 2,
+                wave_count: 3,
+                step: WireNightStep::Waiting {
+                    next_wave: 3,
+                    secs_left: 3.2
+                }
+            }),
+            text("밤 2 / 3", "무리 3 / 3까지 4초")
+        );
+        assert_eq!(
+            shown(WirePhase::Dawn {
+                next_day: 3,
+                secs_left: 0.4
+            }),
+            text("새벽", "낮 3 / 3까지 1초")
+        );
+        assert_eq!(
+            shown(WirePhase::Camp {
+                ready: vec![],
+                starting_in: None,
+                struck: vec![]
+            }),
+            (Some("야영지".to_string()), None)
+        );
+    }
+
+    #[test]
+    fn the_meters_actions_and_hints_are_in_korean() {
+        let session = session_in_room();
+        let hud = Hud::of(
+            &session,
+            Some(&frame(vec![holding_everything()])),
+            INVITE,
+            KO,
+        );
+        assert_eq!(hud.weapon.as_deref(), Some("무기  [소총]  대검  [Q]"));
+        assert_eq!(hud.drop_weapon.as_deref(), Some("G  버리기"));
+        assert_eq!(hud.buffs.as_deref(), Some("공속  이속"));
+        assert_eq!(hud.build.as_deref(), Some("건설  공속탑  15"));
+        assert_eq!(hud.hint.as_deref(), Some("F  석궁 줍기"));
+        assert_eq!(
+            hud.refusal.as_deref(),
+            Some("건설 불가: 이미 차 있는 칸입니다")
+        );
+        assert_eq!(
+            hud.carry.as_deref(),
+            Some("소지  10 / 10  가득 참. 마차에 맡기십시오")
+        );
+
+        let with_allies = Hud::of(
+            &session,
+            Some(&frame(vec![
+                player(YOU, alive(72)),
+                player(2, alive(40)),
+                player(
+                    3,
+                    WireLife::Downed {
+                        bleed_secs_left: 22.4,
+                        revive_progress: None,
+                    },
+                ),
+                player(4, WireLife::Dead),
+            ])),
+            INVITE,
+            KO,
+        );
+        let labels: Vec<&str> = with_allies
+            .allies
+            .iter()
+            .map(|a| a.label.as_str())
+            .collect();
+        assert_eq!(labels, ["2P  40 / 100", "3P  쓰러짐 23초", "4P  사망"]);
+
+        let bleeding = player(
+            YOU,
+            WireLife::Downed {
+                bleed_secs_left: 23.0,
+                revive_progress: None,
+            },
+        );
+        let hud = Hud::of(&session, Some(&frame(vec![bleeding])), INVITE, KO);
+        assert_eq!(hud.bleed.as_deref(), Some("쓰러짐  23초 뒤 사망"));
+        assert_eq!(hud.me.unwrap().label, "나  쓰러짐");
+
+        let hud = Hud::of(
+            &session,
+            Some(&frame(vec![repairer_of_the_wagon(true)])),
+            INVITE,
+            KO,
+        );
+        assert_eq!(
+            hud.refusal.as_deref(),
+            Some("수리 불가: 보관함의 자원이 모자랍니다")
+        );
+        assert_eq!(hud.action.unwrap().label, "마차 수리 중  400 / 500");
+    }
+
+    #[test]
+    fn the_camp_is_in_korean_with_the_names_people_typed() {
+        let session = with_roster(session_in_room(), &[(1, "기태"), (2, "미로")]);
+
+        let panel = Hud::of(&session, Some(&camp_frame(vec![2], Some(2.4))), INVITE, KO)
+            .camp
+            .unwrap();
+
+        assert_eq!(
+            panel.rows,
+            ["기태  (나)  ...", "미로  준비", "플레이어 3  ..."]
+        );
+        assert_eq!(panel.hint, "R  준비");
+        assert_eq!(panel.countdown.as_deref(), Some("3초 뒤 출발"));
+        assert_eq!(panel.room_line, "방 test   C  링크 복사");
+
+        let ready = Hud::of(&session, Some(&camp_frame(vec![1], None)), INVITE, KO)
+            .camp
+            .unwrap();
+        assert_eq!(ready.hint, "R  준비 취소");
+
+        let away = with_presence(session_in_room(), &[(1, "기태", true), (2, "미로", false)]);
+        let panel = Hud::of(&away, Some(&camp_frame(vec![1, 2], None)), INVITE, KO)
+            .camp
+            .unwrap();
+        assert_eq!(panel.rows[1], "미로  자리 비움");
+
+        let copied = Hud::of(
+            &session,
+            Some(&camp_frame(vec![], None)),
+            Invite {
+                kind: InviteKind::Code,
+                copied: true,
+            },
+            KO,
+        )
+        .camp
+        .unwrap();
+        assert_eq!(copied.room_line, "방 test   코드를 복사했습니다");
+    }
+
+    #[test]
+    fn the_result_is_in_korean_and_its_table_keeps_its_columns_with_two_cell_letters() {
+        let session = with_report(
+            session_in_room(),
+            report_of_expedition(
+                2,
+                872,
+                &[("기태", [88, 2, 1, 34]), ("미로 7", [61, 0, 3, 52])],
+            ),
+        );
+        let panel = Hud::of(
+            &session,
+            Some(&debrief_frame(WireOutcome::Victory, 50.0, vec![1])),
+            INVITE,
+            KO,
+        )
+        .debrief
+        .unwrap();
+
+        assert_eq!(panel.title, "원정 성공");
+        assert_eq!(
+            panel.summary.as_deref(),
+            Some("버틴 날 3 / 3    시간 14:32    포탑 처치 41")
+        );
+        assert_eq!(panel.action, "다른 사람을 기다리는 중  (1 / 2)");
+        assert_eq!(panel.countdown, "50초 뒤 야영지로 돌아갑니다");
+        assert_eq!(
+            panel.table,
+            [
+                "이름     처치   부활   쓰러짐   맡김",
+                "기태       88      2        1     34",
+                "미로 7     61      0        3     52",
+            ]
+        );
+        let widths: Vec<usize> = panel.table.iter().map(|line| display_width(line)).collect();
+        assert!(
+            widths.windows(2).all(|pair| pair[0] == pair[1]),
+            "every line fills the same number of cells: {widths:?}"
+        );
+
+        let before_it_confirms = Hud::of(
+            &session,
+            Some(&debrief_frame(WireOutcome::Defeat, 40.0, vec![])),
+            INVITE,
+            KO,
+        )
+        .debrief
+        .unwrap();
+        assert_eq!(before_it_confirms.title, "원정 실패");
+        assert_eq!(before_it_confirms.action, "Enter  야영지로  (0 / 2)");
+    }
+
+    #[test]
+    fn a_table_of_names_of_different_scripts_lines_up_in_both_languages() {
+        let session = with_report(
+            session_in_room(),
+            report_of_expedition(
+                2,
+                872,
+                &[
+                    ("기태", [1_234_567, 2, 1, 34]),
+                    ("A_LONG_NAME", [61, 0, 12, 5]),
+                    ("가나다라마바사아자차카타", [0, 0, 0, 0]),
+                ],
+            ),
+        );
+        for lang in [EN, KO] {
+            let panel = Hud::of(
+                &session,
+                Some(&debrief_frame(WireOutcome::Victory, 50.0, vec![])),
+                INVITE,
+                lang,
+            )
+            .debrief
+            .unwrap();
+            let widths: Vec<usize> = panel.table.iter().map(|line| display_width(line)).collect();
+            assert_eq!(panel.table.len(), 4);
+            assert!(
+                widths.windows(2).all(|pair| pair[0] == pair[1]),
+                "{lang:?}: {widths:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_waiting_notice_and_the_leave_prompt_and_the_boss_are_in_korean() {
+        let connecting = Session::new(request("test"), DEFAULT_SERVER.to_string(), None);
+        assert_eq!(
+            Hud::of(&connecting, None, INVITE, KO).banner.unwrap().title,
+            "접속하는 중... (방 test)"
+        );
+        assert_eq!(
+            Hud::of(&session_in_room(), None, INVITE, KO)
+                .banner
+                .unwrap()
+                .title,
+            "방의 상태를 기다리는 중..."
+        );
+
+        let session = with_the_leave_prompt_open(session_in_room());
+        let open = Hud::of(
+            &session,
+            Some(&frame(vec![player(YOU, alive(100))])),
+            INVITE,
+            KO,
+        );
+        assert_eq!(
+            open.leave,
+            Some(LeavePanel {
+                title: "방을 나가시겠습니까?".to_string(),
+                action: "Enter  나가기      Esc  머무르기".to_string(),
+            })
+        );
+
+        let hud = Hud::of(
+            &session_in_room(),
+            Some(&boss_frame(9_000, boss_step())),
+            INVITE,
+            KO,
+        );
+        assert_eq!(hud.boss.unwrap().label, "보스  9000 / 12000");
+        assert_eq!(hud.timer.as_deref(), Some("보스"));
+
+        let mut warning = frame(vec![player(YOU, alive(100))]);
+        warning.phase = WirePhase::Night {
+            day: 3,
+            wave_count: 3,
+            step: WireNightStep::Warning { secs_left: 4.2 },
+        };
+        let hud = Hud::of(&session_in_room(), Some(&warning), INVITE, KO);
+        assert_eq!(hud.banner.unwrap().title, "보스가 다가옵니다  5");
+        assert_eq!(hud.timer.as_deref(), Some("보스까지 5초"));
+    }
+
+    #[test]
+    fn switching_the_language_changes_every_cell_of_the_next_hud_and_back_changes_it_back() {
+        let session = session_in_room();
+        let frame = frame(vec![player(YOU, alive(100))]);
+        let before = Hud::of(&session, Some(&frame), INVITE, EN);
+        let after = Hud::of(&session, Some(&frame), INVITE, KO);
+        let back = Hud::of(&session, Some(&frame), INVITE, EN);
+
+        assert_ne!(before, after);
+        assert_eq!(before, back);
+        for ((cell, in_english), (_, in_korean)) in cells(&before).into_iter().zip(cells(&after)) {
+            assert_ne!(in_english, in_korean, "{cell} did not change");
+        }
     }
 }

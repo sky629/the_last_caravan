@@ -46,7 +46,18 @@ fn who(list: &[(u32, &str)]) -> Vec<(u32, String)> {
 
 #[test]
 fn a_name_that_is_empty_too_long_or_has_a_forbidden_character_is_refused() {
-    for name in ["", "   ", "ABCDEFGHIJKLM", "한글", "kang!", "tab\there"] {
+    for name in [
+        "",
+        "   ",
+        "ABCDEFGHIJKLM",
+        "가나다라마바사아자차카타파",
+        "ㄱㅏ",
+        "한ㄱ",
+        "漢字",
+        "😀",
+        "kang!",
+        "tab\there",
+    ] {
         let mut rig = rig();
         let (mut client, answer) = rig.join_as(Some("test"), name);
 
@@ -80,6 +91,45 @@ fn a_name_of_twelve_letters_is_accepted_and_spaces_around_it_are_dropped() {
     assert_eq!(
         rosters(&mut b).last().cloned(),
         Some(who(&[(1, "ABCDEFGHIJKL"), (2, "MIRO")]))
+    );
+}
+
+#[test]
+fn a_hangul_name_is_accepted_and_the_roster_carries_it_to_everyone_in_the_room() {
+    let mut rig = rig();
+    let (mut a, answer) = rig.join_as(Some("test"), "기태");
+    welcome_of(answer);
+    let (mut b, answer) = rig.join_as(Some("test"), "  미로 7  ");
+    welcome_of(answer);
+
+    assert_eq!(
+        rosters(&mut b).last().cloned(),
+        Some(who(&[(1, "기태"), (2, "미로 7")]))
+    );
+    assert_eq!(
+        rosters(&mut a).last().cloned(),
+        Some(who(&[(1, "기태"), (2, "미로 7")]))
+    );
+}
+
+#[test]
+fn twelve_hangul_letters_are_the_longest_name_and_a_thirteenth_letter_is_refused() {
+    let twelve = "가나다라마바사아자차카타";
+    let mut rig = rig();
+    let (mut a, answer) = rig.join_as(Some("test"), twelve);
+    welcome_of(answer);
+    assert_eq!(
+        rosters(&mut a).last().cloned(),
+        Some(who(&[(1, twelve)])),
+        "36 bytes, 12 letters"
+    );
+
+    let (_b, answer) = rig.join_as(Some("test"), &format!("{twelve}파"));
+    assert_eq!(
+        answer,
+        ServerMsg::JoinRejected {
+            reason: RejectReason::BadName
+        }
     );
 }
 
@@ -336,4 +386,7 @@ fn the_length_of_the_names_does_not_change_the_size_of_a_snapshot() {
 
     assert!(!short.0.is_empty());
     assert_eq!(short, long, "names are in the roster, not in the snapshots");
+
+    let hangul = snapshot_sizes_with_names("가나다라마바사아자차카타", "하파타카차자아사바마라다");
+    assert_eq!(short, hangul, "hangul names are in the roster too");
 }

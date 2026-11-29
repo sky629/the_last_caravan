@@ -6,7 +6,7 @@
 use std::collections::HashSet;
 
 use bevy::prelude::*;
-use caravan_client_core::{MonsterView, PlayerView, bar_fraction};
+use caravan_client_core::{Lang, MonsterView, Phrase, PlayerView, bar_fraction};
 use caravan_protocol::{WireLife, WireMonsterKind};
 use caravan_rules::Vec2 as Ground;
 
@@ -280,10 +280,10 @@ fn is_away(flow: &ClientFlow, player: u32) -> bool {
     })
 }
 
-/// 캐릭터 위에 쓰는 글자입니다. 자리를 비운 플레이어는 이름 뒤에 `AWAY`가 붙습니다.
-fn label_text(name: &str, away: bool) -> String {
+/// 캐릭터 위에 쓰는 글자입니다. 자리를 비운 플레이어는 이름 뒤에 자리를 비웠다는 글자(`AWAY`, 한국어는 `자리 비움`)가 붙습니다.
+fn label_text(name: &str, away: bool, lang: Lang) -> String {
     if away {
-        format!("{name}  AWAY")
+        format!("{name}  {}", lang.say(&Phrase::Away))
     } else {
         name.to_string()
     }
@@ -303,6 +303,7 @@ pub fn sync_name_labels(
     let (Some(joined), Some(frame)) = (flow.joined(), &frame.0) else {
         return;
     };
+    let lang = flow.0.lang();
     let mut labelled = HashSet::new();
     for (label, mut text, mut transform) in &mut labels {
         labelled.insert(label.player);
@@ -316,7 +317,7 @@ pub fn sync_name_labels(
         else {
             continue;
         };
-        let wanted = label_text(&member.name, !member.here);
+        let wanted = label_text(&member.name, !member.here, lang);
         if text.0 != wanted {
             text.0 = wanted;
         }
@@ -336,7 +337,7 @@ pub fn sync_name_labels(
         let look = player_look(player, &scene, &palette, !member.here);
         commands.entity(root).with_child((
             NameLabel { player: player.id },
-            Text2d::new(label_text(&member.name, !member.here)),
+            Text2d::new(label_text(&member.name, !member.here, lang)),
             TextFont {
                 font_size: FontSize::Px(config::NAME_SIZE),
                 ..default()
@@ -723,6 +724,32 @@ mod tests {
         let texts: Vec<_> = name_labels(&mut app).into_iter().map(|l| l.0).collect();
         assert_eq!(texts, ["KANG", "MIRO  AWAY"]);
         assert!(alpha_of(&app, &body_material(&app, 2)) < 1.0);
+    }
+
+    #[test]
+    fn the_name_of_an_away_player_says_so_in_the_language_of_the_screen_and_keeps_a_hangul_name_whole()
+     {
+        let mut app = app();
+        deliver_presence(
+            &mut app.world_mut().resource_mut::<ClientFlow>(),
+            &[(YOU, "기태", true), (2, "미로", false)],
+        );
+        let both = frame(
+            vec![
+                player(YOU, 12.0, 9.0, alive(100)),
+                player(2, 14.0, 9.0, alive(100)),
+            ],
+            Vec::new(),
+        );
+        show(&mut app, both);
+        let texts: Vec<_> = name_labels(&mut app).into_iter().map(|l| l.0).collect();
+        assert_eq!(texts, ["기태", "미로  AWAY"]);
+
+        app.world_mut().resource_mut::<ClientFlow>().0.switch_lang();
+        app.update();
+
+        let texts: Vec<_> = name_labels(&mut app).into_iter().map(|l| l.0).collect();
+        assert_eq!(texts, ["기태", "미로  자리 비움"]);
     }
 
     #[test]

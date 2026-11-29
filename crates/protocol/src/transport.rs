@@ -75,10 +75,23 @@ pub enum ClientEvent {
     /// 접속이 열렸습니다. 이 이벤트를 받은 뒤부터 메시지를 보낼 수 있습니다.
     Connected,
     Message(ServerMsg),
-    /// 마지막 이벤트입니다. `reason`은 화면에 표시하는 문장입니다.
+    /// 마지막 이벤트입니다. `reason`은 끝난 이유의 종류이고, 화면에 보이는 문장은 클라이언트가 언어에 맞게 만듭니다.
     Disconnected {
-        reason: String,
+        reason: Disconnect,
     },
+}
+
+/// 접속이 끝난 이유입니다. 접속 방식은 종류와 값만 알리고 문장을 만들지 않습니다.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Disconnect {
+    /// 서버가 접속을 닫았습니다.
+    Closed,
+    /// 서버가 보낸 메시지 하나가 클라이언트가 받는 크기의 한도를 넘었습니다.
+    TooLarge { bytes: usize, limit: usize },
+    /// 서버가 보낸 바이트를 메시지로 해석하지 못했습니다. `detail`은 해석기가 알려 준 설명입니다.
+    BadMessage { detail: String },
+    /// 접속 방식 아래의 라이브러리, 운영체제, 브라우저가 알려 준 오류입니다. 번역할 수 없으므로 화면에 그대로 보입니다.
+    Transport(String),
 }
 
 /// 클라이언트가 사용하는 접속 방식입니다.

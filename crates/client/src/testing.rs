@@ -1,6 +1,6 @@
 //! Bevy 시스템 테스트가 함께 쓰는 도구입니다. 화면과 GPU 없이 입장을 마친 화면 흐름을 만듭니다.
 
-use caravan_client_core::{Flow, Frame, LaunchOptions, Memory};
+use caravan_client_core::{Flow, Frame, Lang, LaunchOptions, Memory};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -65,7 +65,7 @@ pub fn joined_flow_with(adjust: impl FnOnce(&mut Welcome)) -> ClientFlow {
         false,
     );
     // 이름과 방 코드가 모두 있으므로 시작 화면 없이 접속을 시작합니다.
-    let (mut flow, _) = Flow::new(launch, Memory::default(), None);
+    let (mut flow, _) = Flow::new(launch, Memory::default(), None, Lang::En);
     flow.on_event(ClientEvent::Connected);
     flow.on_event(ClientEvent::Message(ServerMsg::Welcome(Box::new(welcome))));
     ClientFlow(flow)

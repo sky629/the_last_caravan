@@ -8,7 +8,7 @@ use caravan_protocol::{
     WireReport,
 };
 use caravan_rules::Tuning;
-use common::{Rig, hear, press_confirm, press_ready, rig_with};
+use common::{Rig, hear, last_roster, press_confirm, press_ready, rig_with};
 
 /// 마차가 곧바로 부서져서 결과 화면이 빨리 열리는 수치입니다. 낮이 거의 없고 마차의 HP가 1입니다.
 fn quick_defeat() -> Tuning {
@@ -152,6 +152,33 @@ fn the_result_is_sent_once_to_everyone_in_the_room_when_it_opens() {
         "the first wave alone waits 3 seconds"
     );
     assert_eq!(report.tower_kills, 0);
+}
+
+#[test]
+fn hangul_names_are_in_the_roster_and_in_the_table_of_the_result() {
+    let longest = "가나다라마바사아자차카타";
+    let mut rig = rig_with(quick_defeat());
+    let (mut first, _) = rig.join_welcomed("night", "기태", None);
+    let (mut second, _) = rig.join_welcomed("night", longest, None);
+
+    let roster = last_roster(&mut first);
+    let listed: Vec<&str> = roster.iter().map(|member| member.name.as_str()).collect();
+    assert_eq!(
+        listed,
+        ["기태", longest],
+        "the roster carries the names whole"
+    );
+
+    first.send(&press_ready(1));
+    second.send(&press_ready(1));
+    rig.run_ticks(1);
+    let mut seq = 2;
+    let opening =
+        play_until_the_result_of(&mut rig, &mut [&mut first, &mut second], &mut seq, 1, 5);
+
+    assert_eq!(opening.reports[0].len(), 1);
+    assert_eq!(names(&opening.reports[0][0]), ["기태", longest]);
+    assert_eq!(opening.reports[1], opening.reports[0]);
 }
 
 #[test]
