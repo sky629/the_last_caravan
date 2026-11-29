@@ -312,7 +312,6 @@ pub enum Phrase {
     ControlName(Control),
     /// 키가 하는 일의 설명입니다. 조작법 창의 줄에 적습니다.
     HelpWhat(Control),
-    HelpTitle,
     /// 건설 키가 지을 포탑의 이름과 비용이고, 바꾸는 키가 E라는 것입니다.
     BuildLabel {
         kind: WireStructureKind,

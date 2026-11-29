@@ -97,7 +97,6 @@ pub(super) fn say(phrase: &Phrase) -> String {
         Phrase::LeftClick => "LEFT CLICK".to_string(),
         Phrase::ControlName(control) => control_name(*control).to_string(),
         Phrase::HelpWhat(control) => help_what(*control).to_string(),
-        Phrase::HelpTitle => "CONTROLS".to_string(),
         Phrase::BuildLabel { kind, cost } => match cost {
             Some(cost) => format!("{} {cost} [E]", structure_name(*kind)),
             None => format!("{} [E]", structure_name(*kind)),

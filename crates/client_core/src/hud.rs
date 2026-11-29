@@ -109,7 +109,6 @@ pub struct DebriefPanel {
 /// 조작법 창입니다. 키와 그 키가 하는 일을 줄마다 적고, 줄은 `Control::ALL`의 순서입니다.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HelpPanel {
-    pub title: String,
     pub rows: Vec<HelpRow>,
 }
 
@@ -372,7 +371,6 @@ impl Hud {
 /// 조작법 창의 문구입니다. 방에 들어간 뒤라면 첫 스냅샷을 기다리는 동안과 결과 화면에서도 같습니다.
 fn help_panel(lang: Lang) -> HelpPanel {
     HelpPanel {
-        title: lang.say(&Phrase::HelpTitle),
         rows: Control::ALL
             .into_iter()
             .map(|control| HelpRow {
@@ -1232,7 +1230,6 @@ mod tests {
         let panel = Hud::of(&open, Some(&frame), INVITE, KO)
             .help
             .expect("the window is open");
-        assert_eq!(panel.title, "조작법");
         assert_eq!(panel.rows.len(), Control::ALL.len());
         let row = |keys: &str| {
             panel
@@ -1247,7 +1244,6 @@ mod tests {
         assert_eq!(row("Esc").what, "방 나가기");
 
         let english = Hud::of(&open, Some(&frame), INVITE, EN).help.unwrap();
-        assert_eq!(english.title, "CONTROLS");
         assert!(english.rows.iter().any(|row| row.keys == "LEFT CLICK"));
     }
 
@@ -2775,7 +2771,6 @@ mod tests {
             put("leave.action".to_string(), &leave.action);
         }
         if let Some(help) = &hud.help {
-            put("help.title".to_string(), &help.title);
             for (index, row) in help.rows.iter().enumerate() {
                 put(format!("help.rows[{index}].what"), &row.what);
             }

@@ -146,7 +146,6 @@ pub struct HudNodes {
     leave_title: Entity,
     leave_action: Entity,
     help_overlay: Entity,
-    help_title: Entity,
     /// 조작법 창의 두 열입니다. 키의 열과 하는 일의 열이고, 각각 줄바꿈으로 이은 여러 줄이라서 같은 줄끼리 나란히 섭니다.
     help_keys: Entity,
     help_what: Entity,
@@ -290,13 +289,13 @@ fn bar_slot(commands: &mut Commands, slot: usize) -> BarSlot {
     BarSlot { cell, key, label }
 }
 
-/// 무대와 같은 자리를 차지하는 판입니다. 화면의 위에서 조작 바의 위까지이고, 안의 것을 가운데에 놓습니다.
+/// 무대와 같은 자리를 차지하는 판입니다. 위쪽 줄의 아래에서 조작 바의 위까지이고, 안의 것을 가운데에 놓습니다.
 fn stage_node() -> Node {
     Node {
         position_type: PositionType::Absolute,
         left: px(0),
         right: px(0),
-        top: px(0),
+        top: px(layout::STAGE_TOP),
         bottom: px(layout::STAGE_BOTTOM),
         flex_direction: FlexDirection::Column,
         justify_content: JustifyContent::Center,
@@ -519,7 +518,6 @@ pub fn setup(mut commands: Commands) {
         .id();
     commands.entity(leave_overlay).add_child(leave_panel);
 
-    let help_title = text_node(&mut commands, LARGE, TEXT);
     let help_keys = text_node(&mut commands, SMALL, KEY_LIT);
     let help_what = text_node(&mut commands, SMALL, TEXT);
     let help_overlay = commands
@@ -548,7 +546,7 @@ pub fn setup(mut commands: Commands) {
             }),
             BackgroundColor(DIALOG_BACK),
         ))
-        .add_children(&[help_title, help_rows])
+        .add_child(help_rows)
         .id();
     commands.entity(help_overlay).add_child(help_panel);
 
@@ -581,7 +579,6 @@ pub fn setup(mut commands: Commands) {
         leave_title,
         leave_action,
         help_overlay,
-        help_title,
         help_keys,
         help_what,
         bar,
@@ -773,11 +770,6 @@ pub fn draw_texts(
     );
 
     let help = hud.help.as_ref();
-    set_text(
-        &mut texts,
-        nodes.help_title,
-        help.map_or("", |panel| panel.title.as_str()),
-    );
     let column = |pick: fn(&caravan_client_core::HelpRow) -> &str| {
         help.map_or_else(String::new, |panel| {
             panel.rows.iter().map(pick).collect::<Vec<_>>().join("\n")
@@ -1207,7 +1199,6 @@ mod tests {
         app.world_mut().resource_mut::<ClientFlow>().0.toggle_help();
         app.update();
         assert_eq!(display_of(&app, |nodes| nodes.help_overlay), Display::Flex);
-        assert_eq!(text_of(&app, |nodes| nodes.help_title), "CONTROLS");
         let keys = text_of(&app, |nodes| nodes.help_keys);
         let what = text_of(&app, |nodes| nodes.help_what);
         assert_eq!(keys.lines().count(), what.lines().count());

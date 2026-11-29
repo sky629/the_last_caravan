@@ -145,7 +145,6 @@ phrases! {
     Phrase::LeftClick => [Phrase::LeftClick],
     Phrase::ControlName(_) => Control::ALL.map(Phrase::ControlName),
     Phrase::HelpWhat(_) => Control::ALL.map(Phrase::HelpWhat),
-    Phrase::HelpTitle => [Phrase::HelpTitle],
     Phrase::BuildLabel { .. } => STRUCTURES.into_iter().flat_map(|kind| {
         [
             Phrase::BuildLabel { kind, cost: Some(15) },

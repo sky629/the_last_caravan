@@ -4,7 +4,7 @@
 //!   ┌ 위쪽 줄 ──────────────────────────────────────────────────────────┐
 //!   │ [왼쪽: 내 막대, 마차, 동료]  [가운데: 보스 HP, 할 일 한 줄]  [오른쪽: 날, 시간, 자원, 야영지] │
 //!   │                                                                    │
-//!   │ 무대 ─ 화면 가운데에 크게 뜨는 안내와 결과 화면과 창(조작법, 나가기)이 놓입니다            │
+//!   │ 무대 ─ 위쪽 줄의 아래에서 조작 바의 위까지. 크게 뜨는 안내와 결과 화면과 창(조작법, 나가기)이 놓입니다 │
 //!   │                                                                    │
 //!   │ 아래 가운데: 출혈 시간, 거절 이유, 진행 막대                                      │
 //!   ├ 조작 바 (칸 열 개, 칸마다 폭이 고정) ─────────────────────────────────┤
@@ -12,7 +12,8 @@
 //! ```
 //!
 //! 위쪽은 가로 한 줄(flex)이어서 왼쪽, 가운데, 오른쪽이 서로 겹치지 않고, 가운데가 남은 폭만 씁니다.
-//! 무대는 조작 바 위에서 끝나므로 무대에 놓이는 것은 조작 바와 겹치지 않습니다.
+//! 무대는 위쪽 줄에 늘 있는 것(왼쪽의 막대 셋, 가운데의 보스 막대와 할 일 한 줄)의 아래에서 시작하고 조작 바 위에서 끝나므로,
+//! 무대에 놓이는 것은 그것들과도 조작 바와도 겹치지 않습니다. 입장한 사람이 늘수록 길어지는 동료의 막대와 야영지의 준비 목록은 이 약속에 들지 않습니다.
 //! 글자 크기는 모두 갈무리(GalmuriMono9)의 도트가 고르게 그려지는 9의 배수이고, 줄 높이는 글자 크기의 1.2배입니다(`LINE`).
 //! 아래 테스트가 1280×720과 960×540에서 이 수치들이 서로 겹치지 않고 화면 안에 있는지 셈으로 확인합니다.
 
@@ -62,6 +63,17 @@ pub const BAR_HEIGHT: f32 = 2.0 * line(SMALL) + 2.0 * BAR_PAD_Y;
 /// 화면 아래에서 조작 바까지, 상태 줄까지의 거리입니다. 상태 줄은 한 줄이고 조작 바 아래에 있습니다.
 pub const BAR_BOTTOM: f32 = 30.0;
 pub const STATUS_BOTTOM: f32 = 4.0;
+/// 위쪽 왼쪽 덩어리에 늘 있는 막대 셋(내 HP, 기력, 마차)의 아래 끝이고, 동료의 막대는 이 아래에 입장한 사람 수만큼 붙습니다.
+/// 막대 사이의 간격 둘과, 동료의 막대를 담는 상자(비어 있어도 간격이 붙습니다) 앞의 간격 하나를 더합니다.
+const TOP_LEFT_BOTTOM: f32 = TOP_PAD + 3.0 * METER_HEIGHT + 3.0 * METER_GAP;
+/// 위쪽 가운데 덩어리의 가장 아래 끝입니다. 보스 HP 막대 아래에 할 일 한 줄이 한 줄로 놓일 때입니다.
+const TOP_MIDDLE_BOTTOM: f32 = TOP_PAD + METER_HEIGHT + WINDOW_GAP + line(MEDIUM) + WINDOW_GAP;
+/// 화면 위에서 무대의 위 끝까지의 거리입니다. 위쪽 줄에 늘 있는 것이 모두 끝난 자리입니다.
+pub const STAGE_TOP: f32 = if TOP_LEFT_BOTTOM > TOP_MIDDLE_BOTTOM {
+    TOP_LEFT_BOTTOM
+} else {
+    TOP_MIDDLE_BOTTOM
+};
 /// 화면 아래에서 무대의 아래 끝까지의 거리입니다. 조작 바의 윗면보다 위에 있어서, 무대와 아래 가운데의 안내는 조작 바와 겹치지 않습니다.
 pub const STAGE_BOTTOM: f32 = 90.0;
 
@@ -96,7 +108,7 @@ pub const LEAVE_GAP: f32 = 16.0;
 
 #[cfg(test)]
 mod tests {
-    use caravan_client_core::{Hud, Invite, InviteKind, Lang};
+    use caravan_client_core::{Goal, Hud, Invite, InviteKind, Lang, Phrase};
     use caravan_protocol::{WireNightStep, WireOutcome, WirePhase};
 
     use super::*;
@@ -137,9 +149,61 @@ mod tests {
         assert!(bar_top <= STAGE_BOTTOM, "the stage ends above the bar");
         for (_, height) in WINDOWS {
             assert!(
-                height - STAGE_BOTTOM > 0.0,
+                height - STAGE_BOTTOM - STAGE_TOP > 0.0,
                 "a stage is left in a window {height} high"
             );
+        }
+    }
+
+    #[test]
+    fn the_stage_starts_below_the_three_meters_on_the_left_and_the_boss_bar_and_the_goal_line_in_the_middle()
+     {
+        assert!(STAGE_TOP >= TOP_LEFT_BOTTOM, "{STAGE_TOP} under the meters");
+        assert!(
+            STAGE_TOP >= TOP_MIDDLE_BOTTOM,
+            "{STAGE_TOP} under the middle"
+        );
+    }
+
+    /// 위쪽 가운데의 폭에서 할 일 한 줄이 줄을 바꾼 줄 수입니다. 글자 사이의 띄어쓰기에서 줄을 바꾸므로, 글자 폭을 남은 폭으로 나눈 값을 올림한 수 이상입니다.
+    fn goal_lines(text: &str, middle: f32) -> usize {
+        let available = middle - 2.0 * WINDOW_GAP;
+        (text_width(text, MEDIUM) / available).ceil().max(1.0) as usize
+    }
+
+    #[test]
+    fn the_goal_line_ends_above_the_stage_in_the_narrow_window_even_beside_the_widest_right_column()
+    {
+        let (width, _) = WINDOWS[1];
+        let in_the_camp = width
+            - TOP_PAD_LEFT
+            - METER_WIDTH
+            - 2.0 * TOP_GAP
+            - widest_right_column()
+            - TOP_PAD_RIGHT;
+        let on_an_expedition = width
+            - TOP_PAD_LEFT
+            - METER_WIDTH
+            - 2.0 * TOP_GAP
+            - widest_expedition_right_column()
+            - TOP_PAD_RIGHT;
+        for lang in LANGS {
+            for (goal, middle, boss_bar) in [
+                (Goal::Camp, in_the_camp, 0.0),
+                (Goal::Day, on_an_expedition, 0.0),
+                (Goal::Night, on_an_expedition, 0.0),
+                (Goal::Boss, on_an_expedition, METER_HEIGHT + WINDOW_GAP),
+            ] {
+                let text = lang.say(&Phrase::Goal(goal));
+                let bottom = TOP_PAD
+                    + boss_bar
+                    + goal_lines(&text, middle) as f32 * line(MEDIUM)
+                    + WINDOW_GAP;
+                assert!(
+                    bottom <= STAGE_TOP,
+                    "{lang:?} {goal:?}: the goal line ends at {bottom}, the stage starts at {STAGE_TOP}"
+                );
+            }
         }
     }
 
@@ -212,8 +276,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_middle_of_the_top_row_holds_the_boss_bar_at_full_width_while_the_boss_is_out() {
+    /// 원정 중에 오른쪽 덩어리가 가장 넓을 때의 폭입니다. 마지막 밤의 보스전에서 보관함이 가득 찼을 때입니다.
+    fn widest_expedition_right_column() -> f32 {
         let flow = joined_flow();
         let mut frame = empty_frame(WirePhase::Night {
             day: 3,
@@ -236,6 +300,12 @@ mod tests {
                 widest = widest.max(text_width(text.as_deref().unwrap_or(""), size));
             }
         }
+        widest
+    }
+
+    #[test]
+    fn the_middle_of_the_top_row_holds_the_boss_bar_at_full_width_while_the_boss_is_out() {
+        let widest = widest_expedition_right_column();
         let (width, _) = WINDOWS[1];
         let middle = width - TOP_PAD_LEFT - METER_WIDTH - 2.0 * TOP_GAP - widest - TOP_PAD_RIGHT;
         assert!(
@@ -245,7 +315,7 @@ mod tests {
     }
 
     #[test]
-    fn the_help_window_fits_above_the_bar_in_both_languages_and_both_windows() {
+    fn the_help_window_fits_between_the_top_row_and_the_bar_in_both_languages_and_both_windows() {
         let mut flow = joined_flow();
         for lang in LANGS {
             flow.0.toggle_help();
@@ -263,25 +333,28 @@ mod tests {
                 .map(|row| text_width(&row.what, SMALL))
                 .fold(0.0, f32::max);
             let width = 2.0 * WINDOW_PAD_X + keys + HELP_COLUMN_GAP + what;
-            let height = 2.0 * WINDOW_PAD_Y
-                + line(LARGE)
-                + WINDOW_GAP
-                + help.rows.len() as f32 * line(SMALL);
+            let height = 2.0 * WINDOW_PAD_Y + help.rows.len() as f32 * line(SMALL);
             for (window_width, window_height) in WINDOWS {
                 assert!(
                     width <= window_width,
                     "{lang:?}: {width} wide in {window_width}"
                 );
                 assert!(
-                    height <= window_height - STAGE_BOTTOM,
-                    "{lang:?}: {height} high above the bar in {window_height}"
+                    height <= window_height - STAGE_BOTTOM - STAGE_TOP,
+                    "{lang:?}: {height} high in the stage of a window {window_height} high"
+                );
+                // 창은 무대의 가운데에 놓이므로, 위 끝이 위쪽 줄의 아래에 있으면 위쪽 줄의 막대와 할 일 한 줄을 가리지 않습니다.
+                let top = STAGE_TOP + (window_height - STAGE_BOTTOM - STAGE_TOP - height) / 2.0;
+                assert!(
+                    top >= TOP_LEFT_BOTTOM && top >= TOP_MIDDLE_BOTTOM,
+                    "{lang:?}: the window starts at {top} in a window {window_height} high"
                 );
             }
         }
     }
 
     #[test]
-    fn the_result_screen_and_the_leave_window_fit_above_the_bar() {
+    fn the_result_screen_and_the_leave_window_fit_between_the_top_row_and_the_bar() {
         let table_rows = 1 + 4;
         let result_height = 2.0 * WINDOW_PAD_Y
             + line(HUGE)
@@ -292,14 +365,9 @@ mod tests {
             + 4.0 * RESULT_GAP;
         let leave_height = 2.0 * LEAVE_PAD_Y + line(LARGE) + LEAVE_GAP + line(MEDIUM);
         for (_, window_height) in WINDOWS {
-            assert!(
-                result_height <= window_height - STAGE_BOTTOM,
-                "{result_height}"
-            );
-            assert!(
-                leave_height <= window_height - STAGE_BOTTOM,
-                "{leave_height}"
-            );
+            let stage = window_height - STAGE_BOTTOM - STAGE_TOP;
+            assert!(result_height <= stage, "{result_height}");
+            assert!(leave_height <= stage, "{leave_height}");
         }
     }
 
