@@ -8,7 +8,7 @@ use caravan_protocol::WireWeaponKind;
 use super::canvas::{Canvas, Rgba};
 use super::colors;
 use crate::config;
-use crate::sheets::{Sheet, TOWER_SITE_ROW, WEAPON_ORDER};
+use crate::sheets::{NODE_EMPTY_ROW, Sheet, TOWER_SITE_ROW, WEAPON_ORDER};
 
 /// 기준점(바닥 마름모의 가운데)이 (`foot_x`, `foot_y`)에 있고 바닥 마름모의 반폭이 `half_width`, 높이가 `height`인 상자의 위치입니다.
 #[derive(Clone, Copy)]
@@ -658,7 +658,7 @@ pub fn object(sheet: Sheet, row: usize, _cell: u32) -> Option<Canvas> {
         Sheet::StunTower => tower_kind(Tower::StunTower),
         Sheet::HasteTower => tower_kind(Tower::HasteTower),
         Sheet::SwiftTower => tower_kind(Tower::SwiftTower),
-        Sheet::Node => node(row == 1),
+        Sheet::Node => node(row == NODE_EMPTY_ROW),
         Sheet::Chest => chest(),
         Sheet::Rack => rack(WEAPON_ORDER[row]),
         Sheet::Weapon => ground_weapon(WEAPON_ORDER[row]),

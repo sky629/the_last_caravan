@@ -22,7 +22,6 @@ pub struct Palette {
     pub triangle: Handle<Mesh>,
     pub obstacle_block: Handle<Mesh>,
     pub wagon_block: Handle<Mesh>,
-    pub node_block: Handle<Mesh>,
     pub chest_block: Handle<Mesh>,
     pub rack_block: Handle<Mesh>,
 
@@ -30,10 +29,7 @@ pub struct Palette {
     pub ground: Handle<ColorMaterial>,
     pub obstacle: Handle<ColorMaterial>,
     pub wagon: Handle<ColorMaterial>,
-    pub node: Handle<ColorMaterial>,
-    pub node_empty: Handle<ColorMaterial>,
     pub chest: Handle<ColorMaterial>,
-    pub pile: Handle<ColorMaterial>,
     pub weapons: WeaponPaints,
     pub shadow: Handle<ColorMaterial>,
     /// 내 캐릭터 머리 위의 표시입니다.
@@ -107,10 +103,7 @@ pub fn setup_palette(
         ground: paint(Color::WHITE),
         obstacle: paint(config::OBSTACLE),
         wagon: paint(config::WAGON),
-        node: paint(config::NODE),
-        node_empty: paint(config::NODE_EMPTY),
         chest: paint(config::CHEST),
-        pile: paint(config::PILE),
         weapons: WeaponPaints {
             sword: paint(config::WEAPON_SWORD),
             bow: paint(config::WEAPON_BOW),
@@ -137,7 +130,6 @@ pub fn setup_palette(
         )),
         obstacle_block: meshes.add(block_mesh(config::OBSTACLE_HEIGHT)),
         wagon_block: meshes.add(block_mesh(config::WAGON_HEIGHT)),
-        node_block: meshes.add(block_mesh(config::NODE_HEIGHT)),
         chest_block: meshes.add(block_mesh(config::CHEST_HEIGHT)),
         rack_block: meshes.add(block_mesh(config::RACK_HEIGHT)),
     };

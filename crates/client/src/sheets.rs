@@ -270,6 +270,8 @@ const SWIFT_TOWER: SheetSpec = SheetSpec::new(
     Colors::Baked,
 );
 // 채집 지점: 자원이 남은 모습, 다 떨어진 모습.
+pub const NODE_FULL_ROW: usize = 0;
+pub const NODE_EMPTY_ROW: usize = 1;
 const NODE: SheetSpec = SheetSpec::new(
     "node.png",
     block(config::NODE_HEIGHT),

@@ -1,20 +1,22 @@
-//! 채집 지점과 땅에 떨어진 자원을 화면의 도형으로 만들고 갱신합니다.
+//! 채집 지점과 땅에 떨어진 자원을 화면의 그림으로 만들고 갱신합니다.
 //!
 //! 둘 다 스냅샷의 번호 목록과 Bevy 개체를 맞춥니다(포탑, 캐릭터와 같은 방식입니다).
-//! 채집 지점은 상자이고 위의 막대가 남은 자원을 보여 주며, 다 떨어지면 어두운 색이 됩니다.
+//! 채집 지점은 위의 막대가 남은 자원을 보여 주고, 다 떨어지면 자원이 없는 모습의 그림(`NODE_EMPTY_ROW`)으로 바뀝니다.
 //! 지점의 위치는 입장 안내에 있고 스냅샷에는 남은 양만 있으므로, 번호로 두 곳을 이어서 그립니다.
-//! 떨어진 자원은 바닥에 놓인 납작한 원입니다.
+//! 떨어진 자원은 바닥에 놓인 작은 더미의 그림입니다.
 
 use bevy::prelude::*;
 use caravan_client_core::bar_fraction;
 use caravan_protocol::WireNode;
 
+use crate::art::Art;
 use crate::config;
 use crate::convert;
 use crate::net::CurrentFrame;
 use crate::palette::Palette;
 use crate::parts::{self, Bar, PartQuery};
 use crate::registry::Registry;
+use crate::sheets::{NODE_EMPTY_ROW, NODE_FULL_ROW, Sheet};
 use crate::view::Scene;
 
 #[derive(Resource, Default)]
@@ -28,12 +30,12 @@ pub struct NodeView {
     bar: Bar,
 }
 
-/// 채집 지점의 상자 색입니다. 자원이 남아 있는 동안만 밝습니다.
-fn node_paint(node: &WireNode, palette: &Palette) -> Handle<ColorMaterial> {
+/// 채집 지점의 그림의 행입니다. 자원이 남아 있는 동안은 자원이 있는 모습입니다.
+fn node_row(node: &WireNode) -> usize {
     if node.amount > 0 {
-        palette.node.clone()
+        NODE_FULL_ROW
     } else {
-        palette.node_empty.clone()
+        NODE_EMPTY_ROW
     }
 }
 
@@ -42,10 +44,11 @@ pub fn sync_nodes(
     frame: Res<CurrentFrame>,
     scene: Res<Scene>,
     palette: Res<Palette>,
+    art: Res<Art>,
     mut supplies: ResMut<SupplyRegistry>,
     mut commands: Commands,
     views: Query<&NodeView>,
-    mut materials: Query<&mut MeshMaterial2d<ColorMaterial>>,
+    mut sprites: Query<&mut Sprite>,
     mut part_query: PartQuery,
 ) {
     let Some(frame) = &frame.0 else {
@@ -63,21 +66,23 @@ pub fn sync_nodes(
                 let Ok(view) = views.get(entity) else {
                     continue;
                 };
-                let paint = node_paint(node, &palette);
-                if let Ok(mut material) = materials.get_mut(entity)
-                    && material.0 != paint
-                {
-                    material.0 = paint;
+                if let Ok(mut sprite) = sprites.get_mut(entity) {
+                    let rect = art.rect(Sheet::Node, node_row(node), 0, false);
+                    if sprite.rect != Some(rect) {
+                        sprite.rect = Some(rect);
+                    }
                 }
                 view.bar.place(&mut part_query, bar_y, Some(bar));
             }
             None => {
                 let view_bar =
                     parts::spawn_bar(&mut commands, &palette, &palette.bar_node, bar_y, Some(bar));
+                let (sprite, anchor) =
+                    art.sprite(Sheet::Node, node_row(node), 0, false, Color::WHITE);
                 let entity = commands
                     .spawn((
-                        Mesh2d(palette.node_block.clone()),
-                        MeshMaterial2d(node_paint(node, &palette)),
+                        sprite,
+                        anchor,
                         Transform::from_translation(convert::placement(
                             site.tile.to_tile().center(),
                         )),
@@ -92,10 +97,10 @@ pub fn sync_nodes(
     supplies.nodes.despawn_unseen(&mut commands);
 }
 
-/// 스냅샷의 떨어진 자원에 맞게 바닥의 원을 만들고 지웁니다. 더미는 움직이지 않으므로 만들 때 한 번만 놓습니다.
+/// 스냅샷의 떨어진 자원에 맞게 바닥의 더미를 만들고 지웁니다. 더미는 움직이지 않으므로 만들 때 한 번만 놓습니다.
 pub fn sync_piles(
     frame: Res<CurrentFrame>,
-    palette: Res<Palette>,
+    art: Res<Art>,
     mut supplies: ResMut<SupplyRegistry>,
     mut commands: Commands,
 ) {
@@ -107,12 +112,12 @@ pub fn sync_piles(
         if supplies.piles.find(pile.id).is_some() {
             continue;
         }
+        let (sprite, anchor) = art.sprite(Sheet::Pile, 0, 0, false, Color::WHITE);
         let entity = commands
             .spawn((
-                Mesh2d(palette.circle.clone()),
-                MeshMaterial2d(palette.pile.clone()),
-                Transform::from_translation(convert::placement(pile.pos.to_tiles()))
-                    .with_scale(config::PILE_RADII.extend(1.0)),
+                sprite,
+                anchor,
+                Transform::from_translation(convert::placement(pile.pos.to_tiles())),
             ))
             .id();
         supplies.piles.insert(&mut commands, pile.id, entity);
@@ -134,10 +139,14 @@ mod tests {
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<Mesh>()
             .init_asset::<ColorMaterial>()
+            .init_asset::<Image>()
             .insert_resource(joined_flow())
             .init_resource::<CurrentFrame>()
             .init_resource::<SupplyRegistry>()
-            .add_systems(Startup, crate::palette::setup_palette)
+            .add_systems(
+                Startup,
+                (crate::palette::setup_palette, crate::art::setup_art),
+            )
             .add_systems(
                 Update,
                 (
@@ -215,26 +224,38 @@ mod tests {
         assert_eq!(transform.translation, convert::placement(tile.center()));
     }
 
+    /// 채집 지점 `id`의 그림이 보이는 행입니다.
+    fn node_row_shown(app: &App, id: u32) -> usize {
+        let sprite = app.world().get::<Sprite>(node_entity(app, id)).unwrap();
+        let shown = app
+            .world()
+            .resource::<Art>()
+            .locate(sprite)
+            .expect("the node shows a cell of the atlas");
+        assert_eq!(shown.sheet, Sheet::Node);
+        shown.row
+    }
+
     #[test]
-    fn a_node_that_ran_dry_looks_different() {
+    fn a_node_that_ran_dry_is_drawn_from_the_second_row_and_the_others_stay_full() {
         let mut app = app();
         show(&mut app, full_nodes(), Vec::new());
-        let paint = |app: &App| {
-            app.world()
-                .get::<MeshMaterial2d<ColorMaterial>>(node_entity(app, 1))
-                .unwrap()
-                .0
-                .clone()
-        };
-        let full = paint(&app);
-        assert_eq!(full, app.world().resource::<Palette>().node);
+        assert_eq!(node_row_shown(&app, 1), NODE_FULL_ROW);
 
         let mut nodes = full_nodes();
         nodes[0].amount = 0;
         show(&mut app, nodes, Vec::new());
 
-        assert_eq!(paint(&app), app.world().resource::<Palette>().node_empty);
-        assert_ne!(paint(&app), full);
+        assert_eq!(node_row_shown(&app, 1), NODE_EMPTY_ROW);
+        assert_eq!(node_row_shown(&app, 2), NODE_FULL_ROW);
+        assert_ne!(NODE_FULL_ROW, NODE_EMPTY_ROW);
+
+        show(&mut app, full_nodes(), Vec::new());
+        assert_eq!(
+            node_row_shown(&app, 1),
+            NODE_FULL_ROW,
+            "it is full again at the next round"
+        );
     }
 
     #[test]
@@ -251,7 +272,7 @@ mod tests {
         let piles = |app: &mut App| {
             let world = app.world_mut();
             world
-                .query_filtered::<Entity, (With<Mesh2d>, Without<NodeView>, Without<ChildOf>)>()
+                .query_filtered::<Entity, (With<Sprite>, Without<NodeView>, Without<ChildOf>)>()
                 .iter(world)
                 .count()
         };
@@ -260,6 +281,23 @@ mod tests {
 
         show(&mut app, full_nodes(), vec![pile(1, 10.5, 10.5)]);
         assert_eq!(piles(&mut app), without + 1, "a pile appeared");
+        let pile_entity = app
+            .world()
+            .resource::<SupplyRegistry>()
+            .piles
+            .entity_of(1)
+            .unwrap();
+        let sprite = app.world().get::<Sprite>(pile_entity).unwrap();
+        let shown = app.world().resource::<Art>().locate(sprite).unwrap();
+        assert_eq!(shown.sheet, Sheet::Pile);
+        assert_eq!(
+            app.world()
+                .get::<Transform>(pile_entity)
+                .unwrap()
+                .translation,
+            convert::placement(Ground::new(10.5, 10.5)),
+            "the foot of the pile is the spot where it lies"
+        );
         let kept = app.world().resource::<SupplyRegistry>().piles.entity_of(1);
 
         show(&mut app, full_nodes(), vec![pile(1, 10.5, 10.5)]);
