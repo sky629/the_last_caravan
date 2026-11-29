@@ -184,13 +184,17 @@ mod tests {
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<Mesh>()
             .init_asset::<ColorMaterial>()
+            .init_asset::<Image>()
             .insert_resource(joined_flow())
             .init_resource::<CurrentFrame>()
             .init_resource::<FollowedSetting>()
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
                 50,
             )))
-            .add_systems(Startup, (palette::setup_palette, setup))
+            .add_systems(
+                Startup,
+                (palette::setup_palette, crate::art::setup_art, setup),
+            )
             .add_systems(
                 Update,
                 (

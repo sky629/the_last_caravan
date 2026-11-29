@@ -17,8 +17,11 @@ pub fn ground_pos(screen: Vec2) -> rules::Vec2 {
 }
 
 /// 발이 지면 위치 `foot`에 있는 개체를 놓을 곳입니다. z는 발이 화면에서 아래쪽일수록 큽니다.
+/// 가로와 세로는 세계 좌표의 정수 픽셀로 맞춥니다. 그림의 한 픽셀이 세계 좌표의 한 픽셀이므로, 그림의 픽셀이 세계의 픽셀 경계에 놓이고 움직일 때 한 픽셀씩 움직입니다.
 pub fn placement(foot: rules::Vec2) -> Vec3 {
-    screen_pos(foot).extend(config::SORTED_Z_BASE + core::depth(foot))
+    screen_pos(foot)
+        .round()
+        .extend(config::SORTED_Z_BASE + core::depth(foot))
 }
 
 /// 화면 좌표를 `caravan_client_core`의 계산이 받는 벡터로 바꿉니다.

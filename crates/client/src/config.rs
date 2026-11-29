@@ -30,12 +30,12 @@ pub const TOWER_HEIGHT: f32 = 64.0;
 pub const NODE_HEIGHT: f32 = 22.0;
 /// 무기 상자입니다. 채집 지점보다 낮고 작은 상자처럼 보입니다.
 pub const CHEST_HEIGHT: f32 = 16.0;
-/// 짓는 중인 포탑(공사터)입니다. 서 있는 포탑보다 낮은 상자이고, 색은 같은 종류의 포탑과 같습니다.
+/// 짓는 중인 포탑(공사터)의 진행 막대를 놓을 높이(픽셀)입니다. 공사터의 모양은 그림이 정하고, 그림의 칸은 서 있는 포탑과 같은 크기입니다(`TOWER_HEIGHT`).
 pub const SITE_HEIGHT: f32 = 24.0;
 /// 야영지의 무기 진열대입니다. 무기 상자보다 높아서 서 있는 선반처럼 보입니다.
 pub const RACK_HEIGHT: f32 = 26.0;
 
-// 캐릭터의 몸통입니다. 발 위치에서 위로 서 있는 직사각형이고, 그림자는 규칙이 쓰는 충돌 원을 지면에 그린 타원입니다.
+// 캐릭터의 몸통의 크기입니다. 그림 파일에서 칸의 크기이고(`sheets`), HP 막대와 이름이 놓일 높이를 정합니다. 그림자는 규칙이 쓰는 충돌 원을 지면에 그린 타원입니다.
 pub const PLAYER_BODY: Vec2 = Vec2::new(14.0, 30.0);
 pub const MONSTER_BODY: Vec2 = Vec2::new(12.0, 20.0);
 /// 돌격병은 몬스터보다 작아서, 무리 속에서도 몸집으로 구분됩니다. 걷는 몸과 맞는 몸의 반지름이 몬스터보다 작은 것과 같은 방향입니다.
@@ -53,15 +53,9 @@ const _: () = assert!(
 pub const SCARECROW_BODY: Vec2 = Vec2::new(10.0, 34.0);
 /// 보스는 플레이어보다 두 배쯤 크게 그립니다. 그림자는 맞는 몸의 원이므로 몸통도 그 폭에 가깝습니다.
 pub const BOSS_BODY: Vec2 = Vec2::new(40.0, 56.0);
-/// 쓰러진 플레이어는 누워 있는 것처럼 낮게 그립니다.
+/// 쓰러진 플레이어(`DOWNED_BODY_HEIGHT`)와 죽은 플레이어(`DEAD_BODY_HEIGHT`)의 이름과 내 캐릭터의 표시를 놓을 높이(픽셀)입니다. 눕는 모양은 그림이 정하고, 그림의 칸은 서 있는 모습과 같은 크기입니다(`PLAYER_BODY`).
 pub const DOWNED_BODY_HEIGHT: f32 = 10.0;
 pub const DEAD_BODY_HEIGHT: f32 = 5.0;
-/// 바라보는 방향을 알려 주는 작은 원의 반지름입니다.
-pub const NOSE_RADIUS: f32 = 3.0;
-/// 땅에 떨어진 자원을 나타내는 납작한 원의 가로와 세로 반지름입니다.
-pub const PILE_RADII: Vec2 = Vec2::new(9.0, 4.5);
-/// 바닥에 놓인 무기를 나타내는 납작한 원의 가로와 세로 반지름입니다. 자원 더미보다 크게 그려서 멀리서도 구분됩니다.
-pub const GROUND_WEAPON_RADII: Vec2 = Vec2::new(13.0, 6.5);
 /// 진열대 위에 진열된 무기의 이름이 떠 있는 높이(픽셀)입니다. 글자 크기와 색은 바닥의 무기와 같습니다.
 pub const RACK_LABEL_LIFT: f32 = RACK_HEIGHT + 14.0;
 /// 진열대는 1.2타일 간격이라 이름이 서로 닿으므로, 번호가 홀수인 진열대는 이름을 위가 아니라 아래(진열대의 바닥 중심에서 이만큼 아래)에 둡니다.
@@ -76,7 +70,7 @@ pub const STRIKE_SIZE: f32 = 22.0;
 /// 숫자를 허수아비의 발 위치보다 앞에 그리려고 더하는 z입니다. 발 위치가 타일 둘 앞에 있는 개체까지 숫자 뒤로 갑니다.
 pub const STRIKE_Z_LIFT: f32 = 2.0;
 pub const STRIKE: Color = Color::srgb(1.00, 0.92, 0.45);
-/// 바닥에 놓인 무기의 이름이 원 위에 떠 있는 높이(픽셀)와 글자 크기입니다.
+/// 바닥에 놓인 무기의 이름이 무기 그림의 가운데(무기의 위치)에서 위로 떠 있는 높이(픽셀)와 글자 크기입니다.
 pub const GROUND_WEAPON_LABEL_LIFT: f32 = 16.0;
 pub const GROUND_WEAPON_LABEL_SIZE: f32 = 13.0;
 pub const GROUND_WEAPON_LABEL: Color = Color::srgb(0.95, 0.95, 0.95);
@@ -101,42 +95,28 @@ pub const SHOT_TICKS: f64 = 3.0;
 /// 소총의 사격 선이 보이는 시간입니다. 쿨다운(1.5초)이 길어서 선이 사라진 뒤에 다음 사격이 오므로, 부채꼴보다 오래 남겨서 쏜 자리를 알아볼 수 있게 합니다.
 pub const TRACE_TICKS: f64 = 6.0;
 pub const SWING_ARC_STEPS: usize = 10;
-/// 탄환의 선에서 꼬리의 길이(타일)입니다. 머리는 탄환의 위치이고, 꼬리는 날아온 쪽으로 이만큼 늘어납니다.
-pub const BULLET_TAIL_TILES: f32 = 0.6;
+/// 플레이어의 발에서 가슴까지의 높이(픽셀)입니다. 소총의 사격 선과 탄환이 이 높이에 있습니다.
+pub const CHEST_LEVEL_PX: f32 = PLAYER_BODY.y * 0.4;
+/// 탄환을 같은 자리의 개체의 부품(몸통, 막대)보다 앞에 그리려고 더하는 z입니다. 한 칸의 1/128만큼 달라도 개체 사이의 순서는 바뀌지 않습니다.
+pub const BULLET_Z_LIFT: f32 = 5.0 * PART_Z_STEP;
 
 pub const BACKGROUND: Color = Color::srgb(0.07, 0.06, 0.06);
 pub const GROUND_A: Color = Color::srgb(0.20, 0.27, 0.18);
 pub const GROUND_B: Color = Color::srgb(0.23, 0.31, 0.21);
-pub const OBSTACLE: Color = Color::srgb(0.58, 0.58, 0.62);
-pub const WAGON: Color = Color::srgb(0.68, 0.44, 0.22);
-/// 포탑의 색입니다. 종류마다 다르고, 짓는 중인 포탑도 종류의 색을 씁니다. 감속 포탑과 기절 포탑은 그 포탑이 몬스터에게 거는 효과의 색(`EFFECT_SLOW`, `EFFECT_STUN`)과 같은 계열입니다.
-/// 같은 상자 모양으로 그리는 장애물, 마차, 채집 지점, 무기 상자와도 색으로 구분됩니다(테스트가 확인합니다).
+/// 포탑의 색입니다. 종류마다 다르고, 범위의 원과 임시 그림(`placeholder_art`)의 포탑이 이 색을 씁니다. 감속 포탑과 기절 포탑은 그 포탑이 몬스터에게 거는 효과의 색(`EFFECT_SLOW`, `EFFECT_STUN`)과 같은 계열입니다.
+/// 임시 그림에서 같은 상자 모양인 장애물, 마차, 채집 지점, 무기 상자와도 색으로 구분됩니다(테스트가 확인합니다).
 pub const WATCHTOWER: Color = Color::srgb(0.38, 0.58, 0.90);
 pub const SLOW_TOWER: Color = Color::srgb(0.50, 0.88, 1.00);
 pub const STUN_TOWER: Color = Color::srgb(0.92, 0.93, 0.98);
-/// 버프 포탑의 색입니다. 공격 속도 포탑은 장미색이고 이동 속도 포탑은 연두색이며, 다른 포탑과 플레이어와 몬스터의 몸통 색과도 구분됩니다(테스트가 확인합니다).
+/// 버프 포탑의 색입니다. 공격 속도 포탑은 장미색이고 이동 속도 포탑은 연두색이며, 다른 포탑, 플레이어의 몸통 색, 임시 그림의 몬스터의 몸통 색과 구분됩니다(`placeholder_art/colors.rs`의 테스트가 확인합니다).
 pub const HASTE_TOWER: Color = Color::srgb(0.90, 0.35, 0.55);
 pub const SWIFT_TOWER: Color = Color::srgb(0.65, 0.92, 0.30);
 /// 범위형 포탑의 범위를 그리는 원의 불투명도입니다. 건설 미리 보기의 원은 조금 더 진합니다.
 pub const RANGE_ALPHA: f32 = 0.30;
 pub const PREVIEW_RANGE_ALPHA: f32 = 0.65;
-/// 채집 지점입니다. 자원이 다 떨어지면 어두운 색이 됩니다.
-pub const NODE: Color = Color::srgb(0.25, 0.72, 0.66);
-pub const NODE_EMPTY: Color = Color::srgb(0.30, 0.34, 0.34);
-/// 무기 상자입니다. 채집 지점(청록)과 포탑(파랑, 하늘색, 흰색, 장미색, 연두색)과 구분되는 황금색입니다.
-pub const CHEST: Color = Color::srgb(0.86, 0.64, 0.16);
-/// 땅에 떨어진 자원입니다.
-pub const PILE: Color = Color::srgb(1.00, 0.85, 0.30);
-/// 바닥에 놓인 무기의 색입니다. 무기마다 달라서, 이름을 읽기 전에도 어떤 무기인지 알 수 있습니다.
-pub const WEAPON_SWORD: Color = Color::srgb(0.85, 0.88, 0.92);
-pub const WEAPON_BOW: Color = Color::srgb(0.55, 0.85, 0.40);
-pub const WEAPON_GREATSWORD: Color = Color::srgb(0.95, 0.45, 0.30);
-pub const WEAPON_SPEAR: Color = Color::srgb(0.95, 0.80, 0.35);
-pub const WEAPON_CROSSBOW: Color = Color::srgb(0.30, 0.78, 0.85);
-pub const WEAPON_RIFLE: Color = Color::srgb(0.88, 0.45, 0.82);
 pub const SHADOW: Color = Color::srgb(0.07, 0.09, 0.07);
 /// 자리마다의 색입니다. 칸의 순서는 `Seat::index`이고, 플레이어의 몸통, 동료의 HP 막대 옆의 띠, 야영지의 준비 목록의 줄이 같은 색을 씁니다.
-/// 네 색은 서로, 그리고 몬스터(빨강), 쓰러진 플레이어(주황), 효과에 걸린 몸통과 구분됩니다(테스트가 확인합니다).
+/// 네 색은 서로, 그리고 쓰러진 플레이어(주황), 죽은 플레이어(회색), 효과의 색과 구분됩니다(이 파일의 테스트가 확인합니다). 임시 그림의 몬스터(빨강)와 마차의 색과도 구분됩니다(`placeholder_art/colors.rs`의 테스트가 확인합니다).
 pub const SEATS: [Color; SEAT_COUNT] = [
     Color::srgb(1.00, 0.84, 0.25),
     Color::srgb(0.35, 0.65, 1.00),
@@ -161,17 +141,6 @@ const _: () = assert!(ME_MARK_TOP_PX < BOSS_TARGET_LIFT_PX);
 pub const AWAY_ALPHA: f32 = 0.4;
 pub const DOWNED: Color = Color::srgb(0.95, 0.45, 0.15);
 pub const DEAD: Color = Color::srgb(0.40, 0.40, 0.42);
-pub const MONSTER: Color = Color::srgb(0.85, 0.22, 0.28);
-/// 돌격병은 몬스터(빨강)와 달리 밝은 주황이어서, 마차로 곧장 달려오는 것이 무리 속에서 한눈에 구분됩니다.
-/// 쓰러진 플레이어(주황)와 첫째 자리(노랑) 사이에 있고, 둘과 모두 테스트가 확인하는 거리만큼 떨어져 있습니다.
-pub const RUNNER: Color = Color::srgb(1.00, 0.68, 0.00);
-/// 허수아비는 몬스터(빨강)와 달리 밀짚색이어서, 때려도 되는 과녁임을 알 수 있습니다.
-pub const SCARECROW: Color = Color::srgb(0.82, 0.70, 0.40);
-/// 보스는 몬스터(빨강)보다 어두운 검붉은색이어서, 무리 속에서도 한눈에 구분됩니다. 효과에 걸린 색과도 구분됩니다.
-pub const BOSS: Color = Color::srgb(0.55, 0.05, 0.05);
-/// 파괴병은 몬스터(빨강)와 돌격병(주황)과 달리 어두운 갈색이어서, 포탑을 부수러 가는 크고 느린 몸이 무리 속에서 구분됩니다.
-/// 보스(검붉은색), 마차(밝은 갈색), 바닥(어두운 녹색)과 모두 테스트가 확인하는 거리만큼 떨어져 있습니다.
-pub const SAPPER: Color = Color::srgb(0.47, 0.33, 0.05);
 /// 보스가 예고한 자리의 색입니다. 테두리는 진하게 그리고, 안쪽은 피해가 나거나 보스가 달릴 때가 가까울수록 넓게 채웁니다.
 pub const DANGER: Color = Color::srgba(1.00, 0.30, 0.15, 0.95);
 pub const DANGER_FILL: Color = Color::srgba(1.00, 0.30, 0.15, 0.45);
@@ -184,12 +153,10 @@ pub const BOSS_TARGET: Color = Color::srgb(1.00, 0.25, 0.25);
 pub const BOSS_TARGET_LIFT_PX: f32 = 84.0;
 pub const BOSS_TARGET_SIZE_PX: f32 = 13.0;
 /// 몬스터와 허수아비의 몸통이 효과에 걸렸을 때의 색입니다. 여러 효과가 함께 걸리면 기절, 감속, 출혈의 순서로 앞선 하나만 보입니다.
-/// 몬스터(빨강), 허수아비(밀짚), 자리의 색 네 가지(노랑, 파랑, 보라, 분홍)와 어느 쪽과도 구분됩니다.
+/// 자리의 색 네 가지(노랑, 파랑, 보라, 분홍)와 구분됩니다(이 파일의 테스트가 확인합니다). 임시 그림의 몬스터(빨강)와 허수아비(밀짚)의 색과도 구분됩니다(`placeholder_art/colors.rs`의 테스트가 확인합니다).
 pub const EFFECT_STUN: Color = Color::srgb(0.97, 0.97, 1.00);
 pub const EFFECT_SLOW: Color = Color::srgb(0.45, 0.88, 0.98);
 pub const EFFECT_BLEED: Color = Color::srgb(0.42, 0.10, 0.42);
-pub const NOSE_PLAYER: Color = Color::srgb(1.00, 1.00, 1.00);
-pub const NOSE_MONSTER: Color = Color::srgb(1.00, 0.80, 0.30);
 pub const BAR_BACK: Color = Color::srgb(0.06, 0.06, 0.06);
 pub const BAR_PLAYER: Color = Color::srgb(0.30, 0.85, 0.35);
 pub const BAR_MONSTER: Color = Color::srgb(0.95, 0.35, 0.30);
@@ -200,8 +167,6 @@ pub const SWING: Color = Color::srgb(1.00, 1.00, 0.80);
 pub const WAGON_MARKER: Color = Color::srgb(1.00, 0.72, 0.38);
 pub const BOSS_MARKER: Color = Color::srgb(1.00, 0.35, 0.35);
 pub const SHOT: Color = Color::srgb(1.00, 0.90, 0.30);
-/// 활과 석궁의 탄환입니다.
-pub const BULLET: Color = Color::srgb(1.00, 0.97, 0.75);
 /// 소총의 사격 선을 굵게 보이게 하려고 겹쳐 그리는 선 둘이 중심선에서 양옆으로(선의 방향에 수직으로) 벗어난 픽셀 수입니다.
 pub const TRACE_SPREAD_PX: f32 = 2.0;
 /// 소총의 사격 선입니다. 활의 탄환(연한 노랑)과 구분되는 밝은 흰색입니다.
@@ -224,130 +189,31 @@ mod tests {
     }
 
     #[test]
-    fn every_tower_colour_stands_apart_from_the_other_towers_and_from_every_block_and_the_ground() {
-        let towers = [WATCHTOWER, SLOW_TOWER, STUN_TOWER, HASTE_TOWER, SWIFT_TOWER];
-        let others = [OBSTACLE, WAGON, NODE, NODE_EMPTY, CHEST, GROUND_A, GROUND_B];
-        for (i, tower) in towers.iter().enumerate() {
-            for other in towers.iter().skip(i + 1).chain(others.iter()) {
-                assert!(apart(*tower, *other) >= 0.25, "{tower:?} and {other:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn the_boss_stands_apart_from_the_monsters_the_effects_the_players_and_the_ground() {
-        let others = [
-            MONSTER,
-            RUNNER,
-            SAPPER,
-            SCARECROW,
-            EFFECT_STUN,
-            EFFECT_SLOW,
-            EFFECT_BLEED,
-            DOWNED,
-            DEAD,
-            SHADOW,
-            WAGON,
-            GROUND_A,
-            GROUND_B,
-        ];
-        for other in others.into_iter().chain(SEATS) {
-            assert!(apart(BOSS, other) >= 0.25, "{other:?}");
-        }
-    }
-
-    #[test]
-    fn the_runner_stands_apart_from_the_other_monsters_the_boss_the_effects_the_players_and_the_ground()
-     {
-        let others = [
-            MONSTER,
-            SAPPER,
-            SCARECROW,
-            BOSS,
-            EFFECT_STUN,
-            EFFECT_SLOW,
-            EFFECT_BLEED,
-            DOWNED,
-            DEAD,
-            SHADOW,
-            WAGON,
-            GROUND_A,
-            GROUND_B,
-        ];
-        for other in others.into_iter().chain(SEATS) {
-            assert!(apart(RUNNER, other) >= 0.25, "{other:?}");
-        }
-    }
-
-    #[test]
-    fn the_sapper_stands_apart_from_the_other_monsters_the_boss_the_effects_the_players_the_towers_the_wagon_and_the_ground()
-     {
-        let others = [
-            MONSTER,
-            RUNNER,
-            SCARECROW,
-            BOSS,
-            EFFECT_STUN,
-            EFFECT_SLOW,
-            EFFECT_BLEED,
-            DOWNED,
-            DEAD,
-            SHADOW,
-            WATCHTOWER,
-            SLOW_TOWER,
-            STUN_TOWER,
-            HASTE_TOWER,
-            SWIFT_TOWER,
-            OBSTACLE,
-            WAGON,
-            NODE,
-            NODE_EMPTY,
-            CHEST,
-            GROUND_A,
-            GROUND_B,
-        ];
-        for other in others.into_iter().chain(SEATS) {
-            assert!(apart(SAPPER, other) >= 0.25, "{other:?}");
-        }
-    }
-
-    #[test]
-    fn the_colours_of_the_kinds_other_than_the_watchtower_stand_apart_from_the_bodies_that_stand_beside_them()
-     {
-        let other_kinds = [SLOW_TOWER, STUN_TOWER, HASTE_TOWER, SWIFT_TOWER];
-        // 두 번째 자리(파랑)는 몸통이 작고 서 있는 모양이 달라서 포탑의 파랑 계열과 같은 계열이어도 헷갈리지 않으므로 뺍니다.
-        let bodies = [
-            SEATS[0], SEATS[2], SEATS[3], DOWNED, DEAD, MONSTER, RUNNER, SAPPER, SCARECROW, BOSS,
-        ];
-        for tower in other_kinds {
-            for body in bodies {
-                assert!(apart(tower, body) >= 0.25, "{tower:?} and {body:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn the_four_seat_colours_stand_apart_from_each_other_and_from_everything_else_that_walks() {
+    fn the_four_seat_colours_stand_apart_from_each_other_the_colours_of_the_states_and_the_ground()
+    {
         for (i, seat) in SEATS.iter().enumerate() {
             for other in SEATS.iter().skip(i + 1) {
                 assert!(apart(*seat, *other) >= 0.25, "{seat:?} and {other:?}");
             }
-            let others = [
-                MONSTER,
-                RUNNER,
-                SAPPER,
-                SCARECROW,
-                BOSS,
-                DOWNED,
-                DEAD,
-                SHADOW,
-                GROUND_A,
-                GROUND_B,
-                WAGON,
-                EFFECT_BLEED,
-            ];
-            for other in others {
+            for other in [DOWNED, DEAD, SHADOW, GROUND_A, GROUND_B, EFFECT_BLEED] {
                 assert!(apart(*seat, other) >= 0.25, "{seat:?} and {other:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_effect_colour_is_never_close_to_a_seat_a_state_or_another_effect() {
+        let effects = [EFFECT_STUN, EFFECT_SLOW, EFFECT_BLEED];
+        for (index, effect) in effects.into_iter().enumerate() {
+            let others = SEATS
+                .into_iter()
+                .chain([DOWNED, DEAD])
+                .chain(effects.into_iter().skip(index + 1));
+            for other in others {
+                assert!(
+                    apart(effect, other) >= 0.2,
+                    "{effect:?} and {other:?} are too close to tell apart"
+                );
             }
         }
     }

@@ -1,6 +1,6 @@
-//! 개체 하나를 이루는 자식 도형들입니다. 몸통, 바라보는 방향을 알려 주는 점, HP 막대, 내 캐릭터의 머리 위 표시가 있습니다.
+//! 개체 하나를 이루는 자식들입니다. 몸통(그림), HP 막대(도형), 내 캐릭터의 머리 위 표시(도형)가 있습니다.
 //!
-//! 개체의 뿌리(그림자)는 `Parts`를 가지고, 자식 도형은 `Parts`가 없습니다. 이 차이로 시스템이 뿌리와 자식의 `Transform`을
+//! 개체의 뿌리(그림자)는 `Parts`를 가지고, 자식은 `Parts`가 없습니다. 이 차이로 시스템이 뿌리와 자식의 `Transform`을
 //! 한꺼번에 가변으로 빌려도 서로 겹치지 않는다는 것을 Bevy가 확인할 수 있습니다.
 
 use bevy::prelude::*;
@@ -16,14 +16,14 @@ pub struct Bar {
 
 #[derive(Component, Clone, Copy)]
 pub struct Parts {
+    /// 몸통의 그림입니다.
     pub body: Entity,
-    pub nose: Entity,
     pub bar: Bar,
     /// 내 캐릭터 머리 위의 표시입니다. 내 캐릭터에만 있습니다.
     pub mark: Option<Entity>,
 }
 
-/// 자식 도형의 `Transform`과 `Visibility`를 읽고 쓰는 쿼리입니다.
+/// 자식의 `Transform`과 `Visibility`를 읽고 쓰는 쿼리입니다.
 pub type PartQuery<'w, 's> =
     Query<'w, 's, (&'static mut Transform, &'static mut Visibility), Without<Parts>>;
 

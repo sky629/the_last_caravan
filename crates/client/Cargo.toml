@@ -42,5 +42,9 @@ web-sys = { workspace = true, features = [
     "Node",
 ] }
 
+# 시험이 PNG 파일의 내용을 만듭니다(`testing.rs`의 `png_bytes`와 `art.rs`의 시험).
+[dev-dependencies]
+png = "0.18"
+
 [lints]
 workspace = true

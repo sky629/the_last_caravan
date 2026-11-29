@@ -5,10 +5,11 @@
 //! 가운데에 보스가 나와 있는 동안의 보스 HP 막대와 새 단계가 시작될 때의 할 일 한 줄이 있고,
 //! 오른쪽에 날과 낮밤, 낮의 남은 시간이나 무리 번호, 원정 번호, 보관함의 자원, 내가 든 자원, 내가 받은 버프의 이름이 있습니다.
 //! 야영지에서는 오른쪽에 방 코드와 `C` 안내, 자리의 색으로 쓴 준비 목록, 시작까지 남은 시간이 더 있습니다.
+//! 오른쪽의 긴 문구(자원을 가득 들었을 때의 안내와 시작까지 남은 시간)는 `layout::RIGHT_LINE_WIDTH`에서 줄을 바꿉니다.
 //!
 //! 아래에는 위에서부터 출혈 시간과 건설과 수리의 거절 이유와 진행 막대(가운데), 조작 바(칸 열 개, 서버가 지금 받아 주는 조작은 밝고 아닌 것은 어둡습니다),
 //! 상태 줄(접속 상태와 방 코드가 왼쪽, `H`와 `Esc`의 안내가 오른쪽)이 있습니다.
-//! 화면 가운데의 무대는 위쪽 줄에 늘 있는 것의 아래에서 시작하고 조작 바 위에서 끝나며, 접속을 기다리는 안내와 보스가 온다는 경고와 원정의 결과(성공 여부, 요약, 개인별 기록의 표, 확인 안내)가 놓입니다.
+//! 화면 가운데의 무대는 왼쪽의 막대 셋과 가운데의 보스 막대와 할 일 한 줄의 아래에서 시작하고 조작 바 위에서 끝나며, 접속을 기다리는 안내와 보스가 온다는 경고와 원정의 결과(성공 여부, 요약, 개인별 기록의 표, 확인 안내)가 놓입니다.
 //! 조작법 창(`H`)과 나가기 확인 창(`Esc`)은 같은 무대의 가운데에 뜨고, 둘은 함께 떠 있지 않습니다.
 //!
 //! 그리는 순서는 `compute`가 이번 프레임의 `Hud`를 `ShownHud`에 넣고, 이어서 글자, 막대, 조작 바, 창을 각각 맞추는 시스템이 `ShownHud`를 읽습니다.
@@ -195,6 +196,19 @@ fn text_node(commands: &mut Commands, size: f32, color: Color) -> Entity {
         .id()
 }
 
+/// 오른쪽 덩어리의 글자입니다. 문구가 `RIGHT_LINE_WIDTH`보다 길면 줄을 바꾸고, 줄바꿈한 줄도 오른쪽 끝에 맞춥니다.
+fn right_wrapped_text_node(commands: &mut Commands, size: f32, color: Color) -> Entity {
+    let node = text_node(commands, size, color);
+    commands.entity(node).insert((
+        TextLayout::justify(Justify::Right),
+        Node {
+            max_width: px(layout::RIGHT_LINE_WIDTH),
+            ..default()
+        },
+    ));
+    node
+}
+
 /// 가운데 맞춤으로 줄을 바꾸는 글자입니다. 할 일 한 줄이 남은 폭보다 길면 줄을 바꿉니다.
 fn wrapped_text_node(commands: &mut Commands, size: f32, color: Color) -> Entity {
     let node = text_node(commands, size, color);
@@ -357,7 +371,7 @@ pub fn setup(mut commands: Commands) {
     let timer = text_node(&mut commands, SMALL, TEXT);
     let expedition = text_node(&mut commands, SMALL, TEXT_DIM);
     let stash = text_node(&mut commands, SMALL, TEXT);
-    let carry = text_node(&mut commands, SMALL, TEXT);
+    let carry = right_wrapped_text_node(&mut commands, SMALL, TEXT);
     let buffs = text_node(&mut commands, SMALL, TEXT);
     let camp_room = text_node(&mut commands, SMALL, TEXT);
     let camp_rows_box = commands
@@ -367,7 +381,7 @@ pub fn setup(mut commands: Commands) {
             ..default()
         }))
         .id();
-    let camp_countdown = text_node(&mut commands, MEDIUM, TEXT);
+    let camp_countdown = right_wrapped_text_node(&mut commands, MEDIUM, TEXT);
     let right = commands
         .spawn(column(Node {
             align_items: AlignItems::FlexEnd,
@@ -1188,6 +1202,34 @@ mod tests {
         assert_eq!(display_of(&app, |nodes| nodes.leave_overlay), Display::None);
         assert_eq!(text_of(&app, |nodes| nodes.leave_title), "");
         assert_eq!(text_of(&app, |nodes| nodes.leave_action), "");
+    }
+
+    #[test]
+    fn the_full_load_line_and_the_countdown_wrap_at_the_line_width_and_line_up_on_the_right() {
+        let app = drawn();
+        let nodes = app.world().resource::<HudNodes>();
+        for node in [nodes.carry, nodes.camp_countdown] {
+            assert_eq!(
+                app.world().get::<Node>(node).unwrap().max_width,
+                px(layout::RIGHT_LINE_WIDTH)
+            );
+            let text_layout = app.world().get::<TextLayout>(node).unwrap();
+            assert_eq!(text_layout.justify, Justify::Right);
+            assert_eq!(text_layout.linebreak, bevy::text::LineBreak::WordBoundary);
+        }
+        for node in [
+            nodes.day,
+            nodes.timer,
+            nodes.expedition,
+            nodes.stash,
+            nodes.buffs,
+        ] {
+            assert_eq!(
+                app.world().get::<TextLayout>(node).unwrap().linebreak,
+                bevy::text::LineBreak::NoWrap,
+                "the short lines do not wrap"
+            );
+        }
     }
 
     #[test]

@@ -12,8 +12,10 @@
 //! ```
 //!
 //! 위쪽은 가로 한 줄(flex)이어서 왼쪽, 가운데, 오른쪽이 서로 겹치지 않고, 가운데가 남은 폭만 씁니다.
-//! 무대는 위쪽 줄에 늘 있는 것(왼쪽의 막대 셋, 가운데의 보스 막대와 할 일 한 줄)의 아래에서 시작하고 조작 바 위에서 끝나므로,
-//! 무대에 놓이는 것은 그것들과도 조작 바와도 겹치지 않습니다. 입장한 사람이 늘수록 길어지는 동료의 막대와 야영지의 준비 목록은 이 약속에 들지 않습니다.
+//! 무대는 왼쪽의 막대 셋과 가운데의 보스 막대와 할 일 한 줄의 아래에서 시작하고 조작 바 위에서 끝나므로,
+//! 무대에 놓이는 것은 그것들과도 조작 바와도 겹치지 않습니다. 오른쪽 덩어리는 무대의 위쪽에 걸치지만, 줄의 폭이 `RIGHT_LINE_WIDTH`를 넘지 않고
+//! (더 긴 문구는 줄을 바꿉니다) 무대의 가운데에 뜨는 창이 그 폭의 바깥에 놓이므로 창과 겹치지 않습니다.
+//! 입장한 사람이 늘수록 길어지는 동료의 막대와 야영지의 준비 목록은 이 약속에 들지 않습니다.
 //! 글자 크기는 모두 갈무리(GalmuriMono9)의 도트가 고르게 그려지는 9의 배수이고, 줄 높이는 글자 크기의 1.2배입니다(`LINE`).
 //! 아래 테스트가 1280×720과 960×540에서 이 수치들이 서로 겹치지 않고 화면 안에 있는지 셈으로 확인합니다.
 
@@ -43,6 +45,9 @@ pub const METER_HEIGHT: f32 = line(SMALL) + 4.0;
 pub const METER_GAP: f32 = 4.0;
 /// 막대 왼쪽 끝에 세우는 자리의 색의 띠의 폭입니다.
 pub const SEAT_CHIP_WIDTH: f32 = 6.0;
+/// 오른쪽 덩어리의 줄이 가질 수 있는 가장 큰 폭입니다. 가장 넓은 줄은 낮밤의 줄(`NIGHT 3 / 3`, 27픽셀 글자 열한 칸)이고,
+/// 그보다 긴 문구(가득 찬 자원을 가져가라는 안내, 야영지의 출발까지 남은 시간)는 이 폭에서 줄을 바꿉니다.
+pub const RIGHT_LINE_WIDTH: f32 = cells(11, MEDIUM);
 pub const ACTION_WIDTH: f32 = 380.0;
 /// 보스의 HP 막대의 가장 큰 폭입니다. 가운데에 남은 폭이 이보다 좁으면 남은 폭에 맞춥니다.
 pub const BOSS_WIDTH: f32 = 380.0;
@@ -68,7 +73,8 @@ pub const STATUS_BOTTOM: f32 = 4.0;
 const TOP_LEFT_BOTTOM: f32 = TOP_PAD + 3.0 * METER_HEIGHT + 3.0 * METER_GAP;
 /// 위쪽 가운데 덩어리의 가장 아래 끝입니다. 보스 HP 막대 아래에 할 일 한 줄이 한 줄로 놓일 때입니다.
 const TOP_MIDDLE_BOTTOM: f32 = TOP_PAD + METER_HEIGHT + WINDOW_GAP + line(MEDIUM) + WINDOW_GAP;
-/// 화면 위에서 무대의 위 끝까지의 거리입니다. 위쪽 줄에 늘 있는 것이 모두 끝난 자리입니다.
+/// 화면 위에서 무대의 위 끝까지의 거리입니다. 왼쪽의 막대 셋과 가운데의 보스 막대와 할 일 한 줄이 끝난 자리입니다.
+/// 오른쪽 덩어리는 이보다 아래까지 내려오지만 폭이 `RIGHT_LINE_WIDTH` 이하이므로 무대 가운데의 창과 옆으로 겹치지 않습니다.
 pub const STAGE_TOP: f32 = if TOP_LEFT_BOTTOM > TOP_MIDDLE_BOTTOM {
     TOP_LEFT_BOTTOM
 } else {
@@ -109,7 +115,7 @@ pub const LEAVE_GAP: f32 = 16.0;
 #[cfg(test)]
 mod tests {
     use caravan_client_core::{Goal, Hud, Invite, InviteKind, Lang, Phrase};
-    use caravan_protocol::{WireNightStep, WireOutcome, WirePhase};
+    use caravan_protocol::{WireBuffs, WireLife, WireNightStep, WireOutcome, WirePhase};
 
     use super::*;
     use crate::config;
@@ -173,10 +179,33 @@ mod tests {
         }
     }
 
-    /// 위쪽 가운데의 폭에서 할 일 한 줄이 줄을 바꾼 줄 수입니다. 글자 사이의 띄어쓰기에서 줄을 바꾸므로, 글자 폭을 남은 폭으로 나눈 값을 올림한 수 이상입니다.
+    /// 글자를 띄어쓰기에서만 줄을 바꾸는 규칙으로 `width` 안에 넣었을 때 줄마다의 폭입니다. 낱말 하나가 `width`보다 길면 그 낱말이 줄 하나를 차지합니다.
+    /// 한국어는 낱말 사이에서도 줄을 바꿀 수 있어서 실제 줄 수가 이보다 적을 수 있으므로, 줄 수의 위쪽 한계입니다.
+    fn wrapped_widths(text: &str, size: f32, width: f32) -> Vec<f32> {
+        let space = cells(1, size);
+        let mut lines = vec![0.0_f32];
+        let mut first_in_line = true;
+        for word in text.split(' ') {
+            let word_width = text_width(word, size);
+            let line = lines.last_mut().expect("a line is always open");
+            let joined = if first_in_line {
+                word_width
+            } else {
+                *line + space + word_width
+            };
+            if first_in_line || joined <= width {
+                *line = joined;
+                first_in_line = false;
+            } else {
+                lines.push(word_width);
+            }
+        }
+        lines
+    }
+
+    /// 위쪽 가운데의 폭에서 할 일 한 줄이 줄을 바꾼 줄 수의 위쪽 한계입니다.
     fn goal_lines(text: &str, middle: f32) -> usize {
-        let available = middle - 2.0 * WINDOW_GAP;
-        (text_width(text, MEDIUM) / available).ceil().max(1.0) as usize
+        wrapped_widths(text, MEDIUM, middle - 2.0 * WINDOW_GAP).len()
     }
 
     #[test]
@@ -351,31 +380,61 @@ mod tests {
         }
     }
 
-    /// 원정 중에 오른쪽 덩어리가 가장 넓을 때의 폭입니다. 마지막 밤의 보스전에서 보관함이 가득 찼을 때입니다.
-    fn widest_expedition_right_column() -> f32 {
+    /// 오른쪽 덩어리의 줄이 놓이는 폭입니다. `RIGHT_LINE_WIDTH`보다 긴 줄은 그 폭에서 줄을 바꾸므로, 줄을 바꾼 줄 가운데 가장 넓은 것의 폭입니다.
+    /// 낱말 하나가 `RIGHT_LINE_WIDTH`보다 길면 줄을 바꿔도 줄어들지 않으므로 그 폭을 그대로 돌려주고, 이 값이 `RIGHT_LINE_WIDTH`를 넘는지 테스트가 봅니다.
+    fn right_line_width(text: &str, size: f32) -> f32 {
+        wrapped_widths(text, size, RIGHT_LINE_WIDTH)
+            .into_iter()
+            .fold(0.0, f32::max)
+    }
+
+    /// 원정 중에 오른쪽 덩어리에 들어가는 줄들입니다. 마지막 밤의 보스전에서 보관함이 가득 차고, 자원을 상한까지 들고, 버프를 둘 다 받았을 때입니다.
+    fn expedition_right_lines(lang: Lang) -> Vec<(String, f32)> {
         let flow = joined_flow();
+        let capacity = caravan_rules::Tuning::default().resources.carry_capacity;
         let mut frame = empty_frame(WirePhase::Night {
             day: 3,
             wave_count: 3,
             step: WireNightStep::Fighting { wave: 3 },
         });
-        frame.players = vec![alive_player(YOU)];
-        frame.stash = 1000;
-        let mut widest: f32 = 0.0;
-        for lang in LANGS {
-            let hud = Hud::of(flow.0.session().unwrap(), Some(&frame), INVITE, lang);
-            for (text, size) in [
-                (&hud.day, MEDIUM),
-                (&hud.timer, SMALL),
-                (&hud.expedition, SMALL),
-                (&hud.stash, SMALL),
-                (&hud.carry, SMALL),
-                (&hud.buffs, SMALL),
-            ] {
-                widest = widest.max(text_width(text.as_deref().unwrap_or(""), size));
-            }
+        let mut me = alive_player(YOU);
+        if let WireLife::Alive { carried, buffs, .. } = &mut me.life {
+            *carried = capacity;
+            *buffs = WireBuffs {
+                haste: true,
+                swift: true,
+            };
         }
-        widest
+        frame.players = vec![me];
+        frame.stash = 1000;
+        let hud = Hud::of(flow.0.session().unwrap(), Some(&frame), INVITE, lang);
+        [
+            (&hud.day, MEDIUM),
+            (&hud.timer, SMALL),
+            (&hud.expedition, SMALL),
+            (&hud.stash, SMALL),
+            (&hud.carry, SMALL),
+            (&hud.buffs, SMALL),
+        ]
+        .into_iter()
+        .map(|(text, size)| (text.clone().unwrap_or_default(), size))
+        .collect()
+    }
+
+    /// 야영지에서 오른쪽 덩어리 아래에 놓이는 시작까지 남은 시간입니다.
+    fn camp_countdown(lang: Lang) -> (String, f32) {
+        let hud = camp_hud(lang, &["KANG"]);
+        let camp = hud.camp.expect("the camp panel");
+        (camp.countdown.expect("everyone is ready"), MEDIUM)
+    }
+
+    /// 원정 중에 오른쪽 덩어리가 가장 넓을 때의 폭입니다. 줄을 바꾸는 줄은 바꾼 뒤의 폭입니다.
+    fn widest_expedition_right_column() -> f32 {
+        LANGS
+            .into_iter()
+            .flat_map(expedition_right_lines)
+            .map(|(text, size)| right_line_width(&text, size))
+            .fold(0.0, f32::max)
     }
 
     #[test]
@@ -389,44 +448,49 @@ mod tests {
         );
     }
 
+    /// 조작법 창이 `window`(너비, 높이)의 무대 가운데에 놓이는 사각형입니다.
+    fn help_window(lang: Lang, (window_width, window_height): (f32, f32)) -> Area {
+        let mut flow = joined_flow();
+        flow.0.toggle_help();
+        let hud = Hud::of(flow.0.session().unwrap(), None, INVITE, lang);
+        let help = hud.help.expect("the window is open");
+        let keys = help
+            .rows
+            .iter()
+            .map(|row| text_width(&row.keys, SMALL))
+            .fold(0.0, f32::max);
+        let what = help
+            .rows
+            .iter()
+            .map(|row| text_width(&row.what, SMALL))
+            .fold(0.0, f32::max);
+        let width = 2.0 * WINDOW_PAD_X + keys + HELP_COLUMN_GAP + what;
+        let height = 2.0 * WINDOW_PAD_Y + help.rows.len() as f32 * line(SMALL);
+        let top = STAGE_TOP + (window_height - STAGE_BOTTOM - STAGE_TOP - height) / 2.0;
+        let left = (window_width - width) / 2.0;
+        Area {
+            left,
+            top,
+            right: left + width,
+            bottom: top + height,
+        }
+    }
+
     #[test]
     fn the_help_window_fits_between_the_top_row_and_the_bar_in_both_languages_and_both_windows() {
-        let mut flow = joined_flow();
         for lang in LANGS {
-            flow.0.toggle_help();
-            let hud = Hud::of(flow.0.session().unwrap(), None, INVITE, lang);
-            flow.0.toggle_help();
-            let help = hud.help.expect("the window is open");
-            let keys = help
-                .rows
-                .iter()
-                .map(|row| text_width(&row.keys, SMALL))
-                .fold(0.0, f32::max);
-            let what = help
-                .rows
-                .iter()
-                .map(|row| text_width(&row.what, SMALL))
-                .fold(0.0, f32::max);
-            let width = 2.0 * WINDOW_PAD_X + keys + HELP_COLUMN_GAP + what;
-            let height = 2.0 * WINDOW_PAD_Y + help.rows.len() as f32 * line(SMALL);
-            for (window_width, window_height) in WINDOWS {
+            for window in WINDOWS {
+                let (window_width, window_height) = window;
+                let area = help_window(lang, window);
                 assert!(
-                    width <= window_width,
-                    "{lang:?}: {width} wide in {window_width}"
+                    area.right - area.left <= window_width,
+                    "{lang:?}: {area:?} in {window_width}"
                 );
                 assert!(
-                    height <= window_height - STAGE_BOTTOM - STAGE_TOP,
-                    "{lang:?}: {height} high in the stage of a window {window_height} high"
+                    area.bottom - area.top <= window_height - STAGE_BOTTOM - STAGE_TOP,
+                    "{lang:?}: {area:?} in the stage of a window {window_height} high"
                 );
-                // 창은 무대의 가운데에 놓입니다. 위쪽 줄에 늘 있는 것(왼쪽의 막대 셋, 가운데의 보스 막대와 할 일 한 줄)과 겹치지 않아야 합니다.
-                let top = STAGE_TOP + (window_height - STAGE_BOTTOM - STAGE_TOP - height) / 2.0;
-                let left = (window_width - width) / 2.0;
-                let window = Area {
-                    left,
-                    top,
-                    right: left + width,
-                    bottom: top + height,
-                };
+                // 창은 무대의 가운데에 놓입니다. 왼쪽의 막대 셋, 가운데의 보스 막대와 할 일 한 줄과 겹치지 않아야 합니다.
                 let meters = Area {
                     left: TOP_PAD_LEFT,
                     top: TOP_PAD,
@@ -440,15 +504,69 @@ mod tests {
                     bottom: TOP_MIDDLE_BOTTOM,
                 };
                 assert!(
-                    !window.overlaps(meters),
-                    "{lang:?}: the help window {window:?} covers the meters {meters:?} in {window_width}x{window_height}"
+                    !area.overlaps(meters),
+                    "{lang:?}: the help window {area:?} covers the meters {meters:?} in {window_width}x{window_height}"
                 );
                 assert!(
-                    !window.overlaps(middle),
-                    "{lang:?}: the help window {window:?} covers the boss bar and the goal line {middle:?} in {window_width}x{window_height}"
+                    !area.overlaps(middle),
+                    "{lang:?}: the help window {area:?} covers the boss bar and the goal line {middle:?} in {window_width}x{window_height}"
                 );
             }
         }
+    }
+
+    #[test]
+    fn every_line_of_the_right_column_wraps_into_its_line_width_in_both_languages() {
+        let camp = LANGS.map(camp_countdown);
+        let lines = LANGS
+            .into_iter()
+            .flat_map(expedition_right_lines)
+            .chain(camp);
+        for (text, size) in lines {
+            let widest = right_line_width(&text, size);
+            assert!(
+                widest <= RIGHT_LINE_WIDTH,
+                "{text:?} is {widest} wide after wrapping, the line width is {RIGHT_LINE_WIDTH}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_help_window_stays_clear_of_the_right_column_while_a_full_load_and_the_countdown_are_shown()
+     {
+        for lang in LANGS {
+            let widest = expedition_right_lines(lang)
+                .into_iter()
+                .chain([camp_countdown(lang)])
+                .map(|(text, size)| right_line_width(&text, size))
+                .fold(0.0, f32::max);
+            for window in WINDOWS {
+                let area = help_window(lang, window);
+                let column_left = window.0 - TOP_PAD_RIGHT - widest;
+                assert!(
+                    area.right <= column_left,
+                    "{lang:?}: the help window ends at {} and the right column starts at {column_left} in a window {} wide",
+                    area.right,
+                    window.0
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_full_load_line_and_the_english_countdown_are_longer_than_a_line_so_they_do_wrap() {
+        for lang in LANGS {
+            let (full, _) = expedition_right_lines(lang)
+                .into_iter()
+                .nth(4)
+                .expect("the carry line");
+            assert!(text_width(&full, SMALL) > RIGHT_LINE_WIDTH, "{full:?}");
+        }
+        let (countdown, _) = camp_countdown(Lang::En);
+        assert!(
+            text_width(&countdown, MEDIUM) > RIGHT_LINE_WIDTH,
+            "{countdown:?}"
+        );
     }
 
     #[test]

@@ -16,8 +16,8 @@
 use caravan_protocol::{RoomCode, SeatToken, Snapshot, Welcome};
 use caravan_rules::{
     AimDir, CannotBuild, Finale, Interaction, Life, Loadout, MonsterKind, Move, MoveDir, NightPlan,
-    Pack, Phase, PlayerId, PlayerInput, PlayerInputs, Seed, Sim, Stage, Start, Tile, Tuning, Vec2,
-    Wave, WeaponKind,
+    Pack, Phase, PlayerId, PlayerInput, PlayerInputs, Prompt, RepairTarget, Seed, Sim, Stage,
+    Start, Tile, Tuning, Vec2, Wave, WeaponKind,
 };
 
 use super::{CellState, ControlBar};
@@ -347,17 +347,35 @@ fn camp_beside_the_bow_rack() -> Scene {
     })
 }
 
-/// 진열대의 검 곁에 서 있습니다. 이미 검을 들고 있으므로 진열대에서 집을 것이 없습니다.
+/// 진열대의 검 곁에 서 있습니다. 이미 검을 들고 있고, 활의 진열대는 닿지 않는 서쪽에 서 있으므로 집을 것이 없습니다.
 fn camp_beside_the_rack_of_the_weapon_i_hold() -> Scene {
-    camp(|tuning| {
+    let scene = camp(|tuning| {
         let (_, rack) = tuning
             .map
             .camp
             .racks()
             .find(|(kind, _)| *kind == WeaponKind::Sword)
             .expect("the camp has a sword rack");
-        tuning.map.player_spawns = vec![rack];
-    })
+        tuning.map.player_spawns = vec![Vec2::new(rack.x - 1.5, rack.y)];
+    });
+    let reach = scene.sim.tuning().loot.take_reach;
+    let radius = scene.sim.tuning().player.radius;
+    let me = scene.sim.player(scene.me).expect("I am in the room").pos;
+    let gap = |kind| {
+        let rack = scene
+            .sim
+            .racks()
+            .find(|rack| rack.kind == kind)
+            .expect("the camp has the rack");
+        rack.pos.distance(me) - radius
+    };
+    assert!(
+        gap(WeaponKind::Sword) <= reach,
+        "the sword rack is in reach"
+    );
+    assert!(gap(WeaponKind::Bow) > reach, "the bow rack is not");
+    assert_eq!(scene.sim.prompt(scene.me), None, "nothing to take");
+    scene
 }
 
 fn camp_ready() -> Scene {
@@ -498,6 +516,82 @@ fn standing_at_a_node_with_a_full_load() -> Scene {
         "the load is full"
     );
     scene.holding(PlayerInput::default(), 1)
+}
+
+/// 새벽에 마차 곁에서 F를 누르고 있습니다. 마차는 밤에 몬스터에게 맞아서 손상되었고, 서버는 마차를 수리하는 중입니다.
+fn repairing_the_wagon() -> Scene {
+    let scene = dawn_after_the_night_was_won().holding(holding_f(), 3);
+    let wagon = scene.sim.wagon();
+    assert!(
+        wagon.hp < scene.sim.tuning().wagon.max_hp,
+        "the wagon is damaged"
+    );
+    assert!(
+        matches!(
+            scene
+                .sim
+                .player(scene.me)
+                .and_then(|player| player.interaction()),
+            Some(Interaction::Repairing {
+                target: RepairTarget::Wagon,
+                ..
+            })
+        ),
+        "I am repairing the wagon"
+    );
+    scene
+}
+
+/// 낮에 지은 감시탑을 밤에 파괴병이 때려서 손상되었습니다. 서버가 수리를 안내하자마자 F를 누르고 있고, 서버는 포탑을 수리하는 중입니다.
+/// 파괴병은 HP가 매우 커서 처치되지 않고 계속 포탑을 때립니다.
+fn repairing_a_tower() -> Scene {
+    let mut scene = expedition(|tuning| {
+        let sapper = NightPlan {
+            waves: vec![Wave {
+                packs: vec![Pack::always(MonsterKind::Sapper, 1)],
+            }],
+        };
+        tuning.nights.plans = vec![sapper; 2];
+        tuning.wagon.start_stash = 100;
+        tuning.cycle.day_secs = 4.0;
+        tuning.nights.first_wave_delay_secs = 0.05;
+        tuning.monsters.sapper.max_hp = 1_000_000;
+    });
+    let build_ticks = scene
+        .sim
+        .tuning()
+        .ticks(scene.sim.tuning().structures.watchtower.build_secs);
+    scene.run(press(|input| input.build = true), build_ticks + 1);
+    assert_eq!(scene.sim.towers().count(), 1, "the tower stands");
+    for _ in 0..600 {
+        if scene.sim.prompt(scene.me) == Some(Prompt::RepairTower) {
+            let scene = scene.holding(holding_f(), 3);
+            assert!(
+                matches!(
+                    scene
+                        .sim
+                        .player(scene.me)
+                        .and_then(|player| player.interaction()),
+                    Some(Interaction::Repairing {
+                        target: RepairTarget::Tower(_),
+                        ..
+                    })
+                ),
+                "I am repairing the tower"
+            );
+            return scene;
+        }
+        scene.run(PlayerInput::default(), 1);
+    }
+    panic!("the tower was not damaged: {:?}", scene.sim.phase());
+}
+
+#[test]
+fn while_repairing_the_bar_is_lit_where_the_server_listens() {
+    assert_agree(&[
+        ("repairing the wagon", repairing_the_wagon),
+        ("repairing a tower", repairing_a_tower),
+    ]);
 }
 
 /// 상자의 남쪽 곁에서 F를 누르고 있습니다. 상자는 열리는 중이고 다 열리지 않았습니다.

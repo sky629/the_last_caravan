@@ -2112,6 +2112,7 @@ dependencies = [
  "caravan_protocol",
  "caravan_rules",
  "caravan_ws_client",
+ "png",
  "sys-locale",
  "wasm-bindgen",
  "web-sys",
