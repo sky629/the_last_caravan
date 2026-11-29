@@ -454,14 +454,23 @@ mod tests {
             Vec2::new(0.0, -0.5),
             "the foot is the middle of the bottom edge"
         );
+    }
 
-        let wagon = Sheet::Wagon.spec();
-        let Anchor(wagon_anchor) = Art::anchor(Sheet::Wagon);
-        let foot = Vec2::new(wagon.foot.x as f32, wagon.foot.y as f32);
-        let cell = Vec2::new(wagon.cell.x as f32, wagon.cell.y as f32);
-        // 기준점에 칸의 크기를 곱하면 칸의 가운데에서 발까지의 간격이고, 오른쪽과 위쪽이 양수입니다.
-        let from_middle = Vec2::new(foot.x - cell.x / 2.0, cell.y / 2.0 - foot.y);
-        assert!((wagon_anchor * cell).abs_diff_eq(from_middle, 1e-3));
+    #[test]
+    fn the_anchor_of_every_sheet_puts_the_foot_of_its_spec_at_the_position() {
+        for sheet in Sheet::ALL {
+            let spec = sheet.spec();
+            let Anchor(anchor) = Art::anchor(sheet);
+            let (cell, foot) = (spec.cell.as_vec2(), spec.foot.as_vec2());
+            // 기준점은 스프라이트의 가운데가 0이고 오른쪽과 위쪽이 양수이며, 칸의 크기에 대한 비율입니다.
+            // 칸의 왼쪽 위 모서리에서 발까지의 간격으로 되돌리면 규격의 기준점입니다.
+            let from_corner = Vec2::new((anchor.x + 0.5) * cell.x, (0.5 - anchor.y) * cell.y);
+            assert!(
+                from_corner.abs_diff_eq(foot, 1e-3),
+                "{} puts the foot at {from_corner} and its spec says {foot}",
+                spec.file
+            );
+        }
     }
 
     #[test]
