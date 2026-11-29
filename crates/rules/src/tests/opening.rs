@@ -10,9 +10,9 @@ use crate::ids::PlayerId;
 use crate::input::{MoveDir, PlayerInput};
 use crate::kind::WeaponKind;
 use crate::loadout::Loadout;
-use crate::loot::Prompt;
 use crate::math::Vec2;
 use crate::player::Interaction;
+use crate::player::Prompt;
 use crate::world::Tile;
 
 /// 상자의 남쪽에 플레이어를 놓습니다.

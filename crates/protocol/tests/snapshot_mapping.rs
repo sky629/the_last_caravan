@@ -226,6 +226,40 @@ fn a_chest_its_prompt_and_the_opening_progress_reach_the_snapshot_and_the_weapon
 }
 
 #[test]
+fn a_node_in_reach_is_a_gather_prompt_until_the_player_cannot_carry_any_more() {
+    // 플레이어가 첫 채집 지점 (54, 41)의 서쪽 곁에서 시작합니다.
+    let mut sim = sim_with(|t| {
+        t.map.player_spawns = vec![Vec2::new(53.5, 41.5)];
+        t.guards.per_node = 0;
+    });
+    let gatherer = sim.add_player().unwrap();
+    assert_eq!(
+        Snapshot::from_sim(&sim).players[0].prompt,
+        Some(WirePrompt::Gather)
+    );
+
+    let holding = PlayerInputs::from([(
+        gatherer,
+        PlayerInput {
+            interact: true,
+            ..PlayerInput::default()
+        },
+    )]);
+    let pulse = sim.tuning().ticks(sim.tuning().resources.gather_pulse_secs);
+    let capacity = sim.tuning().resources.carry_capacity;
+    step(&mut sim, &holding, pulse * capacity);
+    let snapshot = Snapshot::from_sim(&sim);
+    let WireLife::Alive { carried, .. } = snapshot.players[0].life else {
+        panic!("the gatherer is alive, got {:?}", snapshot.players[0].life);
+    };
+    assert_eq!(carried, capacity);
+    assert_eq!(
+        snapshot.players[0].prompt, None,
+        "a full load cannot gather, so F starts nothing"
+    );
+}
+
+#[test]
 fn welcome_describes_the_fixed_world_and_the_joining_player() {
     let mut sim = Sim::new(Tuning::default(), Seed(1));
     sim.add_player().unwrap();

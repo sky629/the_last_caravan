@@ -8,11 +8,11 @@ use crate::effect;
 use crate::expedition::{self, Outcome, Phase};
 use crate::ids::{PlayerId, Team};
 use crate::input::PlayerInputs;
-use crate::loot::{self, Chest, GroundWeapon, Prompt, Rack, Seed};
+use crate::loot::{self, Chest, GroundWeapon, Rack, Seed};
 use crate::math::Vec2;
 use crate::monster::{self, Monster, TileFields};
 use crate::nav::Paths;
-use crate::player::{self, Interaction, Player, Presence};
+use crate::player::{self, Interaction, Player, Presence, Prompt};
 use crate::projectile::{self, Projectile};
 use crate::resources::{self, GatherNode, Pile};
 use crate::spatial::MonsterGrid;
@@ -357,8 +357,9 @@ impl Sim {
         }
     }
 
-    /// 진영을 정하는 곳은 이 함수 하나입니다. 협동 모드는 모두를 같은 편으로 둡니다.
-    /// 팀 대전 모드는 이 함수만 바꾸면 됩니다.
+    /// 규칙에서 진영을 정하는 곳은 이 함수 하나입니다. 협동 모드는 모두를 같은 편으로 둡니다.
+    /// 팀 대전 모드에서 규칙이 바꿀 곳은 이 함수뿐이지만, 클라이언트는 편이 아니라 플레이어 번호로 정한 자리의 색으로 플레이어를 구분합니다.
+    /// 그래서 상대 편을 구분하는 표시는 클라이언트에 따로 더해야 합니다.
     fn team_for_new_player(&self) -> Team {
         Team::CARAVAN
     }
@@ -457,8 +458,8 @@ impl Sim {
         self.world.racks.iter()
     }
 
-    /// `id`가 지금 F를 누르면 하게 되는 일이 화면에 안내할 만한 것이면 그 안내입니다. 부활, 수리, 채집은 안내하지 않습니다.
-    /// `F`의 우선순위를 고르는 함수(`player::choose_interaction`)가 정하므로 서버가 실제로 하는 일과 어긋나지 않고, 따로 저장하는 값이 없습니다.
+    /// `id`가 지금 F를 누르면 시작하게 되는 일의 안내입니다. 하는 일이 없으면 없습니다.
+    /// `F`의 우선순위를 고르는 함수(`player::choose_interaction`)가 정하므로 서버가 실제로 시작하는 일과 어긋나지 않고, 따로 저장하는 값이 없습니다.
     pub fn prompt(&self, id: PlayerId) -> Option<Prompt> {
         let player = self.player(id)?;
         player::prompt(&self.world, player, &self.tuning)

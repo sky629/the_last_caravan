@@ -125,6 +125,30 @@ fn the_gauge_fills_while_the_player_walks_without_the_sprint_key() {
 }
 
 #[test]
+fn the_percentage_in_the_snapshot_is_zero_exactly_when_the_next_tick_cannot_sprint() {
+    // 게이지를 비운 뒤 키를 떼고 쉬는 Tick 수마다 따로 시작해서, 다음 Tick에 달리기 키를 누르면 달리는지 봅니다.
+    // 달릴 수 없는 점수(한 Tick의 비용 200점에 모자란 점수)가 백분율로 1이 되면, 이 값을 읽는 조작 바의 달리기 칸이 거짓으로 밝아집니다.
+    for rest_ticks in 0..=REFILL_TICKS + 5 {
+        let mut s = wide_field();
+        let a = s.player_at(1.0, 5.0);
+        s.drain_stamina(a);
+        s.run_ticks(rest_ticks);
+        let shown = percent(&s, a);
+
+        s.hold_sprint(a, 1.0, 0.0);
+        let before = s.player(a).pos.x;
+        s.run_ticks(1);
+        let sprinted = close(s.player(a).pos.x - before, SPRINT_STEP);
+
+        assert_eq!(
+            shown > 0,
+            sprinted,
+            "after {rest_ticks} resting ticks the snapshot shows {shown}%"
+        );
+    }
+}
+
+#[test]
 fn holding_sprint_without_moving_neither_spends_nor_fills() {
     let mut s = wide_field();
     let a = s.player_at(1.0, 5.0);
@@ -289,7 +313,11 @@ fn the_gauge_is_full_at_the_start_of_each_day() {
 
     s.run_ticks(2);
     assert!(matches!(phase(&s.sim), Phase::Dawn { .. }));
-    assert_eq!(percent(&s, a), 1, "still the slow fill of the dawn");
+    assert_eq!(
+        percent(&s, a),
+        0,
+        "160 points after two ticks of the dawn's slow fill is still less than one sprint tick"
+    );
 
     s.run_ticks(1);
     assert!(matches!(phase(&s.sim), Phase::Day { day: 2, .. }));

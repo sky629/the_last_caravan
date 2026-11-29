@@ -10,19 +10,26 @@
 //! - `leave`: 방을 나가기 전에 한 번 더 묻는 확인 창입니다. 창이 떠 있는지와 Esc와 Enter가 무엇을 하는지를 정합니다.
 //! - `fps`: 프레임 속도를 1초마다 알려 주는 계수기입니다.
 //! - `hud`: 화면 위에 표시할 문구와 막대의 비율을 접속 상태와 `Frame`에서 정합니다.
+//! - `bar`: 화면 아래의 조작 바입니다. 칸마다 키와 하는 일을 적고, 서버가 지금 받아 주는 조작을 밝게 정합니다.
+//! - `help`: 조작법 창이 떠 있는지와 `H`가 하는 일입니다.
+//! - `goal`: 새 단계가 시작될 때 화면 위쪽에 4초 동안 보이는 할 일 한 줄입니다.
 //! - `boss`: 보스의 HP 막대, 노려지는 플레이어, 위험한 영역(내려찍기의 원, 돌진의 띠, 포효의 고리)과 경고의 남은 시간을 `Frame`에서 정합니다.
 //! - `input`: 키보드와 마우스의 상태를 입력 메시지로 바꾸고, 서버 Tick마다 하나씩 내보냅니다.
 //! - `iso`: 지면 좌표를 쿼터뷰 화면 좌표로 바꾸는 투영과 그리는 순서입니다.
 //! - `camera`: 카메라가 내 캐릭터를 따라가는 방식과, 화면 밖에 있는 마차와 보스를 가리키는 표시의 자리입니다.
 //! - `interp`: 스냅샷을 보관하고 100ms 이전의 방 모습을 보간해서 `Frame`으로 만듭니다.
 //! - `preview`: 건설 키를 누르면 포탑이 놓일 타일을 서버와 같은 함수로 구하고, 범위를 미리 보여 줄 때와 자리를 정합니다.
+//! - `seat`: 플레이어 번호에서 정하는 자리입니다. 자리마다 색이 하나이고, 같은 플레이어는 모든 화면에서 같은 색입니다.
 //! - `ranges`: 화면에 그릴 포탑의 범위를 정합니다. 범위형 포탑의 원과 건설 미리 보기의 원입니다.
 
+mod bar;
 mod boss;
 pub mod camera;
 mod flow;
 mod fps;
+mod goal;
 mod hangul;
+mod help;
 mod hud;
 mod input;
 mod interp;
@@ -33,16 +40,19 @@ mod memory;
 mod page;
 mod preview;
 mod ranges;
+mod seat;
 mod session;
 mod start;
 mod text;
 
+pub use bar::{BarCell, CellState, ControlBar, SLOT_CELLS, SLOT_COUNT};
 pub use boss::{BossView, Danger, boss_view, lane_corners, warning_secs};
 pub use flow::{Command, Flow, Screen};
 pub use fps::FpsMeter;
+pub use goal::Goal;
 pub use hud::{
-    Banner, BannerTone, CampPanel, DebriefPanel, Hud, Invite, InviteKind, LeavePanel, Meter, Tone,
-    bar_fraction,
+    Banner, BannerTone, CampPanel, CampRow, DebriefPanel, HelpPanel, HelpRow, Hud, Invite,
+    InviteKind, LeavePanel, Meter, SeatedMeter, Tone, bar_fraction,
 };
 pub use input::Controls;
 pub use interp::{
@@ -58,6 +68,9 @@ pub use memory::Memory;
 pub use page::Page;
 pub use preview::{build_preview, range_preview};
 pub use ranges::{RangeRing, range_rings};
-pub use session::{Joined, Problem, Session};
+pub use seat::{SEAT_COUNT, Seat};
+pub use session::{Joined, Problem, Session, WelcomeFault};
 pub use start::{Field, Focus, FormKey, JoinRequest, StartForm, TextField};
-pub use text::{Lang, Phrase, RecordColumn, display_width, pad_end, pad_start};
+pub use text::{
+    Control, Lang, NamedControl, Phrase, RecordColumn, display_width, pad_end, pad_start,
+};

@@ -2,16 +2,18 @@
 //!
 //! 두 표는 `Phrase`를 빠짐없이 다루는 `match` 하나씩이고 다른 언어로 넘기는 `_`가 없으므로, 문구를 더하면 두 언어를 모두 쓸 때까지 컴파일되지 않습니다.
 //! 서버와 프로토콜은 문구의 종류와 숫자만 보내고 글자를 만들지 않으며, 글자로 바꾸는 일은 이 모듈이 합니다.
-//! 사람이 입력한 값(이름, 방 코드, 서버 주소)과 운영체제나 브라우저가 알려 준 오류의 설명은 번역하지 않고 문구 안에 그대로 들어갑니다.
+//! 사람이 입력한 값(이름, 방 코드, 서버 주소)과 운영체제나 브라우저가 알려 준 오류의 설명, 프로토콜이 영어로 만든 입장 안내의 점검 설명(`WelcomeFault::OverLimit`)은 번역하지 않고 문구 안에 그대로 들어갑니다.
 
 mod en;
 mod ko;
 mod width;
 
 use caravan_protocol::{
-    NameError, RejectReason, RoomCodeError, WireCannotBuild, WireStructureKind, WireWeaponKind,
+    NameError, RejectReason, RoomCodeError, WireCannotBuild, WirePrompt, WireStructureKind,
+    WireWeaponKind,
 };
 
+use crate::goal::Goal;
 use crate::hud::InviteKind;
 use crate::launch::LaunchError;
 use crate::session::Problem;
@@ -77,6 +79,123 @@ impl Lang {
         match self {
             Lang::Ko => ko::say(phrase),
             Lang::En => en::say(phrase),
+        }
+    }
+}
+
+/// 글쇠에 적힌 이름입니다. 두 언어가 같은 글자를 쓰고, 키의 이름이 들어가는 모든 문구가 이 값을 씁니다.
+const ENTER: &str = "Enter";
+const ESC: &str = "Esc";
+const TAB: &str = "Tab";
+const ARROWS: &str = "← / →";
+const PASTE: &str = "Ctrl+V / Cmd+V";
+
+/// 키가 하는 일입니다. 조작 바의 칸과 조작법 창의 줄이 같은 목록을 씁니다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Control {
+    Move,
+    Attack,
+    Sprint,
+    /// 든 무기와 다른 칸의 무기를 바꿉니다.
+    Swap,
+    /// 부활, 수리, 채집, 상자 열기, 줍기입니다. 그때그때 하는 일은 서버가 정합니다.
+    Act,
+    Build,
+    /// 건설할 포탑의 종류를 바꿉니다.
+    CycleTower,
+    Drop,
+    Ready,
+    /// 결과 화면에서 확인하고 야영지로 돌아갑니다.
+    Confirm,
+    Invite,
+    Language,
+    Help,
+    Leave,
+}
+
+impl Control {
+    /// 조작법 창에 위에서 아래로 적는 순서의 모든 키입니다.
+    pub const ALL: [Control; 14] = [
+        Control::Move,
+        Control::Attack,
+        Control::Sprint,
+        Control::Swap,
+        Control::Act,
+        Control::Build,
+        Control::CycleTower,
+        Control::Drop,
+        Control::Ready,
+        Control::Confirm,
+        Control::Invite,
+        Control::Language,
+        Control::Help,
+        Control::Leave,
+    ];
+
+    /// 키의 이름입니다. 글쇠에 적힌 이름은 언어와 관계없이 같고, 마우스의 버튼만 언어마다 다릅니다.
+    pub fn key(self, lang: Lang) -> String {
+        match self {
+            Control::Move => "WASD".to_string(),
+            Control::Attack => lang.say(&Phrase::LeftClick),
+            Control::Sprint => "Shift".to_string(),
+            Control::Swap => "Q".to_string(),
+            Control::Act => "F".to_string(),
+            Control::Build => "B".to_string(),
+            Control::CycleTower => "E".to_string(),
+            Control::Drop => "G".to_string(),
+            Control::Ready => "R".to_string(),
+            Control::Confirm => ENTER.to_string(),
+            Control::Invite => "C".to_string(),
+            Control::Language => "L".to_string(),
+            Control::Help => "H".to_string(),
+            Control::Leave => ESC.to_string(),
+        }
+    }
+}
+
+/// 짧은 이름이 화면에 적히는 키입니다. 조작 바의 칸과 상태 줄의 두 키(`Help`, `Leave`)입니다.
+/// `R` 칸은 준비했는지에 따라 달라지는 `Phrase::ReadyLabel`이 말하고, 나머지 키는 조작법 창의 줄에만 있으므로(`Control::ALL`, `Phrase::HelpWhat`) 짧은 이름이 없습니다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NamedControl {
+    Move,
+    Attack,
+    Sprint,
+    Swap,
+    Act,
+    Build,
+    Drop,
+    Confirm,
+    Help,
+    Leave,
+}
+
+impl NamedControl {
+    pub const ALL: [NamedControl; 10] = [
+        NamedControl::Move,
+        NamedControl::Attack,
+        NamedControl::Sprint,
+        NamedControl::Swap,
+        NamedControl::Act,
+        NamedControl::Build,
+        NamedControl::Drop,
+        NamedControl::Confirm,
+        NamedControl::Help,
+        NamedControl::Leave,
+    ];
+
+    /// 이 이름이 적히는 키입니다.
+    pub fn control(self) -> Control {
+        match self {
+            NamedControl::Move => Control::Move,
+            NamedControl::Attack => Control::Attack,
+            NamedControl::Sprint => Control::Sprint,
+            NamedControl::Swap => Control::Swap,
+            NamedControl::Act => Control::Act,
+            NamedControl::Build => Control::Build,
+            NamedControl::Drop => Control::Drop,
+            NamedControl::Confirm => Control::Confirm,
+            NamedControl::Help => Control::Help,
+            NamedControl::Leave => Control::Leave,
         }
     }
 }
@@ -166,20 +285,13 @@ pub enum Phrase {
         day_count: u32,
         secs: u32,
     },
-    Weapons {
-        held: WireWeaponKind,
-        spare: Option<WireWeaponKind>,
-    },
-    DropWeapon,
     /// 공격 속도 버프의 이름입니다.
     Haste,
     /// 이동 속도 버프의 이름입니다.
     Swift,
-    Build {
-        kind: WireStructureKind,
-        cost: Option<u32>,
-    },
     WeaponName(WireWeaponKind),
+    /// 두 칸의 무기 가운데 비어 있는 칸입니다.
+    EmptySlot,
 
     // 막대
     You {
@@ -233,8 +345,8 @@ pub enum Phrase {
     BeingRevived,
 
     // 아래 가운데
-    OpenChest,
-    TakeWeapon(WireWeaponKind),
+    /// F가 시작하는 일의 이름입니다. 키의 이름은 붙이지 않습니다.
+    Prompt(WirePrompt),
     CannotBuild(WireCannotBuild),
     CannotRepairStash,
     DownedBeingRevived {
@@ -246,6 +358,24 @@ pub enum Phrase {
     BossComing {
         secs: u32,
     },
+
+    // 조작 바와 조작법 창과 할 일 한 줄
+    /// 마우스의 왼쪽 버튼입니다.
+    LeftClick,
+    /// 키가 하는 일의 짧은 이름입니다. 조작 바의 칸과 상태 줄에 적습니다.
+    ControlName(NamedControl),
+    /// 키가 하는 일의 설명입니다. 조작법 창의 줄에 적습니다.
+    HelpWhat(Control),
+    /// 건설 키가 지을 포탑의 이름과 비용이고, 바꾸는 키가 E라는 것입니다.
+    BuildLabel {
+        kind: WireStructureKind,
+        cost: Option<u32>,
+    },
+    ReadyLabel {
+        ready: bool,
+    },
+    /// 새 단계가 시작될 때 화면 위쪽에 4초 동안 보이는 할 일 한 줄입니다.
+    Goal(Goal),
 
     // 야영지
     /// `C`로 하게 되는 일입니다.
@@ -263,9 +393,6 @@ pub enum Phrase {
     YouMark,
     Away,
     Ready,
-    ReadyHint {
-        ready: bool,
-    },
     StartingIn(u32),
 
     // 결과 화면

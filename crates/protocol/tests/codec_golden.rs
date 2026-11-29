@@ -34,7 +34,7 @@ fn assert_server_wire(msg: ServerMsg, bytes: &[u8]) {
 
 #[test]
 fn the_protocol_version_matches_these_golden_bytes() {
-    assert_eq!(PROTOCOL_VERSION, 20);
+    assert_eq!(PROTOCOL_VERSION, 21);
 }
 
 /// 값이 눈에 띄도록 0x10부터 이어지는 바이트로 만든 표식입니다.
@@ -54,7 +54,7 @@ fn join_is_variant_zero_then_version_then_the_optional_room_then_the_name_then_t
         },
         &[
             0x00, // Join 변형
-            0x14, // version
+            0x15, // version
             0x01, 0x04, b't', b'e', b's', b't', // room: 있음, 글자 4개
             0x04, b'K', b'A', b'N', b'G', // name: 글자 4개
             0x00, // token: 없음
@@ -68,7 +68,7 @@ fn join_is_variant_zero_then_version_then_the_optional_room_then_the_name_then_t
             token: Some(TOKEN),
         },
         &[
-            0x00, 0x14, 0x00, 0x04, b'K', b'A', b'N', b'G', //
+            0x00, 0x15, 0x00, 0x04, b'K', b'A', b'N', b'G', //
             0x01, // token: 있음
             0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, // 길이 없이 16바이트
             0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F,
@@ -88,7 +88,7 @@ fn a_name_is_its_utf8_bytes_with_the_byte_count_in_front_so_twelve_hangul_letter
         },
         &[
             0x00, // Join 변형
-            0x14, // version
+            0x15, // version
             0x00, // room: 없음
             0x06, 0xEA, 0xB8, 0xB0, 0xED, 0x83,
             0x9C, // name: 바이트 6개, 「기」와 「태」의 UTF-8
@@ -105,10 +105,26 @@ fn a_name_is_its_utf8_bytes_with_the_byte_count_in_front_so_twelve_hangul_letter
     });
     assert_eq!(
         &bytes[..4],
-        &[0x00, 0x14, 0x00, 36],
+        &[0x00, 0x15, 0x00, 36],
         "the length is in bytes"
     );
     assert_eq!(&bytes[4..40], twelve.as_bytes());
+}
+
+/// F의 안내는 선언 순서의 번호로 기록됩니다. 상자 열기와 줍기가 앞에 그대로 있고, 새 안내가 그 뒤에 이어집니다.
+#[test]
+fn a_prompt_is_its_variant_number_in_declaration_order_with_the_first_two_where_they_were() {
+    let bytes = |prompt: Option<WirePrompt>| postcard::to_allocvec(&prompt).expect("encodes");
+    assert_eq!(bytes(None), [0x00]);
+    assert_eq!(bytes(Some(WirePrompt::OpenChest)), [0x01, 0x00]);
+    assert_eq!(
+        bytes(Some(WirePrompt::TakeWeapon(WireWeaponKind::Spear))),
+        [0x01, 0x01, 0x03]
+    );
+    assert_eq!(bytes(Some(WirePrompt::Revive)), [0x01, 0x02]);
+    assert_eq!(bytes(Some(WirePrompt::RepairTower)), [0x01, 0x03]);
+    assert_eq!(bytes(Some(WirePrompt::RepairWagon)), [0x01, 0x04]);
+    assert_eq!(bytes(Some(WirePrompt::Gather)), [0x01, 0x05]);
 }
 
 #[test]

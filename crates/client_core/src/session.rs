@@ -16,15 +16,18 @@
 
 use caravan_protocol::{
     ClientEvent, ClientMsg, Disconnect, PROTOCOL_VERSION, PlayerName, RejectReason, RoomCode,
-    SeatToken, ServerMsg, Snapshot, Welcome, WireMember, WireReport, WireRoster, check_welcome,
+    RoomCodeError, SeatToken, ServerMsg, Snapshot, Welcome, WireMember, WireReport, WireRoster,
+    check_welcome,
 };
 use caravan_rules::Vec2;
 
+use crate::goal::GoalLine;
+use crate::help::HelpWindow;
 use crate::input::{Controls, InputSender};
 use crate::interp::{Frame, SnapshotBuffer};
 use crate::leave::LeavePrompt;
 use crate::start::JoinRequest;
-use crate::text::{Lang, Phrase};
+use crate::text::Phrase;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Session {
@@ -59,9 +62,9 @@ pub enum Session {
         server: String,
         reason: Option<Disconnect>,
     },
-    /// 서버가 보낸 입장 안내를 믿을 수 없어서 입장하지 못했습니다. `detail`은 어느 값이 한도를 넘었는지 알려 주는 설명입니다.
+    /// 서버가 보낸 입장 안내를 믿을 수 없어서 입장하지 못했습니다.
     Failed {
-        detail: String,
+        fault: WelcomeFault,
     },
     /// 같은 표식의 새 접속이 이 접속의 자리를 이어받았습니다. 서버는 이 접속을 닫지 않으므로, 이유를 읽은 쪽이 닫습니다.
     TakenOver,
@@ -82,6 +85,10 @@ pub struct Joined {
     pub report: Option<WireReport>,
     /// 방을 나가기 전에 묻는 확인 창입니다. 방에 들어간 뒤의 상태에만 있으므로, 방을 나가거나 접속이 끊겨서 `Joined`가 사라지면 창도 사라집니다.
     pub(crate) leave_prompt: LeavePrompt,
+    /// 조작법 창입니다. 나가기 확인 창과 같이 방에 들어간 뒤의 상태에만 있고, 두 창은 함께 떠 있지 않습니다(`Flow`).
+    pub(crate) help_window: HelpWindow,
+    /// 새 단계가 시작될 때 화면 위쪽에 잠시 보이는 할 일 한 줄입니다.
+    pub(crate) goal: GoalLine,
     /// 받아들인 명단의 번호입니다. 아직 받아들인 명단이 없으면 0입니다.
     roster_revision: u32,
     snapshots: SnapshotBuffer,
@@ -96,6 +103,8 @@ impl Joined {
             roster: Vec::new(),
             report: None,
             leave_prompt: LeavePrompt::default(),
+            help_window: HelpWindow::default(),
+            goal: GoalLine::default(),
             roster_revision: 0,
             snapshots: SnapshotBuffer::new(welcome.tick_hz),
             inputs: InputSender::new(welcome.tick_hz),
@@ -178,7 +187,7 @@ impl Session {
                         }
                         Session::InRoom(Box::new(joined))
                     }
-                    Err(detail) => Session::Failed { detail },
+                    Err(fault) => Session::Failed { fault },
                 };
                 None
             }
@@ -265,10 +274,15 @@ impl Session {
         }
     }
 
-    /// 프레임마다 부릅니다. 재생 시각을 프레임 시간만큼 앞으로 보냅니다.
+    /// 프레임마다 부릅니다. 재생 시각을 프레임 시간만큼 앞으로 보내고, 할 일 한 줄의 남은 시간을 줄입니다.
+    /// 할 일 한 줄은 서버가 가장 최근에 알려 준 단계로 정하므로, 화면에 그리는 모습보다 100ms 앞섭니다.
     pub fn advance(&mut self, dt_secs: f64) {
         if let Session::InRoom(joined) = self {
             joined.snapshots.advance(dt_secs);
+            joined.goal.advance(
+                dt_secs,
+                joined.snapshots.newest().map(|snapshot| &snapshot.phase),
+            );
         }
     }
 
@@ -309,8 +323,8 @@ impl Session {
                 server: server.clone(),
                 reason: reason.clone(),
             }),
-            Session::Failed { detail } => Some(Problem::Failed {
-                detail: detail.clone(),
+            Session::Failed { fault } => Some(Problem::Failed {
+                fault: fault.clone(),
             }),
             Session::TakenOver => Some(Problem::TakenOver),
             _ => None,
@@ -332,10 +346,19 @@ impl Session {
     }
 }
 
+/// 입장 안내를 믿을 수 없는 이유입니다. 종류와 값만 가지고 있으므로, 글자로 바꾸는 일은 화면의 언어를 아는 `text` 모듈이 합니다.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WelcomeFault {
+    /// 값이 점검용 상한을 넘었거나 말이 되지 않습니다. 설명은 프로토콜의 `check_welcome`이 영어 문장으로 만든 것이고, 번역하지 않고 그대로 보여 줍니다.
+    OverLimit(String),
+    /// 서버가 알려 준 방 코드가 방 코드의 규칙에 맞지 않습니다.
+    BadRoomCode(RoomCodeError),
+}
+
 /// 입장 안내를 처음 믿기 전에 하는 확인입니다. 통과하면 서버가 알려 준 방 코드를 돌려줍니다.
-fn checked_room(welcome: &Welcome) -> Result<RoomCode, String> {
-    check_welcome(welcome)?;
-    RoomCode::parse(&welcome.room).map_err(|err| Lang::En.say(&Phrase::RoomProblem(err)))
+fn checked_room(welcome: &Welcome) -> Result<RoomCode, WelcomeFault> {
+    check_welcome(welcome).map_err(WelcomeFault::OverLimit)?;
+    RoomCode::parse(&welcome.room).map_err(WelcomeFault::BadRoomCode)
 }
 
 /// 접속 방식이 알려 준 이유 중 사용자에게 도움이 되는 것만 남깁니다.
@@ -365,7 +388,7 @@ pub enum Problem {
         reason: Option<Disconnect>,
     },
     /// 서버가 보낸 입장 안내를 믿을 수 없습니다.
-    Failed { detail: String },
+    Failed { fault: WelcomeFault },
     /// 같은 표식의 다른 접속이 이 자리를 이어받았습니다.
     TakenOver,
 }
@@ -502,8 +525,11 @@ mod tests {
 
         session.on_event(message(ServerMsg::Welcome(hostile)));
 
-        let Session::Failed { detail } = &session else {
-            panic!("expected Failed, got {session:?}");
+        let Session::Failed {
+            fault: WelcomeFault::OverLimit(detail),
+        } = &session
+        else {
+            panic!("expected Failed over a limit, got {session:?}");
         };
         assert!(detail.contains("capacity"), "{detail}");
         assert!(session.is_over());
@@ -528,10 +554,22 @@ mod tests {
 
         session.on_event(message(ServerMsg::Welcome(hostile)));
 
-        let Session::Failed { detail } = &session else {
-            panic!("expected Failed, got {session:?}");
-        };
-        assert_eq!(detail, "room code contains '!'; use a-z, 0-9, - or _");
+        assert_eq!(
+            session,
+            Session::Failed {
+                fault: WelcomeFault::BadRoomCode(RoomCodeError::BadChar('!'))
+            }
+        );
+        let problem = Phrase::Problem(session.problem().expect("the session is over"));
+        assert_eq!(
+            Lang::En.say(&problem),
+            "Cannot start: the server sent an unusable welcome: room code contains '!'; use a-z, 0-9, - or _"
+        );
+        assert_eq!(
+            Lang::Ko.say(&problem),
+            "시작할 수 없습니다: 서버가 보낸 입장 안내를 쓸 수 없습니다: 방 코드에 쓸 수 없는 글자가 있습니다 ('!'). a-z, 0-9, -, _만 쓸 수 있습니다",
+            "a bad room code in the welcome is told in the language of the screen"
+        );
     }
 
     #[test]

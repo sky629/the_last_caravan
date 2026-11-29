@@ -6,7 +6,7 @@
 //!
 //! 시작 화면에서 이름과 방 코드를 넣고 입장하면, 서버가 Tick마다 보내는 방 전체의 상태를 받아서 쿼터뷰로 그립니다.
 //! 화면의 글자는 한국어나 영어이고(`caravan_client_core::Lang`), 모두 갈무리 글꼴(`font`)로 그립니다. 처음의 언어는 기기의 언어(`locale`)이고 사람이 고르면 기억합니다.
-//! 읽는 순서는 `main`(한 프레임의 순서), `net`, `start`, `storage`, `font`, `locale`, `view`, `camera`, `towers`, `supplies`, `loot`, `camp`, `characters`입니다.
+//! 읽는 순서는 `main`(한 프레임의 순서), `net`, `start`, `storage`, `font`, `locale`, `layout`, `hud`, `view`, `camera`, `towers`, `supplies`, `loot`, `camp`, `characters`입니다.
 
 // Bevy 시스템은 매개변수가 많고 쿼리 타입이 길어지는 것이 정상입니다.
 #![allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -21,6 +21,7 @@ mod effects;
 mod font;
 mod hud;
 mod input;
+mod layout;
 mod locale;
 mod loot;
 mod net;
@@ -69,6 +70,7 @@ fn main() {
     }
     app.insert_resource(ClearColor(config::BACKGROUND))
         .init_resource::<input::HeldControls>()
+        .init_resource::<hud::ShownHud>()
         .init_resource::<characters::Spawned>()
         .init_resource::<towers::TowerRegistry>()
         .init_resource::<supplies::SupplyRegistry>()
@@ -117,7 +119,7 @@ fn main() {
                     characters::sync_name_labels.run_if(resource_exists::<view::Scene>),
                     effects::draw_effects.run_if(resource_exists::<view::Scene>),
                     hud::build_roster,
-                    hud::update,
+                    hud::draw(),
                     input::read_controls.run_if(start::in_room),
                     net::read_room_keys.run_if(start::playing),
                     net::send_input,

@@ -1,14 +1,15 @@
-//! 영어의 문구표입니다. 영문 대문자의 짧은 문구이고, 키의 이름 뒤에 그 키가 하는 일이 옵니다.
+//! 영어의 문구표입니다. 영문 대문자의 짧은 문구이고, 키의 이름 뒤에 그 키가 하는 일이 옵니다. 키의 이름은 대문자가 아니라 글쇠에 적힌 대로 쓰고(`mod.rs`의 상수), 한국어와 같은 글자입니다.
 
 use caravan_protocol::{
-    NameError, PROTOCOL_VERSION, RejectReason, RoomCodeError, WireCannotBuild, WireStructureKind,
-    WireWeaponKind,
+    NameError, PROTOCOL_VERSION, RejectReason, RoomCodeError, WireCannotBuild, WirePrompt,
+    WireStructureKind, WireWeaponKind,
 };
 
-use super::{Phrase, RecordColumn, clock};
+use super::{ARROWS, Control, ENTER, ESC, NamedControl, PASTE, Phrase, RecordColumn, TAB, clock};
+use crate::goal::Goal;
 use crate::hud::InviteKind;
 use crate::launch::{LaunchError, MAX_PROFILE_LEN};
-use crate::session::Problem;
+use crate::session::{Problem, WelcomeFault};
 use caravan_protocol::Disconnect;
 
 pub(super) fn say(phrase: &Phrase) -> String {
@@ -26,10 +27,10 @@ pub(super) fn say(phrase: &Phrase) -> String {
         Phrase::RoomLabel => "ROOM".to_string(),
         Phrase::LanguageLabel => "LANGUAGE".to_string(),
         Phrase::RoomBlankHint => "Leave ROOM blank to start a new room".to_string(),
-        Phrase::EnterCreate => "ENTER  CREATE A NEW ROOM".to_string(),
-        Phrase::EnterJoin => "ENTER  JOIN".to_string(),
+        Phrase::EnterCreate => format!("{ENTER}  CREATE A NEW ROOM"),
+        Phrase::EnterJoin => format!("{ENTER}  JOIN"),
         Phrase::FormKeys => {
-            "TAB  NEXT FIELD      LEFT / RIGHT  LANGUAGE      CTRL+V / CMD+V  PASTE".to_string()
+            format!("{TAB}  NEXT FIELD      {ARROWS}  LANGUAGE      {PASTE}  PASTE")
         }
         Phrase::NameProblem(err) => name_problem(err),
         Phrase::RoomProblem(err) => room_problem(err),
@@ -61,18 +62,9 @@ pub(super) fn say(phrase: &Phrase) -> String {
             day_count,
             secs,
         } => format!("DAY {day} / {day_count} IN {secs}s"),
-        Phrase::Weapons { held, spare } => format!(
-            "WEAPON  [{}]  {}  [Q]",
-            weapon_name(*held),
-            spare.map_or("-", weapon_name)
-        ),
-        Phrase::DropWeapon => "G  DROP".to_string(),
+        Phrase::EmptySlot => "EMPTY".to_string(),
         Phrase::Haste => "HASTE".to_string(),
         Phrase::Swift => "SWIFT".to_string(),
-        Phrase::Build { kind, cost } => match cost {
-            Some(cost) => format!("BUILD  {}  {cost}", structure_name(*kind)),
-            None => format!("BUILD  {}", structure_name(*kind)),
-        },
         Phrase::WeaponName(kind) => weapon_name(*kind).to_string(),
 
         Phrase::You { hp, max_hp } => format!("YOU  {hp} / {max_hp}"),
@@ -93,8 +85,7 @@ pub(super) fn say(phrase: &Phrase) -> String {
         Phrase::OpeningChest => "OPENING CHEST".to_string(),
         Phrase::BeingRevived => "BEING REVIVED".to_string(),
 
-        Phrase::OpenChest => "F  OPEN CHEST".to_string(),
-        Phrase::TakeWeapon(kind) => format!("F  TAKE {}", weapon_name(*kind)),
+        Phrase::Prompt(prompt) => prompt_name(*prompt),
         Phrase::CannotBuild(why) => format!("CANNOT BUILD: {}", cannot_build(*why)),
         Phrase::CannotRepairStash => "CANNOT REPAIR: NOT ENOUGH IN THE STASH".to_string(),
         Phrase::DownedBeingRevived { secs } => {
@@ -103,14 +94,23 @@ pub(super) fn say(phrase: &Phrase) -> String {
         Phrase::DownedBleeding { secs } => format!("DOWNED  BLEEDING OUT IN {secs}s"),
         Phrase::BossComing { secs } => format!("THE BOSS IS COMING  {secs}"),
 
+        Phrase::LeftClick => "LEFT CLICK".to_string(),
+        Phrase::ControlName(control) => control_name(*control).to_string(),
+        Phrase::HelpWhat(control) => help_what(*control).to_string(),
+        Phrase::BuildLabel { kind, cost } => match cost {
+            Some(cost) => format!("{} {cost} [E]", structure_name(*kind)),
+            None => format!("{} [E]", structure_name(*kind)),
+        },
+        Phrase::ReadyLabel { ready: false } => "READY".to_string(),
+        Phrase::ReadyLabel { ready: true } => "CANCEL".to_string(),
+        Phrase::Goal(goal) => goal_text(*goal).to_string(),
+
         Phrase::RoomCopy { room, kind } => format!("ROOM {room}   C  COPY {}", invite(*kind)),
         Phrase::RoomCopied { room, kind } => format!("ROOM {room}   {} COPIED", invite(*kind)),
         Phrase::PlayerNumber(id) => format!("PLAYER {id}"),
         Phrase::YouMark => "(YOU)".to_string(),
         Phrase::Away => "AWAY".to_string(),
         Phrase::Ready => "READY".to_string(),
-        Phrase::ReadyHint { ready: false } => "R  READY".to_string(),
-        Phrase::ReadyHint { ready: true } => "R  CANCEL READY".to_string(),
         Phrase::StartingIn(secs) => format!("STARTING IN {secs}"),
 
         Phrase::ExpeditionSuccess => "EXPEDITION SUCCESS".to_string(),
@@ -136,15 +136,58 @@ pub(super) fn say(phrase: &Phrase) -> String {
             format!("WAITING FOR THE OTHERS  ({done} / {required})")
         }
         Phrase::BackToCamp { done, required } => {
-            format!("ENTER  BACK TO CAMP  ({done} / {required})")
+            format!("{ENTER}  BACK TO CAMP  ({done} / {required})")
         }
         Phrase::BackToCampIn(secs) => format!("BACK TO CAMP IN {secs}s"),
 
         Phrase::LeaveTitle => "LEAVE THE ROOM?".to_string(),
-        Phrase::LeaveKeys => "ENTER  LEAVE      ESC  STAY".to_string(),
+        Phrase::LeaveKeys => format!("{ENTER}  LEAVE      {ESC}  STAY"),
 
         Phrase::WagonAt(tiles) => format!("WAGON {tiles}"),
         Phrase::BossAt(tiles) => format!("BOSS {tiles}"),
+    }
+}
+
+fn control_name(control: NamedControl) -> &'static str {
+    match control {
+        NamedControl::Move => "MOVE",
+        NamedControl::Attack => "ATTACK",
+        NamedControl::Sprint => "SPRINT",
+        NamedControl::Swap => "SWAP",
+        NamedControl::Act => "INTERACT",
+        NamedControl::Build => "BUILD",
+        NamedControl::Drop => "DROP",
+        NamedControl::Confirm => "TO CAMP",
+        NamedControl::Help => "CONTROLS",
+        NamedControl::Leave => "LEAVE",
+    }
+}
+
+fn help_what(control: Control) -> &'static str {
+    match control {
+        Control::Move => "MOVE",
+        Control::Attack => "ATTACK, AIMED WITH THE MOUSE",
+        Control::Sprint => "SPRINT",
+        Control::Swap => "SWAP WEAPONS",
+        Control::Act => "REVIVE, REPAIR, GATHER, OPEN A CHEST, TAKE A WEAPON",
+        Control::Build => "BUILD A TOWER (HOLD)",
+        Control::CycleTower => "CHANGE THE TOWER TO BUILD",
+        Control::Drop => "DROP THE HELD WEAPON",
+        Control::Ready => "READY OR CANCEL (CAMP)",
+        Control::Confirm => "BACK TO CAMP (RESULT SCREEN)",
+        Control::Invite => "COPY THE INVITE (CAMP)",
+        Control::Language => "CHANGE THE LANGUAGE",
+        Control::Help => "OPEN OR CLOSE THIS WINDOW",
+        Control::Leave => "LEAVE THE ROOM",
+    }
+}
+
+fn goal_text(goal: Goal) -> &'static str {
+    match goal {
+        Goal::Camp => "PRESS R WHEN YOU ARE READY",
+        Goal::Day => "GATHER RESOURCES AND BUILD WATCHTOWERS",
+        Goal::Night => "PROTECT THE WAGON",
+        Goal::Boss => "DEFEAT THE BOSS",
     }
 }
 
@@ -163,6 +206,17 @@ fn weapon_name(kind: WireWeaponKind) -> &'static str {
         WireWeaponKind::Spear => "SPEAR",
         WireWeaponKind::Crossbow => "CROSSBOW",
         WireWeaponKind::Rifle => "RIFLE",
+    }
+}
+
+fn prompt_name(prompt: WirePrompt) -> String {
+    match prompt {
+        WirePrompt::Revive => "REVIVE".to_string(),
+        WirePrompt::RepairTower => "REPAIR TOWER".to_string(),
+        WirePrompt::RepairWagon => "REPAIR WAGON".to_string(),
+        WirePrompt::Gather => "GATHER".to_string(),
+        WirePrompt::OpenChest => "OPEN CHEST".to_string(),
+        WirePrompt::TakeWeapon(kind) => format!("TAKE {}", weapon_name(kind)),
     }
 }
 
@@ -233,6 +287,13 @@ fn launch_problem(err: &LaunchError) -> String {
     }
 }
 
+fn welcome_fault(fault: &WelcomeFault) -> String {
+    match fault {
+        WelcomeFault::OverLimit(detail) => detail.clone(),
+        WelcomeFault::BadRoomCode(err) => room_problem(err),
+    }
+}
+
 fn heading(problem: &Problem) -> &'static str {
     match problem {
         Problem::Rejected(_) => "Join rejected",
@@ -269,7 +330,12 @@ fn reason(problem: &Problem) -> String {
             server,
             reason: None,
         } => format!("Could not open {server}. Check the address and that the server is running."),
-        Problem::Failed { detail } => format!("the server sent an unusable welcome: {detail}"),
+        Problem::Failed { fault } => {
+            format!(
+                "the server sent an unusable welcome: {}",
+                welcome_fault(fault)
+            )
+        }
         Problem::TakenOver => "Another window took over this seat".to_string(),
     }
 }

@@ -1,15 +1,16 @@
 //! 한국어의 문구표입니다. 게임 화면의 짧은 말투로, 이름표와 숫자는 명사로 쓰고 안내와 거절 이유는 합니다체의 문장으로 씁니다.
-//! 키의 이름(`Enter`, `Esc`, `R`)은 글쇠에 적힌 대로 쓰고, 그 키가 하는 일을 한글로 덧붙입니다.
+//! 키의 이름(`Enter`, `Esc`, `R`)은 글쇠에 적힌 대로 쓰고(`mod.rs`의 상수), 그 키가 하는 일을 한글로 덧붙입니다.
 
 use caravan_protocol::{
     Disconnect, NameError, PROTOCOL_VERSION, RejectReason, RoomCodeError, WireCannotBuild,
-    WireStructureKind, WireWeaponKind,
+    WirePrompt, WireStructureKind, WireWeaponKind,
 };
 
-use super::{Phrase, RecordColumn, clock};
+use super::{ARROWS, Control, ENTER, ESC, NamedControl, PASTE, Phrase, RecordColumn, TAB, clock};
+use crate::goal::Goal;
 use crate::hud::InviteKind;
 use crate::launch::{LaunchError, MAX_PROFILE_LEN};
-use crate::session::Problem;
+use crate::session::{Problem, WelcomeFault};
 
 pub(super) fn say(phrase: &Phrase) -> String {
     match phrase {
@@ -26,10 +27,10 @@ pub(super) fn say(phrase: &Phrase) -> String {
         Phrase::RoomLabel => "방".to_string(),
         Phrase::LanguageLabel => "언어".to_string(),
         Phrase::RoomBlankHint => "방 코드를 비우면 새 방을 만듭니다".to_string(),
-        Phrase::EnterCreate => "Enter  새 방 만들기".to_string(),
-        Phrase::EnterJoin => "Enter  입장".to_string(),
+        Phrase::EnterCreate => format!("{ENTER}  새 방 만들기"),
+        Phrase::EnterJoin => format!("{ENTER}  입장"),
         Phrase::FormKeys => {
-            "Tab  다음 칸      ← / →  언어 바꾸기      Ctrl+V / Cmd+V  붙여넣기".to_string()
+            format!("{TAB}  다음 칸      {ARROWS}  언어 바꾸기      {PASTE}  붙여넣기")
         }
         Phrase::NameProblem(err) => name_problem(err),
         Phrase::RoomProblem(err) => room_problem(err),
@@ -61,18 +62,9 @@ pub(super) fn say(phrase: &Phrase) -> String {
             day_count,
             secs,
         } => format!("낮 {day} / {day_count}  {secs}초 뒤"),
-        Phrase::Weapons { held, spare } => format!(
-            "무기  [{}]  {}  [Q]",
-            weapon_name(*held),
-            spare.map_or("-", weapon_name)
-        ),
-        Phrase::DropWeapon => "G  버리기".to_string(),
+        Phrase::EmptySlot => "빈 칸".to_string(),
         Phrase::Haste => "공속".to_string(),
         Phrase::Swift => "이속".to_string(),
-        Phrase::Build { kind, cost } => match cost {
-            Some(cost) => format!("건설  {}  {cost}", structure_name(*kind)),
-            None => format!("건설  {}", structure_name(*kind)),
-        },
         Phrase::WeaponName(kind) => weapon_name(*kind).to_string(),
 
         Phrase::You { hp, max_hp } => format!("나  {hp} / {max_hp}"),
@@ -93,8 +85,7 @@ pub(super) fn say(phrase: &Phrase) -> String {
         Phrase::OpeningChest => "상자 여는 중".to_string(),
         Phrase::BeingRevived => "부활 받는 중".to_string(),
 
-        Phrase::OpenChest => "F  상자 열기".to_string(),
-        Phrase::TakeWeapon(kind) => format!("F  {} 줍기", weapon_name(*kind)),
+        Phrase::Prompt(prompt) => prompt_name(*prompt),
         Phrase::CannotBuild(why) => format!("건설 불가: {}", cannot_build(*why)),
         Phrase::CannotRepairStash => "수리 불가: 보관함의 자원이 모자랍니다".to_string(),
         Phrase::DownedBeingRevived { secs } => {
@@ -102,6 +93,17 @@ pub(super) fn say(phrase: &Phrase) -> String {
         }
         Phrase::DownedBleeding { secs } => format!("쓰러짐  {secs}초 뒤 사망"),
         Phrase::BossComing { secs } => format!("보스가 다가옵니다  {secs}"),
+
+        Phrase::LeftClick => "좌클릭".to_string(),
+        Phrase::ControlName(control) => control_name(*control).to_string(),
+        Phrase::HelpWhat(control) => help_what(*control).to_string(),
+        Phrase::BuildLabel { kind, cost } => match cost {
+            Some(cost) => format!("{} {cost} [E]", structure_name(*kind)),
+            None => format!("{} [E]", structure_name(*kind)),
+        },
+        Phrase::ReadyLabel { ready: false } => "준비".to_string(),
+        Phrase::ReadyLabel { ready: true } => "준비 취소".to_string(),
+        Phrase::Goal(goal) => goal_text(*goal).to_string(),
 
         Phrase::RoomCopy { room, kind } => format!("방 {room}   C  {} 복사", invite(*kind)),
         Phrase::RoomCopied { room, kind } => {
@@ -111,8 +113,6 @@ pub(super) fn say(phrase: &Phrase) -> String {
         Phrase::YouMark => "(나)".to_string(),
         Phrase::Away => "자리 비움".to_string(),
         Phrase::Ready => "준비 완료".to_string(),
-        Phrase::ReadyHint { ready: false } => "R  준비".to_string(),
-        Phrase::ReadyHint { ready: true } => "R  준비 취소".to_string(),
         Phrase::StartingIn(secs) => format!("{secs}초 뒤 출발"),
 
         Phrase::ExpeditionSuccess => "원정 성공".to_string(),
@@ -138,15 +138,58 @@ pub(super) fn say(phrase: &Phrase) -> String {
             format!("다른 사람을 기다리는 중  ({done} / {required})")
         }
         Phrase::BackToCamp { done, required } => {
-            format!("Enter  야영지로  ({done} / {required})")
+            format!("{ENTER}  야영지로  ({done} / {required})")
         }
         Phrase::BackToCampIn(secs) => format!("{secs}초 뒤 야영지로 돌아갑니다"),
 
         Phrase::LeaveTitle => "방을 나가시겠습니까?".to_string(),
-        Phrase::LeaveKeys => "Enter  나가기      Esc  머무르기".to_string(),
+        Phrase::LeaveKeys => format!("{ENTER}  나가기      {ESC}  머무르기"),
 
         Phrase::WagonAt(tiles) => format!("마차 {tiles}"),
         Phrase::BossAt(tiles) => format!("보스 {tiles}"),
+    }
+}
+
+fn control_name(control: NamedControl) -> &'static str {
+    match control {
+        NamedControl::Move => "이동",
+        NamedControl::Attack => "공격",
+        NamedControl::Sprint => "달리기",
+        NamedControl::Swap => "교체",
+        NamedControl::Act => "상호작용",
+        NamedControl::Build => "건설",
+        NamedControl::Drop => "버리기",
+        NamedControl::Confirm => "야영지로",
+        NamedControl::Help => "조작법",
+        NamedControl::Leave => "나가기",
+    }
+}
+
+fn help_what(control: Control) -> &'static str {
+    match control {
+        Control::Move => "이동",
+        Control::Attack => "공격 (마우스로 조준)",
+        Control::Sprint => "달리기",
+        Control::Swap => "무기 교체",
+        Control::Act => "부활, 수리, 채집, 상자 열기, 무기 줍기",
+        Control::Build => "포탑 건설 (누르고 있기)",
+        Control::CycleTower => "건설할 포탑 바꾸기",
+        Control::Drop => "든 무기 버리기",
+        Control::Ready => "준비와 준비 취소 (야영지)",
+        Control::Confirm => "야영지로 돌아가기 (결과 화면)",
+        Control::Invite => "초대 복사 (야영지)",
+        Control::Language => "언어 바꾸기",
+        Control::Help => "이 창을 열고 닫기",
+        Control::Leave => "방 나가기",
+    }
+}
+
+fn goal_text(goal: Goal) -> &'static str {
+    match goal {
+        Goal::Camp => "준비가 되면 R을 누르십시오",
+        Goal::Day => "자원을 모아 감시탑을 지으십시오",
+        Goal::Night => "마차를 지키십시오",
+        Goal::Boss => "보스를 쓰러뜨리십시오",
     }
 }
 
@@ -166,6 +209,17 @@ fn weapon_name(kind: WireWeaponKind) -> &'static str {
         WireWeaponKind::Spear => "창",
         WireWeaponKind::Crossbow => "석궁",
         WireWeaponKind::Rifle => "소총",
+    }
+}
+
+fn prompt_name(prompt: WirePrompt) -> String {
+    match prompt {
+        WirePrompt::Revive => "부활".to_string(),
+        WirePrompt::RepairTower => "포탑 수리".to_string(),
+        WirePrompt::RepairWagon => "마차 수리".to_string(),
+        WirePrompt::Gather => "채집".to_string(),
+        WirePrompt::OpenChest => "상자 열기".to_string(),
+        WirePrompt::TakeWeapon(kind) => format!("{} 줍기", weapon_name(kind)),
     }
 }
 
@@ -240,6 +294,13 @@ fn launch_problem(err: &LaunchError) -> String {
     }
 }
 
+fn welcome_fault(fault: &WelcomeFault) -> String {
+    match fault {
+        WelcomeFault::OverLimit(detail) => detail.clone(),
+        WelcomeFault::BadRoomCode(err) => room_problem(err),
+    }
+}
+
 fn heading(problem: &Problem) -> &'static str {
     match problem {
         Problem::Rejected(_) => "입장이 거절되었습니다",
@@ -280,8 +341,11 @@ fn reason(problem: &Problem) -> String {
         } => format!(
             "{server}에 접속하지 못했습니다. 주소가 맞는지, 서버가 켜져 있는지 확인하십시오"
         ),
-        Problem::Failed { detail } => {
-            format!("서버가 보낸 입장 안내를 쓸 수 없습니다: {detail}")
+        Problem::Failed { fault } => {
+            format!(
+                "서버가 보낸 입장 안내를 쓸 수 없습니다: {}",
+                welcome_fault(fault)
+            )
         }
         Problem::TakenOver => "다른 창이 이 자리를 이어받았습니다".to_string(),
     }

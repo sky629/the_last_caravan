@@ -58,10 +58,10 @@ pub use ids::{
 pub use input::{AimDir, MoveDir, PlayerInput, PlayerInputs};
 pub use kind::{MonsterKind, StructureKind, WeaponKind};
 pub use loadout::Loadout;
-pub use loot::{Chest, GroundWeapon, Prompt, Rack, Seed};
+pub use loot::{Chest, GroundWeapon, Rack, Seed};
 pub use math::{Rect, Vec2};
 pub use monster::{Monster, Order};
-pub use player::{Interaction, LastAttack, Life, Player, Presence, Record, RepairTarget};
+pub use player::{Interaction, LastAttack, Life, Player, Presence, Prompt, Record, RepairTarget};
 pub use projectile::{Flight, Projectile};
 pub use resources::{GatherNode, Pile, nodes_of};
 pub use sim::{JoinError, Sim};

@@ -3,12 +3,12 @@
 //!
 //! 색은 거의 모두 불투명하므로 Bevy가 불투명 단계로 그립니다. 이 단계는 같은 메시와 재질의 개체를 한꺼번에 그리고,
 //! 앞뒤는 깊이 버퍼(개체의 z)로 가립니다. 그래서 개체의 수가 늘어도 그리기 호출은 모양과 색의 가짓수만큼입니다.
-//! 투명한 것은 자리를 비운 플레이어의 몸통(`*_away`)뿐이고, 플레이어는 네 명 이하라서 비용이 문제가 되지 않습니다.
+//! 투명한 것은 자리를 비운 플레이어의 몸통(`seats_away`)뿐이고, 플레이어는 네 명 이하라서 비용이 문제가 되지 않습니다.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
-use caravan_client_core::{ShownEffect, TILE_HEIGHT_PX, TILE_WIDTH_PX};
+use caravan_client_core::{SEAT_COUNT, ShownEffect, TILE_HEIGHT_PX, TILE_WIDTH_PX};
 use caravan_protocol::{WireStructureKind, WireWeaponKind};
 
 use crate::config;
@@ -18,6 +18,8 @@ pub struct Palette {
     /// 반지름 1인 원과 한 변이 1인 정사각형입니다. `Transform`의 크기로 늘려서 씁니다.
     pub circle: Handle<Mesh>,
     pub square: Handle<Mesh>,
+    /// 너비와 높이가 1이고 끝이 아래를 향한 삼각형입니다. 가운데가 원점입니다.
+    pub triangle: Handle<Mesh>,
     pub obstacle_block: Handle<Mesh>,
     pub wagon_block: Handle<Mesh>,
     pub tower_block: Handle<Mesh>,
@@ -38,13 +40,12 @@ pub struct Palette {
     pub pile: Handle<ColorMaterial>,
     pub weapons: WeaponPaints,
     pub shadow: Handle<ColorMaterial>,
-    pub you: Handle<ColorMaterial>,
-    pub ally: Handle<ColorMaterial>,
-    pub hostile_player: Handle<ColorMaterial>,
+    /// 산 플레이어의 몸통입니다. 자리마다 색이 하나이고, 칸의 순서는 `Seat::index`입니다.
+    pub seats: [Handle<ColorMaterial>; SEAT_COUNT],
     /// 자리를 비운 플레이어의 몸통입니다. 산 플레이어의 색을 투명하게 한 것입니다.
-    pub you_away: Handle<ColorMaterial>,
-    pub ally_away: Handle<ColorMaterial>,
-    pub hostile_player_away: Handle<ColorMaterial>,
+    pub seats_away: [Handle<ColorMaterial>; SEAT_COUNT],
+    /// 내 캐릭터 머리 위의 표시입니다.
+    pub me_mark: Handle<ColorMaterial>,
     pub downed: Handle<ColorMaterial>,
     pub dead: Handle<ColorMaterial>,
     pub monster: Handle<ColorMaterial>,
@@ -170,12 +171,9 @@ pub fn setup_palette(
             rifle: paint(config::WEAPON_RIFLE),
         },
         shadow: paint(config::SHADOW),
-        you: paint(config::YOU),
-        ally: paint(config::ALLY),
-        hostile_player: paint(config::HOSTILE_PLAYER),
-        you_away: paint(config::YOU.with_alpha(config::AWAY_ALPHA)),
-        ally_away: paint(config::ALLY.with_alpha(config::AWAY_ALPHA)),
-        hostile_player_away: paint(config::HOSTILE_PLAYER.with_alpha(config::AWAY_ALPHA)),
+        seats: config::SEATS.map(&mut paint),
+        seats_away: config::SEATS.map(|color| paint(color.with_alpha(config::AWAY_ALPHA))),
+        me_mark: paint(config::ME_MARK),
         downed: paint(config::DOWNED),
         dead: paint(config::DEAD),
         monster: paint(config::MONSTER),
@@ -199,6 +197,11 @@ pub fn setup_palette(
 
         circle: meshes.add(Circle::new(1.0)),
         square: meshes.add(Rectangle::new(1.0, 1.0)),
+        triangle: meshes.add(Triangle2d::new(
+            Vec2::new(-0.5, 0.5),
+            Vec2::new(0.0, -0.5),
+            Vec2::new(0.5, 0.5),
+        )),
         obstacle_block: meshes.add(block_mesh(config::OBSTACLE_HEIGHT)),
         wagon_block: meshes.add(block_mesh(config::WAGON_HEIGHT)),
         tower_block: meshes.add(block_mesh(config::TOWER_HEIGHT)),

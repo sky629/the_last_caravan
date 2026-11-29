@@ -1,15 +1,16 @@
 //! Bevy 시스템 테스트가 함께 쓰는 도구입니다. 화면과 GPU 없이 입장을 마친 화면 흐름을 만듭니다.
 
-use caravan_client_core::{Flow, Frame, Lang, LaunchOptions, Memory};
+use caravan_client_core::{Flow, Frame, Lang, LaunchOptions, Memory, PlayerView};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use caravan_protocol::{
-    ClientEvent, RoomCode, SeatToken, ServerMsg, Welcome, WireMember, WirePhase, WireRoster,
-    WireWagon,
+    ClientEvent, RoomCode, SeatToken, ServerMsg, Snapshot, Welcome, WireBuffs, WireLife,
+    WireLoadout, WireMember, WirePhase, WireRecordRow, WireReport, WireRoster, WireStructureKind,
+    WireWagon, WireWeaponKind,
 };
-use caravan_rules::{Seed, Sim, Tuning};
+use caravan_rules::{Seed, Sim, Team, Tuning, Vec2};
 
 use crate::net::ClientFlow;
 use crate::storage::Store;
@@ -119,4 +120,65 @@ pub fn empty_frame(phase: WirePhase) -> Frame {
         monsters: Vec::new(),
         projectiles: Vec::new(),
     }
+}
+
+/// 살아 있고 검 하나를 든 플레이어입니다. 위치는 정해진 값입니다.
+pub fn alive_player(id: u32) -> PlayerView {
+    PlayerView {
+        id,
+        team: Team::CARAVAN,
+        pos: Vec2::new(5.0, 5.0),
+        facing: Vec2::new(1.0, 0.0),
+        life: WireLife::Alive {
+            hp: 100,
+            max_hp: 100,
+            carried: 0,
+            stamina: 100,
+            interaction: None,
+            build_refusal: None,
+            buffs: WireBuffs::NONE,
+        },
+        last_attack: None,
+        loadout: WireLoadout {
+            held: WireWeaponKind::Sword,
+            spare: None,
+        },
+        prompt: None,
+        build_kind: WireStructureKind::Watchtower,
+    }
+}
+
+/// 서버가 보낸 스냅샷이 도착한 것으로 합니다. 단계는 `phase`이고, 부를 때마다 더 큰 Tick을 붙입니다.
+pub fn deliver_phase(flow: &mut ClientFlow, phase: WirePhase) {
+    static TICK: AtomicU32 = AtomicU32::new(1);
+    let sim = Sim::new(Tuning::default(), Seed(1));
+    let mut snapshot = Snapshot::from_sim(&sim);
+    snapshot.phase = phase;
+    snapshot.tick = u64::from(TICK.fetch_add(1, Ordering::Relaxed));
+    flow.0
+        .on_event(ClientEvent::Message(ServerMsg::Snapshot(Box::new(
+            snapshot,
+        ))));
+}
+
+/// 첫 번째 원정의 결과가 도착한 것으로 합니다. 이름이 `names`인 플레이어마다 한 줄이고, 수는 모두 가장 큰 자릿수입니다.
+pub fn deliver_report(flow: &mut ClientFlow, names: &[&str]) {
+    let rows = names
+        .iter()
+        .map(|name| WireRecordRow {
+            name: name.to_string(),
+            kills: 99999,
+            revives: 99,
+            downs: 99,
+            deposited: 99999,
+        })
+        .collect();
+    flow.0
+        .on_event(ClientEvent::Message(ServerMsg::Debrief(WireReport {
+            expedition: 1,
+            day: 3,
+            elapsed_secs: 3599,
+            tower_kills: 99999,
+            rows,
+        })));
 }

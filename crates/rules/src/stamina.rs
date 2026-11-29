@@ -33,10 +33,16 @@ impl Stamina {
         self.0 = self.0.saturating_add(sprint_ticks(t)).min(full_points(t));
     }
 
-    /// 가득 찬 값에 대한 백분율입니다. 가득 차면 100이고 비면 0입니다.
+    /// 가득 찬 값에 대한 백분율입니다. 가득 차면 100이고, 달리는 Tick 하나의 비용을 낼 수 없으면 0입니다.
+    /// 비용에 모자란 점수는 백분율이 1이어도 0으로 보이게 하고, 비용을 낼 수 있는 점수는 백분율이 0이어도 1로 보이게 하므로,
+    /// 이 값이 0보다 큰 것과 다음 Tick에 달릴 수 있는 것은 같은 뜻입니다. 클라이언트가 이 값 하나로 달리기 칸을 밝히기 때문입니다.
+    /// 전송하는 값만 이렇게 보이고, 게이지의 점수는 바뀌지 않습니다.
     pub fn percent(self, t: &Tuning) -> u8 {
+        if !self.can_spend(t) {
+            return 0;
+        }
         let percent = u64::from(self.0) * 100 / u64::from(full_points(t));
-        percent.min(100) as u8
+        percent.clamp(1, 100) as u8
     }
 }
 
@@ -53,4 +59,38 @@ fn refill_ticks(t: &Tuning) -> u32 {
 /// 두 Tick 수의 곱이 32비트 정수에 들어가는지는 `Tuning::validate`가 검사합니다.
 fn full_points(t: &Tuning) -> u32 {
     sprint_ticks(t) * refill_ticks(t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_percentage_is_zero_below_one_sprint_tick_and_at_least_one_from_it() {
+        let t = Tuning::default();
+        let cost = refill_ticks(&t);
+        assert_eq!(cost, 200);
+        assert_eq!(Stamina(0).percent(&t), 0);
+        assert_eq!(
+            Stamina(cost - 1).percent(&t),
+            0,
+            "199 points cannot pay a tick"
+        );
+        assert_eq!(
+            Stamina(cost).percent(&t),
+            1,
+            "200 points pay exactly one tick"
+        );
+        assert_eq!(Stamina::full(&t).percent(&t), 100);
+    }
+
+    #[test]
+    fn a_gauge_that_pays_a_tick_shows_at_least_one_percent_whatever_the_sprint_time() {
+        // 가득 찬 값이 클수록 점수 하나가 가리키는 백분율이 작아집니다. 10초를 달릴 수 있으면 한 Tick의 비용(200점)은 가득 찬 값(40000점)의 0.5%입니다.
+        let mut t = Tuning::default();
+        t.sprint.sprint_secs = 10.0;
+        let cost = refill_ticks(&t);
+        assert_eq!(Stamina(cost).percent(&t), 1);
+        assert_eq!(Stamina(cost - 1).percent(&t), 0);
+    }
 }

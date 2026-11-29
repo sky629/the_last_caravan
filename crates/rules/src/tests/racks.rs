@@ -10,8 +10,8 @@ use crate::ids::PlayerId;
 use crate::input::PlayerInput;
 use crate::kind::WeaponKind;
 use crate::loadout::Loadout;
-use crate::loot::Prompt;
 use crate::math::Vec2;
+use crate::player::Prompt;
 
 /// 활의 진열대 (6, 15)에서 북쪽으로 0.5타일 떨어진 곳에 선 플레이어입니다. 활의 진열대가 가장 가깝습니다.
 fn beside_the_bow_rack(s: &mut Scenario) -> PlayerId {

@@ -1,9 +1,11 @@
 use caravan_protocol::{
-    Disconnect, NameError, RejectReason, RoomCodeError, WireCannotBuild, WireStructureKind,
-    WireWeaponKind,
+    Disconnect, NameError, RejectReason, RoomCodeError, WireCannotBuild, WirePrompt,
+    WireStructureKind, WireWeaponKind,
 };
 
 use super::*;
+use crate::goal::Goal;
+use crate::session::WelcomeFault;
 
 const WEAPONS: [WireWeaponKind; 6] = [
     WireWeaponKind::Sword,
@@ -31,217 +33,177 @@ const REFUSALS: [WireCannotBuild; 6] = [
     WireCannotBuild::InCamp,
 ];
 
-/// 모든 문구의 종류를 값과 함께 하나 이상 적은 목록입니다. 사람이 입력하는 값(방 코드, 서버 주소, 오류의 설명)은 영문자가 없는 값으로 넣어서,
-/// 한국어의 결과에 남은 영문자가 문구의 것인지 값의 것인지 구분할 수 있게 합니다.
-/// 한 문구 안의 숫자는 서로 다른 값으로 넣어서, 두 값의 자리가 바뀌면 글자가 달라지게 합니다. 종류가 빠지면 `every_kind_of_phrase_is_in_the_list`가 실패합니다.
-fn every_phrase() -> Vec<Phrase> {
-    let mut all = vec![
-        Phrase::Connecting {
-            room: Some("123".to_string()),
-        },
+/// 문구의 종류마다 그 종류의 값을 하나 이상 적은 표입니다. 왼쪽이 종류를 고르는 패턴이고 오른쪽이 그 종류의 값들입니다.
+/// 이 표 하나에서 종류를 고르는 `kind_of`와 종류의 이름과 검사할 모든 문구(`every_phrase`)가 만들어집니다.
+/// `kind_of`의 `match`에 `_`가 없으므로 `Phrase`에 종류를 더하면 이 표에 한 줄을 더할 때까지 컴파일되지 않고,
+/// 더한 줄의 값이 곧 아래의 모든 검사가 읽는 문구가 됩니다. 한 줄에 값이 없거나 다른 종류의 값이 있으면 `every_kind_of_phrase_is_listed_with_values_of_its_own_kind`가 실패합니다.
+///
+/// 사람이 입력하는 값(방 코드, 서버 주소, 오류의 설명)은 영문자가 없는 값으로 넣어서, 한국어의 결과에 남은 영문자가 문구의 것인지 값의 것인지 구분할 수 있게 합니다.
+/// 한 문구 안의 숫자는 서로 다른 값으로 넣어서, 두 값의 자리가 바뀌면 글자가 달라지게 합니다.
+macro_rules! phrases {
+    ($($kind:pat => $values:expr),+ $(,)?) => {
+        /// 표의 줄마다의 이름입니다. 줄의 번호가 종류의 번호입니다.
+        const KIND_NAMES: &[&str] = &[$(stringify!($kind)),+];
+
+        /// 문구의 종류가 표의 몇 번째 줄인지입니다.
+        fn kind_of(phrase: &Phrase) -> usize {
+            match phrase {
+                $($kind => KIND_NAMES.iter().position(|name| *name == stringify!($kind)).unwrap_or(usize::MAX)),+
+            }
+        }
+
+        /// 표의 줄마다 그 줄의 값들입니다.
+        fn values_by_kind() -> Vec<Vec<Phrase>> {
+            vec![$($values.into_iter().collect()),+]
+        }
+    };
+}
+
+phrases! {
+    Phrase::Connecting { .. } => [
+        Phrase::Connecting { room: Some("123".to_string()) },
         Phrase::Connecting { room: None },
-        Phrase::Joining {
-            room: Some("123".to_string()),
-        },
+    ],
+    Phrase::Joining { .. } => [
+        Phrase::Joining { room: Some("123".to_string()) },
         Phrase::Joining { room: None },
-        Phrase::Connected,
-        Phrase::WaitingForSnapshot,
-        Phrase::NameLabel,
-        Phrase::RoomLabel,
-        Phrase::LanguageLabel,
-        Phrase::RoomBlankHint,
-        Phrase::EnterCreate,
-        Phrase::EnterJoin,
-        Phrase::FormKeys,
-        Phrase::ClipboardUnreadable,
-        Phrase::Room("123".to_string()),
-        Phrase::Expedition(2),
-        Phrase::Stash(7),
-        Phrase::Carry {
-            carried: 3,
-            capacity: 10,
-        },
-        Phrase::CarryFull {
-            carried: 10,
-            capacity: 12,
-        },
-        Phrase::DayOf {
-            day: 1,
-            day_count: 3,
-        },
-        Phrase::NightOf {
-            day: 1,
-            day_count: 3,
-        },
-        Phrase::Dawn,
-        Phrase::Camp,
-        Phrase::NightIn(73),
-        Phrase::WaveIn {
-            wave: 1,
-            wave_count: 3,
-            secs: 4,
-        },
-        Phrase::Wave {
-            wave: 2,
-            wave_count: 3,
-        },
-        Phrase::BossIn(5),
-        Phrase::Boss,
-        Phrase::DayIn {
-            day: 2,
-            day_count: 3,
-            secs: 1,
-        },
-        Phrase::DropWeapon,
-        Phrase::Haste,
-        Phrase::Swift,
-        Phrase::You {
-            hp: 72,
-            max_hp: 100,
-        },
-        Phrase::YouDowned,
-        Phrase::YouDead,
-        Phrase::Stamina,
-        Phrase::Wagon {
-            hp: 400,
-            max_hp: 500,
-        },
-        Phrase::BossHp {
-            hp: 9000,
-            max_hp: 12000,
-        },
-        Phrase::AllyHp {
-            id: 2,
-            hp: 40,
-            max_hp: 100,
-        },
-        Phrase::AllyReviving { id: 2, percent: 40 },
-        Phrase::AllyDowned { id: 3, secs: 23 },
-        Phrase::AllyDead { id: 4 },
-        Phrase::Reviving { target: 2 },
-        Phrase::RepairingWagon {
-            hp: 300,
-            max_hp: 500,
-        },
-        Phrase::RepairingTower {
-            hp: 250,
-            max_hp: 300,
-        },
-        Phrase::Gathering {
-            amount: 9,
-            total: 15,
-        },
-        Phrase::BuildingTower,
-        Phrase::OpeningChest,
-        Phrase::BeingRevived,
-        Phrase::OpenChest,
-        Phrase::CannotRepairStash,
-        Phrase::DownedBeingRevived { secs: 23 },
-        Phrase::DownedBleeding { secs: 23 },
-        Phrase::BossComing { secs: 5 },
-        Phrase::PlayerNumber(3),
-        Phrase::YouMark,
-        Phrase::Away,
-        Phrase::Ready,
-        Phrase::ReadyHint { ready: false },
-        Phrase::ReadyHint { ready: true },
-        Phrase::StartingIn(3),
-        Phrase::ExpeditionSuccess,
-        Phrase::ExpeditionFailed,
-        Phrase::Summary {
-            day: 2,
-            day_count: 3,
-            elapsed_secs: 872,
-            tower_kills: 41,
-        },
-        Phrase::WaitingForOthers {
-            done: 1,
-            required: 2,
-        },
-        Phrase::BackToCamp {
-            done: 1,
-            required: 2,
-        },
-        Phrase::BackToCampIn(60),
-        Phrase::LeaveTitle,
-        Phrase::LeaveKeys,
-        Phrase::WagonAt(23),
-        Phrase::BossAt(17),
-    ];
-    for kind in [InviteKind::Link, InviteKind::Code] {
-        all.push(Phrase::RoomCopy {
-            room: "123".to_string(),
-            kind,
-        });
-        all.push(Phrase::RoomCopied {
-            room: "123".to_string(),
-            kind,
-        });
-    }
-    for column in [
-        RecordColumn::Name,
-        RecordColumn::Kills,
-        RecordColumn::Revives,
-        RecordColumn::Downs,
-        RecordColumn::Deposited,
-    ] {
-        all.push(Phrase::RecordHead(column));
-    }
-    for kind in WEAPONS {
-        all.push(Phrase::WeaponName(kind));
-        all.push(Phrase::TakeWeapon(kind));
-        all.push(Phrase::Weapons {
-            held: kind,
-            spare: None,
-        });
-        all.push(Phrase::Weapons {
-            held: kind,
-            spare: Some(WireWeaponKind::Sword),
-        });
-    }
-    for kind in STRUCTURES {
-        all.push(Phrase::Build {
-            kind,
-            cost: Some(15),
-        });
-        all.push(Phrase::Build { kind, cost: None });
-    }
-    for why in REFUSALS {
-        all.push(Phrase::CannotBuild(why));
-    }
-    for why in [
-        RejectReason::RoomFull { capacity: 4 },
-        RejectReason::BadRoomCode,
-        RejectReason::BadName,
-        RejectReason::ServerFull,
-        RejectReason::VersionMismatch { server: 9 },
-    ] {
-        all.push(Phrase::Reject(why));
-        all.push(Phrase::Problem(Problem::Rejected(why)));
-    }
-    for err in [
+    ],
+    Phrase::Connected => [Phrase::Connected],
+    Phrase::WaitingForSnapshot => [Phrase::WaitingForSnapshot],
+    Phrase::Problem(_) => problems(),
+    Phrase::Reject(_) => REJECTIONS.map(Phrase::Reject),
+    Phrase::NameLabel => [Phrase::NameLabel],
+    Phrase::RoomLabel => [Phrase::RoomLabel],
+    Phrase::LanguageLabel => [Phrase::LanguageLabel],
+    Phrase::RoomBlankHint => [Phrase::RoomBlankHint],
+    Phrase::EnterCreate => [Phrase::EnterCreate],
+    Phrase::EnterJoin => [Phrase::EnterJoin],
+    Phrase::FormKeys => [Phrase::FormKeys],
+    Phrase::NameProblem(_) => [
         NameError::Empty,
         NameError::TooLong { max: 12 },
         NameError::BadChar('!'),
-    ] {
-        all.push(Phrase::NameProblem(err));
-    }
-    for err in [
+    ]
+    .map(Phrase::NameProblem),
+    Phrase::RoomProblem(_) => [
         RoomCodeError::Empty,
         RoomCodeError::TooLong { max: 16 },
         RoomCodeError::BadChar('!'),
-    ] {
-        all.push(Phrase::RoomProblem(err));
-    }
-    for err in [
+    ]
+    .map(Phrase::RoomProblem),
+    Phrase::LaunchProblem(_) => [
         LaunchError::UnknownArgument("--123".to_string()),
         LaunchError::MissingValue("--room"),
         LaunchError::BadRoomCode(RoomCodeError::BadChar('!')),
         LaunchError::BadServerUrl("123".to_string()),
         LaunchError::BadProfile("123".to_string()),
-    ] {
-        all.push(Phrase::LaunchProblem(err));
-    }
+    ]
+    .map(Phrase::LaunchProblem),
+    Phrase::ClipboardUnreadable => [Phrase::ClipboardUnreadable],
+    Phrase::Room(_) => [Phrase::Room("123".to_string())],
+    Phrase::Expedition(_) => [Phrase::Expedition(2)],
+    Phrase::Stash(_) => [Phrase::Stash(7)],
+    Phrase::Carry { .. } => [Phrase::Carry { carried: 3, capacity: 10 }],
+    Phrase::CarryFull { .. } => [Phrase::CarryFull { carried: 10, capacity: 12 }],
+    Phrase::DayOf { .. } => [Phrase::DayOf { day: 1, day_count: 3 }],
+    Phrase::NightOf { .. } => [Phrase::NightOf { day: 1, day_count: 3 }],
+    Phrase::Dawn => [Phrase::Dawn],
+    Phrase::Camp => [Phrase::Camp],
+    Phrase::NightIn(_) => [Phrase::NightIn(73)],
+    Phrase::WaveIn { .. } => [Phrase::WaveIn { wave: 1, wave_count: 3, secs: 4 }],
+    Phrase::Wave { .. } => [Phrase::Wave { wave: 2, wave_count: 3 }],
+    Phrase::BossIn(_) => [Phrase::BossIn(5)],
+    Phrase::Boss => [Phrase::Boss],
+    Phrase::DayIn { .. } => [Phrase::DayIn { day: 2, day_count: 3, secs: 1 }],
+    Phrase::Haste => [Phrase::Haste],
+    Phrase::Swift => [Phrase::Swift],
+    Phrase::WeaponName(_) => WEAPONS.map(Phrase::WeaponName),
+    Phrase::EmptySlot => [Phrase::EmptySlot],
+    Phrase::You { .. } => [Phrase::You { hp: 72, max_hp: 100 }],
+    Phrase::YouDowned => [Phrase::YouDowned],
+    Phrase::YouDead => [Phrase::YouDead],
+    Phrase::Stamina => [Phrase::Stamina],
+    Phrase::Wagon { .. } => [Phrase::Wagon { hp: 400, max_hp: 500 }],
+    Phrase::BossHp { .. } => [Phrase::BossHp { hp: 9000, max_hp: 12000 }],
+    Phrase::AllyHp { .. } => [Phrase::AllyHp { id: 2, hp: 40, max_hp: 100 }],
+    Phrase::AllyReviving { .. } => [Phrase::AllyReviving { id: 2, percent: 40 }],
+    Phrase::AllyDowned { .. } => [Phrase::AllyDowned { id: 3, secs: 23 }],
+    Phrase::AllyDead { .. } => [Phrase::AllyDead { id: 4 }],
+    Phrase::Reviving { .. } => [Phrase::Reviving { target: 2 }],
+    Phrase::RepairingWagon { .. } => [Phrase::RepairingWagon { hp: 300, max_hp: 500 }],
+    Phrase::RepairingTower { .. } => [Phrase::RepairingTower { hp: 250, max_hp: 300 }],
+    Phrase::Gathering { .. } => [Phrase::Gathering { amount: 9, total: 15 }],
+    Phrase::BuildingTower => [Phrase::BuildingTower],
+    Phrase::OpeningChest => [Phrase::OpeningChest],
+    Phrase::BeingRevived => [Phrase::BeingRevived],
+    Phrase::Prompt(_) => prompts(),
+    Phrase::CannotBuild(_) => REFUSALS.map(Phrase::CannotBuild),
+    Phrase::CannotRepairStash => [Phrase::CannotRepairStash],
+    Phrase::DownedBeingRevived { .. } => [Phrase::DownedBeingRevived { secs: 23 }],
+    Phrase::DownedBleeding { .. } => [Phrase::DownedBleeding { secs: 23 }],
+    Phrase::BossComing { .. } => [Phrase::BossComing { secs: 5 }],
+    Phrase::LeftClick => [Phrase::LeftClick],
+    Phrase::ControlName(_) => NamedControl::ALL.map(Phrase::ControlName),
+    Phrase::HelpWhat(_) => Control::ALL.map(Phrase::HelpWhat),
+    Phrase::BuildLabel { .. } => STRUCTURES.into_iter().flat_map(|kind| {
+        [
+            Phrase::BuildLabel { kind, cost: Some(15) },
+            Phrase::BuildLabel { kind, cost: None },
+        ]
+    }),
+    Phrase::ReadyLabel { .. } => [
+        Phrase::ReadyLabel { ready: false },
+        Phrase::ReadyLabel { ready: true },
+    ],
+    Phrase::Goal(_) => [Goal::Camp, Goal::Day, Goal::Night, Goal::Boss].map(Phrase::Goal),
+    Phrase::RoomCopy { .. } => [InviteKind::Link, InviteKind::Code]
+        .map(|kind| Phrase::RoomCopy { room: "123".to_string(), kind }),
+    Phrase::RoomCopied { .. } => [InviteKind::Link, InviteKind::Code]
+        .map(|kind| Phrase::RoomCopied { room: "123".to_string(), kind }),
+    Phrase::PlayerNumber(_) => [Phrase::PlayerNumber(3)],
+    Phrase::YouMark => [Phrase::YouMark],
+    Phrase::Away => [Phrase::Away],
+    Phrase::Ready => [Phrase::Ready],
+    Phrase::StartingIn(_) => [Phrase::StartingIn(3)],
+    Phrase::ExpeditionSuccess => [Phrase::ExpeditionSuccess],
+    Phrase::ExpeditionFailed => [Phrase::ExpeditionFailed],
+    Phrase::Summary { .. } => [Phrase::Summary {
+        day: 2,
+        day_count: 3,
+        elapsed_secs: 872,
+        tower_kills: 41,
+    }],
+    Phrase::RecordHead(_) => [
+        RecordColumn::Name,
+        RecordColumn::Kills,
+        RecordColumn::Revives,
+        RecordColumn::Downs,
+        RecordColumn::Deposited,
+    ]
+    .map(Phrase::RecordHead),
+    Phrase::WaitingForOthers { .. } => [Phrase::WaitingForOthers { done: 1, required: 2 }],
+    Phrase::BackToCamp { .. } => [Phrase::BackToCamp { done: 1, required: 2 }],
+    Phrase::BackToCampIn(_) => [Phrase::BackToCampIn(60)],
+    Phrase::LeaveTitle => [Phrase::LeaveTitle],
+    Phrase::LeaveKeys => [Phrase::LeaveKeys],
+    Phrase::WagonAt(_) => [Phrase::WagonAt(23)],
+    Phrase::BossAt(_) => [Phrase::BossAt(17)],
+}
+
+const REJECTIONS: [RejectReason; 5] = [
+    RejectReason::RoomFull { capacity: 4 },
+    RejectReason::BadRoomCode,
+    RejectReason::BadName,
+    RejectReason::ServerFull,
+    RejectReason::VersionMismatch { server: 9 },
+];
+
+/// 끝난 접속의 상태와 이유마다 하나씩입니다.
+fn problems() -> Vec<Phrase> {
+    let mut all: Vec<Phrase> = REJECTIONS
+        .into_iter()
+        .map(|why| Phrase::Problem(Problem::Rejected(why)))
+        .collect();
     for why in [
         Disconnect::Closed,
         Disconnect::TooLarge {
@@ -261,17 +223,41 @@ fn every_phrase() -> Vec<Phrase> {
             reason,
         }));
     }
-    all.push(Phrase::Problem(Problem::Failed {
-        detail: "123".to_string(),
-    }));
+    for fault in [
+        WelcomeFault::OverLimit("123".to_string()),
+        WelcomeFault::BadRoomCode(RoomCodeError::BadChar('!')),
+    ] {
+        all.push(Phrase::Problem(Problem::Failed { fault }));
+    }
     all.push(Phrase::Problem(Problem::TakenOver));
     all
 }
 
+/// F가 시작하는 일마다 하나씩이고, 줍기는 무기마다 하나씩입니다.
+fn prompts() -> Vec<Phrase> {
+    let mut all: Vec<Phrase> = [
+        WirePrompt::Revive,
+        WirePrompt::RepairTower,
+        WirePrompt::RepairWagon,
+        WirePrompt::Gather,
+        WirePrompt::OpenChest,
+    ]
+    .into_iter()
+    .map(Phrase::Prompt)
+    .collect();
+    all.extend(WEAPONS.map(|kind| Phrase::Prompt(WirePrompt::TakeWeapon(kind))));
+    all
+}
+
+/// 검사할 모든 문구입니다. 표(`phrases!`)의 모든 줄의 값을 이어 붙인 것입니다.
+fn every_phrase() -> Vec<Phrase> {
+    values_by_kind().into_iter().flatten().collect()
+}
+
 /// 키의 이름이나 실행 인자의 이름이어서 한국어의 문구에도 그대로 쓰는 영문자의 낱말입니다.
-const KEYS_AND_FLAGS: [&str; 17] = [
-    "Enter", "Esc", "Tab", "Ctrl", "Cmd", "V", "C", "R", "Q", "F", "G", "P", "ws", "wss", "a", "z",
-    "room",
+const KEYS_AND_FLAGS: [&str; 23] = [
+    "Enter", "Esc", "Tab", "Ctrl", "Cmd", "V", "C", "R", "Q", "F", "G", "P", "H", "L", "B", "E",
+    "WASD", "Shift", "ws", "wss", "a", "z", "room",
 ];
 
 /// 문구에 들어 있는 영문자의 낱말입니다. 키의 이름과 실행 인자의 이름은 뺍니다.
@@ -281,109 +267,25 @@ fn english_words(text: &str) -> Vec<&str> {
         .collect()
 }
 
-/// 문구의 종류마다 하나씩 다른 번호입니다. `match`에 `_`가 없으므로 `Phrase`에 종류를 더하면 여기서 컴파일되지 않고,
-/// 번호를 붙이면서 `KINDS_OF_PHRASE`와 `every_phrase`도 고치게 됩니다.
-fn kind_of(phrase: &Phrase) -> usize {
-    match phrase {
-        Phrase::Connecting { .. } => 0,
-        Phrase::Joining { .. } => 1,
-        Phrase::Connected => 2,
-        Phrase::WaitingForSnapshot => 3,
-        Phrase::Problem(_) => 4,
-        Phrase::Reject(_) => 5,
-        Phrase::NameLabel => 6,
-        Phrase::RoomLabel => 7,
-        Phrase::LanguageLabel => 8,
-        Phrase::RoomBlankHint => 9,
-        Phrase::EnterCreate => 10,
-        Phrase::EnterJoin => 11,
-        Phrase::FormKeys => 12,
-        Phrase::NameProblem(_) => 13,
-        Phrase::RoomProblem(_) => 14,
-        Phrase::LaunchProblem(_) => 15,
-        Phrase::ClipboardUnreadable => 16,
-        Phrase::Room(_) => 17,
-        Phrase::Expedition(_) => 18,
-        Phrase::Stash(_) => 19,
-        Phrase::Carry { .. } => 20,
-        Phrase::CarryFull { .. } => 21,
-        Phrase::DayOf { .. } => 22,
-        Phrase::NightOf { .. } => 23,
-        Phrase::Dawn => 24,
-        Phrase::Camp => 25,
-        Phrase::NightIn(_) => 26,
-        Phrase::WaveIn { .. } => 27,
-        Phrase::Wave { .. } => 28,
-        Phrase::BossIn(_) => 29,
-        Phrase::Boss => 30,
-        Phrase::DayIn { .. } => 31,
-        Phrase::Weapons { .. } => 32,
-        Phrase::DropWeapon => 33,
-        Phrase::Haste => 34,
-        Phrase::Swift => 35,
-        Phrase::Build { .. } => 36,
-        Phrase::WeaponName(_) => 37,
-        Phrase::You { .. } => 38,
-        Phrase::YouDowned => 39,
-        Phrase::YouDead => 40,
-        Phrase::Stamina => 41,
-        Phrase::Wagon { .. } => 42,
-        Phrase::BossHp { .. } => 43,
-        Phrase::AllyHp { .. } => 44,
-        Phrase::AllyReviving { .. } => 45,
-        Phrase::AllyDowned { .. } => 46,
-        Phrase::AllyDead { .. } => 47,
-        Phrase::Reviving { .. } => 48,
-        Phrase::RepairingWagon { .. } => 49,
-        Phrase::RepairingTower { .. } => 50,
-        Phrase::Gathering { .. } => 51,
-        Phrase::BuildingTower => 52,
-        Phrase::OpeningChest => 53,
-        Phrase::BeingRevived => 54,
-        Phrase::OpenChest => 55,
-        Phrase::TakeWeapon(_) => 56,
-        Phrase::CannotBuild(_) => 57,
-        Phrase::CannotRepairStash => 58,
-        Phrase::DownedBeingRevived { .. } => 59,
-        Phrase::DownedBleeding { .. } => 60,
-        Phrase::BossComing { .. } => 61,
-        Phrase::RoomCopy { .. } => 62,
-        Phrase::RoomCopied { .. } => 63,
-        Phrase::PlayerNumber(_) => 64,
-        Phrase::YouMark => 65,
-        Phrase::Away => 66,
-        Phrase::Ready => 67,
-        Phrase::ReadyHint { .. } => 68,
-        Phrase::StartingIn(_) => 69,
-        Phrase::ExpeditionSuccess => 70,
-        Phrase::ExpeditionFailed => 71,
-        Phrase::Summary { .. } => 72,
-        Phrase::RecordHead(_) => 73,
-        Phrase::WaitingForOthers { .. } => 74,
-        Phrase::BackToCamp { .. } => 75,
-        Phrase::BackToCampIn(_) => 76,
-        Phrase::LeaveTitle => 77,
-        Phrase::LeaveKeys => 78,
-        Phrase::WagonAt(_) => 79,
-        Phrase::BossAt(_) => 80,
-    }
-}
-
-/// `kind_of`가 붙이는 번호의 수입니다.
-const KINDS_OF_PHRASE: usize = 81;
-
 #[test]
-fn every_kind_of_phrase_is_in_the_list() {
-    let listed: std::collections::BTreeSet<usize> = every_phrase().iter().map(kind_of).collect();
-    let missing: Vec<usize> = (0..KINDS_OF_PHRASE)
-        .filter(|kind| !listed.contains(kind))
-        .collect();
-    assert_eq!(
-        missing,
-        Vec::<usize>::new(),
-        "these kinds have no phrase in `every_phrase`, so the tests below never say them"
-    );
-    assert_eq!(listed.len(), KINDS_OF_PHRASE, "a number is used twice");
+fn every_kind_of_phrase_is_listed_with_values_of_its_own_kind() {
+    let by_kind = values_by_kind();
+    assert_eq!(by_kind.len(), KIND_NAMES.len());
+    for (index, values) in by_kind.iter().enumerate() {
+        assert!(
+            !values.is_empty(),
+            "the line for {} has no value, so the tests below never say it",
+            KIND_NAMES[index]
+        );
+        for value in values {
+            assert_eq!(
+                kind_of(value),
+                index,
+                "{value:?} is listed on the line for {}",
+                KIND_NAMES[index]
+            );
+        }
+    }
 }
 
 /// 글에 든 숫자를 나온 차례대로 돌려줍니다. 이어진 숫자는 하나입니다.
@@ -430,6 +332,37 @@ fn the_korean_text_has_hangul_and_no_english_word_besides_key_names() {
     }
 }
 
+/// 글쇠에 적힌 이름입니다. 어느 문구든 이 이름을 글쇠에 적힌 대로 씁니다.
+const KEY_NAMES: [&str; 6] = ["Enter", "Esc", "Tab", "Ctrl", "Cmd", "Shift"];
+
+#[test]
+fn every_phrase_in_both_languages_spells_a_key_name_the_way_the_keycap_does() {
+    for lang in Lang::ALL {
+        for phrase in every_phrase() {
+            let text = lang.say(&phrase);
+            let words = text
+                .split(|c: char| !c.is_ascii_alphabetic())
+                .filter(|word| !word.is_empty());
+            for word in words {
+                if let Some(name) = KEY_NAMES
+                    .iter()
+                    .find(|name| name.eq_ignore_ascii_case(word))
+                {
+                    assert_eq!(word, *name, "{lang:?} {phrase:?}: {text}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_form_keys_name_the_arrow_keys_with_the_same_symbols_in_both_languages() {
+    for lang in Lang::ALL {
+        let text = lang.say(&Phrase::FormKeys);
+        assert!(text.contains("← / →"), "{lang:?}: {text}");
+    }
+}
+
 #[test]
 fn the_english_text_has_no_hangul() {
     for phrase in every_phrase() {
@@ -451,7 +384,7 @@ fn the_names_of_what_the_player_holds_and_builds_are_different_for_every_kind_in
         assert_eq!(weapons.len(), WEAPONS.len(), "{lang:?}");
         let structures: std::collections::BTreeSet<String> = STRUCTURES
             .into_iter()
-            .map(|kind| lang.say(&Phrase::Build { kind, cost: None }))
+            .map(|kind| lang.say(&Phrase::BuildLabel { kind, cost: None }))
             .collect();
         assert_eq!(structures.len(), STRUCTURES.len(), "{lang:?}");
         let refusals: std::collections::BTreeSet<String> = REFUSALS
@@ -505,7 +438,8 @@ fn korean_names_for_the_screen_use_the_words_of_the_game() {
         }),
         "마차  500 / 500"
     );
-    assert_eq!(say(Phrase::ReadyHint { ready: false }), "R  준비");
+    assert_eq!(say(Phrase::ReadyLabel { ready: false }), "준비");
+    assert_eq!(say(Phrase::ReadyLabel { ready: true }), "준비 취소");
     assert_eq!(say(Phrase::Ready), "준비 완료");
 }
 
@@ -595,27 +529,32 @@ fn every_tower_kind_has_its_own_name_on_the_screen() {
     let names = |lang: Lang| -> Vec<String> {
         STRUCTURES
             .into_iter()
-            .map(|kind| lang.say(&Phrase::Build { kind, cost: None }))
+            .map(|kind| {
+                lang.say(&Phrase::BuildLabel {
+                    kind,
+                    cost: Some(15),
+                })
+            })
             .collect()
     };
     assert_eq!(
         names(Lang::En),
         [
-            "BUILD  WATCHTOWER",
-            "BUILD  SLOW TOWER",
-            "BUILD  STUN TOWER",
-            "BUILD  HASTE TOWER",
-            "BUILD  SWIFT TOWER"
+            "WATCHTOWER 15 [E]",
+            "SLOW TOWER 15 [E]",
+            "STUN TOWER 15 [E]",
+            "HASTE TOWER 15 [E]",
+            "SWIFT TOWER 15 [E]"
         ]
     );
     assert_eq!(
         names(Lang::Ko),
         [
-            "건설  감시탑",
-            "건설  감속탑",
-            "건설  기절탑",
-            "건설  공속탑",
-            "건설  이속탑"
+            "감시탑 15 [E]",
+            "감속탑 15 [E]",
+            "기절탑 15 [E]",
+            "공속탑 15 [E]",
+            "이속탑 15 [E]"
         ]
     );
 }
