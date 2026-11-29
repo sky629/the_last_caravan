@@ -71,7 +71,7 @@ impl Monster {
     }
 
     /// 이동 속도, 공격 피해량, 쿨다운을 읽는 유일한 곳입니다. 감속은 스스로 걷는 속도에만 곱하고, 공격의 쿨다운은 바꾸지 않습니다.
-    /// 스턴은 속도가 아니라 행동을 막으므로 `plan`이 따로 봅니다.
+    /// 기절은 속도가 아니라 행동을 막으므로 `plan`이 따로 봅니다.
     pub(crate) fn stats(&self, t: &Tuning) -> UnitStats {
         let kind = t.monsters.get(self.kind);
         UnitStats {
@@ -346,8 +346,8 @@ fn plan(
     let t = ctx.t;
     let monster = &world.monsters[index];
     let kind = t.monsters.get(monster.kind);
-    // 스턴에 걸린 몬스터는 스스로 걷지도 공격하지도 않지만, 겹친 몬스터에게서 밀려나는 것은 그대로입니다.
-    // 공격의 쿨다운은 `monsters_act`가 계속 줄이므로, 스턴이 풀린 뒤에 밀린 공격이 한꺼번에 나오지 않고 공격 한 번이 바로 나갈 뿐입니다.
+    // 기절에 걸린 몬스터는 스스로 걷지도 공격하지도 않지만, 겹친 몬스터에게서 밀려나는 것은 그대로입니다.
+    // 공격의 쿨다운은 `monsters_act`가 계속 줄이므로, 기절이 풀린 뒤에 밀린 공격이 한꺼번에 나오지 않고 공격 한 번이 바로 나갈 뿐입니다.
     if monster.effects.is_stunned() {
         return Action {
             hit: None,

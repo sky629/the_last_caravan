@@ -588,7 +588,7 @@ fn building_in_the_camp_shows_the_camp_as_the_reason_on_the_wire() {
 
 #[test]
 fn a_tower_carries_its_kind_and_the_welcome_carries_its_max_hp_range_and_cost() {
-    // 보관함에 스턴 포탑(20)을 지을 자원이 있고, 플레이어가 E를 두 번 누른 뒤 B로 짓기 시작합니다.
+    // 보관함에 기절 포탑(20)을 지을 자원이 있고, 플레이어가 E를 두 번 누른 뒤 B로 짓기 시작합니다.
     let mut sim = sim_with(|t| t.wagon.start_stash = 30);
     let builder = sim.add_player().unwrap();
     let press_e = PlayerInputs::from([(

@@ -1,4 +1,4 @@
-//! 몬스터에게 걸리는 효과(감속, 출혈, 스턴)를 확인합니다. 효과의 시간은 `MonsterEffects`의 질문(`is_slowed`, `is_bleeding`, `is_stunned`)과
+//! 몬스터에게 걸리는 효과(감속, 출혈, 기절)를 확인합니다. 효과의 시간은 `MonsterEffects`의 질문(`is_slowed`, `is_bleeding`, `is_stunned`)과
 //! 몬스터의 위치와 HP로 읽고, 남은 Tick을 직접 읽지 않습니다.
 
 use super::support::{Scenario, camp_of, close, watchtower_shot};
@@ -215,7 +215,7 @@ fn a_stunned_monster_neither_walks_nor_attacks_but_its_cooldown_runs() {
 
     assert_eq!(stunned_for, s.ticks(0.8));
     assert_eq!(s.player(player).hp(), hp, "no attack while stunned");
-    // 쿨다운이 스턴 동안에도 흘렀으므로, 다음 공격은 스턴이 풀린 때에서 쿨다운을 새로 세는 것이 아니라 첫 공격에서 쿨다운이 지난 Tick에 나갑니다.
+    // 쿨다운이 기절 동안에도 흘렀으므로, 다음 공격은 기절이 풀린 때에서 쿨다운을 새로 세는 것이 아니라 첫 공격에서 쿨다운이 지난 Tick에 나갑니다.
     s.run_until(40, |sim| {
         sim.monsters().next().unwrap().last_attack_tick != Some(first_attack)
     });
@@ -467,7 +467,7 @@ fn the_camp_scarecrow_shows_effects_but_loses_no_hp_and_reports_no_bleed_numbers
     );
 }
 
-/// 무기 하나로 몬스터를 한 번 맞히고, 걸린 효과를 (감속, 출혈, 스턴)의 순서로 돌려줍니다. 탄환은 몬스터에 닿을 때까지 진행합니다.
+/// 무기 하나로 몬스터를 한 번 맞히고, 걸린 효과를 (감속, 출혈, 기절)의 순서로 돌려줍니다. 탄환은 몬스터에 닿을 때까지 진행합니다.
 fn effects_after_one_hit_with(weapon: WeaponKind) -> (bool, bool, bool) {
     let mut s = standing_still();
     let attacker = armed(&mut s, 5.0, 10.0, weapon);
@@ -561,11 +561,11 @@ fn two_smiths_who_take_turns_cannot_keep_a_monster_stunned_past_the_first_stun()
         effects_of(&s, monster).is_stunned(),
         "the second blow changed nothing"
     );
-    // 첫 스턴은 0.8초에 끝납니다. 두 번째 공격이 나간 Tick은 이미 0.5초가 지난 뒤입니다.
+    // 첫 기절은 0.8초에 끝납니다. 두 번째 공격이 나간 Tick은 이미 0.5초가 지난 뒤입니다.
     let rest = ticks_while(&mut s, |s| effects_of(s, monster).is_stunned());
     assert_eq!(rest + s.ticks(0.5) + 1, s.ticks(0.8));
 
-    // 스턴이 끝난 뒤 2초 동안은 스턴이 다시 걸리지 않습니다.
+    // 기절이 끝난 뒤 2초 동안은 기절이 다시 걸리지 않습니다.
     s.run_ticks(s.ticks(1.0));
     strike_once(&mut s, first);
     assert!(!effects_of(&s, monster).is_stunned(), "immune");

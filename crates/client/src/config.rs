@@ -108,7 +108,7 @@ pub const GROUND_A: Color = Color::srgb(0.20, 0.27, 0.18);
 pub const GROUND_B: Color = Color::srgb(0.23, 0.31, 0.21);
 pub const OBSTACLE: Color = Color::srgb(0.58, 0.58, 0.62);
 pub const WAGON: Color = Color::srgb(0.68, 0.44, 0.22);
-/// 포탑의 색입니다. 종류마다 다르고, 짓는 중인 포탑도 종류의 색을 씁니다. 감속 포탑과 스턴 포탑은 그 포탑이 몬스터에게 거는 효과의 색(`EFFECT_SLOW`, `EFFECT_STUN`)과 같은 계열입니다.
+/// 포탑의 색입니다. 종류마다 다르고, 짓는 중인 포탑도 종류의 색을 씁니다. 감속 포탑과 기절 포탑은 그 포탑이 몬스터에게 거는 효과의 색(`EFFECT_SLOW`, `EFFECT_STUN`)과 같은 계열입니다.
 /// 같은 상자 모양으로 그리는 장애물, 마차, 채집 지점, 무기 상자와도 색으로 구분됩니다(테스트가 확인합니다).
 pub const WATCHTOWER: Color = Color::srgb(0.38, 0.58, 0.90);
 pub const SLOW_TOWER: Color = Color::srgb(0.50, 0.88, 1.00);
@@ -164,7 +164,7 @@ pub const BOSS_TARGET: Color = Color::srgb(1.00, 0.25, 0.25);
 /// 보스가 노리는 플레이어의 발에서 위로 표시를 띄우는 높이(픽셀)와 표시의 크기입니다. 표시의 끝이 이름 위에 있어야 이름과 겹치지 않습니다.
 pub const BOSS_TARGET_LIFT_PX: f32 = 72.0;
 pub const BOSS_TARGET_SIZE_PX: f32 = 13.0;
-/// 몬스터와 허수아비의 몸통이 효과에 걸렸을 때의 색입니다. 여러 효과가 함께 걸리면 스턴, 감속, 출혈의 순서로 앞선 하나만 보입니다.
+/// 몬스터와 허수아비의 몸통이 효과에 걸렸을 때의 색입니다. 여러 효과가 함께 걸리면 기절, 감속, 출혈의 순서로 앞선 하나만 보입니다.
 /// 몬스터(빨강), 허수아비(밀짚), 내 캐릭터(노랑), 동료(파랑), 다른 편 플레이어(연보라)와 어느 쪽과도 구분됩니다.
 pub const EFFECT_STUN: Color = Color::srgb(0.97, 0.97, 1.00);
 pub const EFFECT_SLOW: Color = Color::srgb(0.45, 0.88, 0.98);

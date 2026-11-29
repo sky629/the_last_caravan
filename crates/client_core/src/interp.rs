@@ -115,7 +115,7 @@ pub enum ShownEffect {
 }
 
 impl MonsterView {
-    /// 몸통 색으로 보일 효과입니다. 행동을 가장 크게 바꾸는 효과가 먼저여서 스턴, 감속, 출혈의 순서로 앞선 하나입니다.
+    /// 몸통 색으로 보일 효과입니다. 행동을 가장 크게 바꾸는 효과가 먼저여서 기절, 감속, 출혈의 순서로 앞선 하나입니다.
     pub fn shown_effect(&self) -> Option<ShownEffect> {
         let effects = self.effects;
         if effects.stunned {
