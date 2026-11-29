@@ -179,7 +179,7 @@ fn help_what(control: Control) -> &'static str {
         Control::Confirm => "야영지로 돌아가기 (결과 화면)",
         Control::Invite => "초대 복사 (야영지)",
         Control::Language => "언어 바꾸기",
-        Control::Help => "이 창 열기와 닫기",
+        Control::Help => "이 창을 열고 닫기",
         Control::Leave => "방 나가기",
     }
 }

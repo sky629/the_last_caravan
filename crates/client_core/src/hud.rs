@@ -1241,7 +1241,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("no row for {keys}: {:?}", panel.rows))
         };
         assert_eq!(row("L").what, "언어 바꾸기");
-        assert_eq!(row("H").what, "이 창 열기와 닫기");
+        assert_eq!(row("H").what, "이 창을 열고 닫기");
         assert_eq!(row("좌클릭").what, "공격 (마우스로 조준)");
         assert_eq!(row("Esc").what, "방 나가기");
 
