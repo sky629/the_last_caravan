@@ -14,9 +14,9 @@
 
 use caravan_protocol::{RoomCode, SeatToken, Snapshot, Welcome};
 use caravan_rules::{
-    AimDir, CannotBuild, Finale, Interaction, Loadout, MonsterKind, Move, MoveDir, NightPlan, Pack,
-    Phase, PlayerId, PlayerInput, PlayerInputs, Seed, Sim, Stage, Start, Tile, Tuning, Vec2, Wave,
-    WeaponKind,
+    AimDir, CannotBuild, Finale, Interaction, Life, Loadout, MonsterKind, Move, MoveDir, NightPlan,
+    Pack, Phase, PlayerId, PlayerInput, PlayerInputs, Seed, Sim, Stage, Start, Tile, Tuning, Vec2,
+    Wave, WeaponKind,
 };
 
 use super::{CellState, ControlBar};
@@ -92,7 +92,17 @@ impl Key {
     fn effect(self, sim: &Sim, me: PlayerId) -> String {
         let player = sim.player(me).expect("the player is in the room");
         match self {
-            Key::Move | Key::Sprint => format!("{:?}", player.pos),
+            Key::Move => format!("{:?}", player.pos),
+            Key::Sprint => format!(
+                "{:?}",
+                matches!(
+                    player.life,
+                    Life::Alive {
+                        sprinting: true,
+                        ..
+                    }
+                )
+            ),
             Key::Attack => format!("{:?}", player.last_attack),
             Key::Swap => format!("{:?}", player.loadout),
             Key::Act => format!(
@@ -336,6 +346,19 @@ fn camp_beside_the_bow_rack() -> Scene {
     })
 }
 
+/// 진열대의 검 곁에 서 있습니다. 이미 검을 들고 있으므로 진열대에서 집을 것이 없습니다.
+fn camp_beside_the_rack_of_the_weapon_i_hold() -> Scene {
+    camp(|tuning| {
+        let (_, rack) = tuning
+            .map
+            .camp
+            .racks()
+            .find(|(kind, _)| *kind == WeaponKind::Sword)
+            .expect("the camp has a sword rack");
+        tuning.map.player_spawns = vec![rack];
+    })
+}
+
 fn camp_ready() -> Scene {
     camp_with_two_weapons().tapping(press(|input| input.toggle_ready = true))
 }
@@ -346,6 +369,10 @@ fn in_the_camp_the_bar_is_lit_where_the_server_listens() {
         ("camp, one sword", camp_with_a_sword),
         ("camp, two weapons", camp_with_two_weapons),
         ("camp, beside a rack", camp_beside_the_bow_rack),
+        (
+            "camp, beside the rack of my own weapon",
+            camp_beside_the_rack_of_the_weapon_i_hold,
+        ),
         ("camp, ready", camp_ready),
     ]);
 }
@@ -448,13 +475,28 @@ fn holding_f() -> PlayerInput {
     press(|input| input.interact = true)
 }
 
-/// 채집 지점의 서쪽 곁에서 F를 누르고 있습니다.
+/// 채집 지점의 동쪽 곁에서 F를 누르고 있습니다. 동쪽으로 걸을 길이 열려 있습니다.
 fn gathering() -> Scene {
     expedition(|tuning| {
         two_weapons(tuning);
-        tuning.map.player_spawns = vec![Vec2::new(53.5, 41.5)];
+        tuning.map.player_spawns = vec![Vec2::new(55.5, 41.5)];
     })
     .holding(holding_f(), 3)
+}
+
+/// 채집 지점 곁에서 들 수 있는 만큼 다 들었습니다. 더 채집할 수 없으므로 F로 시작할 일이 없습니다.
+fn standing_at_a_node_with_a_full_load() -> Scene {
+    let mut scene = gathering();
+    let tuning = scene.sim.tuning();
+    let pulses = tuning.resources.carry_capacity;
+    let ticks = pulses * tuning.ticks(tuning.resources.gather_pulse_secs) + 2;
+    scene.run(holding_f(), ticks);
+    assert_eq!(
+        scene.sim.player(scene.me).map(|player| player.carried()),
+        Some(pulses),
+        "the load is full"
+    );
+    scene.holding(PlayerInput::default(), 1)
 }
 
 /// 상자의 남쪽 곁에서 F를 누르고 있습니다. 상자는 열리는 중이고 다 열리지 않았습니다.
@@ -501,6 +543,10 @@ fn reviving_my_ally() -> Scene {
 fn while_working_the_bar_is_lit_where_the_server_listens() {
     assert_agree(&[
         ("gathering", gathering),
+        (
+            "a node in reach with a full load",
+            standing_at_a_node_with_a_full_load,
+        ),
         ("opening a chest", opening_a_chest),
         ("a weapon at my feet", a_weapon_lies_at_my_feet),
         ("reviving my ally", reviving_my_ally),
@@ -533,6 +579,11 @@ fn building_with_a_rich_stash() -> Scene {
 
 fn the_stash_is_one_short_of_a_tower() -> Scene {
     expedition(|tuning| tuning.wagon.start_stash = 9)
+}
+
+/// E로 고른 감속 포탑은 비용이 15이어서 보관함의 자원 10으로는 짓지 못합니다.
+fn the_selected_tower_costs_more_than_the_stash() -> Scene {
+    expedition(|_| {}).tapping(press(|input| input.cycle_tower = true))
 }
 
 fn the_stash_pays_exactly_one_tower() -> Scene {
@@ -570,6 +621,10 @@ fn while_building_the_bar_is_lit_where_the_server_listens() {
 fn b_follows_the_stash_and_the_tower_limit_when_nothing_is_being_built() {
     assert_agree(&[
         ("the stash is one short", the_stash_is_one_short_of_a_tower),
+        (
+            "the selected tower costs more",
+            the_selected_tower_costs_more_than_the_stash,
+        ),
         ("the stash pays exactly", the_stash_pays_exactly_one_tower),
         ("the tower limit is reached", the_tower_limit_is_reached),
     ]);
