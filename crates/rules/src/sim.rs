@@ -171,6 +171,7 @@ impl Sim {
     /// 목록에 없는 플레이어는 아무것도 누르지 않은 것으로 봅니다. 단계마다 하는 일이 다릅니다.
     pub fn step(&mut self, inputs: &PlayerInputs) {
         self.tick += 1;
+        player::acknowledge_inputs(&mut self.world, inputs);
         match &self.stage {
             Stage::Camp(_) => self.practice(inputs),
             Stage::Expedition(_) => self.simulate(inputs),

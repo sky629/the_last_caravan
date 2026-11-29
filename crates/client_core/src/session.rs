@@ -128,6 +128,18 @@ impl Joined {
         }
     }
 
+    /// 스냅샷에 적힌, 서버가 내 입력을 어디까지 처리했는지를 입력을 보내는 쪽에 알립니다.
+    /// 내 플레이어가 없는 스냅샷은 내 입력을 확인하지 않습니다.
+    fn confirm_inputs(&mut self, snapshot: &Snapshot) {
+        let mine = snapshot
+            .players
+            .iter()
+            .find(|player| player.id == self.welcome.you);
+        if let Some(player) = mine {
+            self.inputs.confirm(player.last_input_seq);
+        }
+    }
+
     /// 서버가 보낸 결과를 받아들입니다. 이름이 규칙에 맞지 않거나 방의 정원보다 긴 결과는 버립니다. 이름은 화면에 그대로 그리기 때문입니다.
     fn take_report(&mut self, report: WireReport) {
         let usable = report.rows.len() <= self.welcome.capacity as usize
@@ -196,6 +208,7 @@ impl Session {
                 None
             }
             (Session::InRoom(joined), ClientEvent::Message(ServerMsg::Snapshot(snapshot))) => {
+                joined.confirm_inputs(&snapshot);
                 joined.snapshots.push(*snapshot);
                 None
             }
@@ -296,7 +309,8 @@ impl Session {
         self.joined()?.snapshots.newest()
     }
 
-    /// 프레임마다 부릅니다. 입력을 보낼 때가 되었으면 입력 메시지를 돌려줍니다.
+    /// 프레임마다 부릅니다. 입력을 보낼 때가 되었으면 입력 메시지를 돌려줍니다. 서버가 처리했다고 알려 오지 않은 입력이 한 창만큼 쌓이면
+    /// 확인이 따라올 때까지 입력을 하나씩만 보냅니다(`InputSender`).
     /// `now_secs`는 앱이 시작된 뒤 지난 시간(초)이고, `me`는 내 캐릭터가 화면에 그려진 지면 위치입니다.
     pub fn input_due(
         &mut self,
@@ -887,6 +901,58 @@ mod tests {
         assert_eq!(seq_of(session.input_due(1.000, &idle, None)), Some(1));
         assert_eq!(seq_of(session.input_due(1.020, &idle, None)), None);
         assert_eq!(seq_of(session.input_due(1.051, &idle, None)), Some(2));
+    }
+
+    /// 플레이어 `player`가 서버가 처리한 마지막 입력의 순서 번호 `seq`를 가진 스냅샷입니다.
+    fn snapshot_confirming(player: u32, seq: u32) -> ServerMsg {
+        let mut sim = Sim::new(Tuning::default(), Seed(1));
+        sim.add_player().unwrap();
+        let mut snapshot = Snapshot::from_sim(&sim);
+        snapshot.players[0].id = player;
+        snapshot.players[0].last_input_seq = seq;
+        ServerMsg::Snapshot(Box::new(snapshot))
+    }
+
+    /// 확인을 받지 못한 채로 한 창만큼 입력을 보낸 방의 상태입니다. 입력은 1.0초부터 서버 Tick 간격으로 나가고, 마지막 입력의 번호를 함께 돌려줍니다.
+    fn with_a_full_window_of_inputs() -> (Session, u32) {
+        let mut session = in_room();
+        let mut last = 0;
+        for step in 0..20 {
+            let now = 1.0 + f64::from(step) * 0.051;
+            last =
+                seq_of(session.input_due(now, &Controls::default(), None)).expect("a free window");
+        }
+        assert_eq!(
+            seq_of(session.input_due(2.1, &Controls::default(), None)),
+            None
+        );
+        (session, last)
+    }
+
+    #[test]
+    fn a_snapshot_that_confirms_my_inputs_lets_the_session_send_again() {
+        let (mut session, last) = with_a_full_window_of_inputs();
+
+        session.on_event(message(snapshot_confirming(3, last)));
+
+        assert_eq!(
+            seq_of(session.input_due(2.1, &Controls::default(), None)),
+            Some(last + 1)
+        );
+    }
+
+    #[test]
+    fn a_confirmation_of_another_player_or_none_at_all_does_not_open_the_window() {
+        let (mut session, last) = with_a_full_window_of_inputs();
+
+        session.on_event(message(snapshot_confirming(4, last)));
+        session.on_event(message(ServerMsg::Snapshot(Box::new(snapshot(9)))));
+
+        assert_eq!(
+            seq_of(session.input_due(2.1, &Controls::default(), None)),
+            None,
+            "my number is 3 and these snapshots confirm nothing of mine"
+        );
     }
 
     #[test]

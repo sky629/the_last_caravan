@@ -3,7 +3,7 @@
 //! 키보드와 마우스를 읽는 일은 Bevy 쪽이 하고, 이 파일은 읽은 값을 `InputMsg`로 바꾸는 규칙과 보내는 때를 정합니다.
 //! 입력 메시지에는 위치도 피해량도 없고 방향과 버튼뿐입니다.
 
-use caravan_protocol::{InputMsg, WireVec2};
+use caravan_protocol::{INPUT_PROBE_SECS, INPUT_WINDOW_SECS, InputMsg, WireVec2};
 use caravan_rules::Vec2;
 
 use crate::iso;
@@ -74,13 +74,24 @@ fn axis(positive: bool, negative: bool) -> f32 {
 
 /// 입력에 순서 번호를 붙이고, 서버 Tick 간격마다 하나씩 내보냅니다.
 /// 서버는 일정 시간 동안 메시지가 없는 접속을 닫으므로, 아무것도 누르지 않아도 중립 입력을 보내서 접속이 살아 있음을 알립니다.
+///
+/// 서버가 처리했다고 알려 온 순서 번호(`confirm`)보다 `INPUT_WINDOW_SECS`초 분량(Tick 수)을 넘게 앞서서 입력을 보내지 않습니다.
+/// 네트워크가 멈추면 서버의 확인이 오지 않으므로 입력이 그 분량에서 멈추고, 네트워크가 풀릴 때 한꺼번에 도착하는 입력의 수에 끝이 있습니다.
+/// 확인이 밀려서 기다리는 동안에도 `INPUT_PROBE_SECS`마다 입력을 하나씩 보냅니다. 자리에 있는 사람이 없어서 멈춘 방은 스냅샷을 보내지 않으므로
+/// 확인이 오지 않는데, 이 입력이 접속이 살아 있음을 알리고 멈춘 방을 깨웁니다. 확인이 따라오면 그때의 조작으로 다시 Tick마다 보냅니다.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InputSender {
     period_secs: f64,
+    /// 확인받지 못한 채로 보낼 수 있는 입력의 수입니다.
+    window: u32,
     /// 다음에 보낼 입력의 순서 번호입니다. 서버는 이미 받은 번호보다 크지 않은 입력을 버립니다.
     next_seq: u32,
+    /// 서버가 처리했다고 알려 온 가장 큰 순서 번호입니다. 보낸 번호를 넘지 않습니다.
+    confirmed_seq: u32,
     /// 다음 입력을 보낼 시각입니다 (앱이 시작된 뒤 지난 초).
     next_at: f64,
+    /// 입력을 마지막으로 보낸 시각입니다. 확인을 기다리는 동안 다음 입력을 보낼 시각을 정합니다.
+    last_sent_at: f64,
     /// 공격 버튼이 눌렸다가 입력을 보내기 전에 떼어졌는지 기억합니다.
     attack_latched: bool,
     /// 무기 전환 키를 누른 프레임이 있었는데 아직 입력에 싣지 않았는지 기억합니다. 입력에 한 번 실으면 지웁니다.
@@ -101,8 +112,11 @@ impl InputSender {
     pub fn new(tick_hz: u32) -> InputSender {
         InputSender {
             period_secs: 1.0 / f64::from(tick_hz),
+            window: tick_hz * INPUT_WINDOW_SECS,
             next_seq: 1,
+            confirmed_seq: 0,
             next_at: 0.0,
+            last_sent_at: f64::NEG_INFINITY,
             attack_latched: false,
             switch_latched: false,
             interact_latched: false,
@@ -111,6 +125,16 @@ impl InputSender {
             cycle_latched: false,
             drop_latched: false,
         }
+    }
+
+    /// 서버가 순서 번호 `seq`까지 처리했다고 알렸습니다. 이미 아는 번호보다 작은 번호와 보낸 적 없는 번호는 믿지 않습니다.
+    pub fn confirm(&mut self, seq: u32) {
+        self.confirmed_seq = self.confirmed_seq.max(seq.min(self.next_seq - 1));
+    }
+
+    /// 확인받지 못한 입력이 창을 채워서, 확인이 따라올 때까지 하나씩만 보내는 중입니다.
+    fn waiting_for_confirmation(&self) -> bool {
+        self.next_seq - 1 - self.confirmed_seq >= self.window
     }
 
     /// 프레임마다 부릅니다. 보낼 때가 되었으면 입력 메시지를 돌려줍니다.
@@ -130,9 +154,15 @@ impl InputSender {
         self.confirm_latched |= controls.confirm;
         self.cycle_latched |= controls.cycle_tower;
         self.drop_latched |= controls.drop_weapon;
-        if now_secs < self.next_at {
+        let due_at = if self.waiting_for_confirmation() {
+            self.last_sent_at + f64::from(INPUT_PROBE_SECS)
+        } else {
+            self.next_at
+        };
+        if now_secs < due_at {
             return None;
         }
+        self.last_sent_at = now_secs;
         // 프레임이 오래 멈췄다가 돌아와도 밀린 입력을 몰아서 보내지 않습니다.
         self.next_at = if self.next_at + self.period_secs > now_secs {
             self.next_at + self.period_secs
@@ -165,6 +195,8 @@ impl InputSender {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use caravan_protocol::ServerLimits;
+    use caravan_rules::Tuning;
 
     fn close(a: WireVec2, x: f32, y: f32) -> bool {
         (a.x - x).abs() < 1e-5 && (a.y - y).abs() < 1e-5
@@ -489,5 +521,152 @@ mod tests {
 
         assert!(sent.toggle_ready);
         assert!(!sender.poll(1.12, &idle, None).unwrap().toggle_ready);
+    }
+
+    const TICK_HZ: u32 = 20;
+    const FRAME_SECS: f64 = 1.0 / 60.0;
+
+    /// 확인받지 못한 채로 보낼 수 있는 입력의 수입니다.
+    const WINDOW: u32 = TICK_HZ * INPUT_WINDOW_SECS;
+
+    /// 60 fps의 프레임으로 `from`초부터 `to`초 전까지 같은 조작을 읽고, 나간 입력의 시각과 순서 번호를 차례로 돌려줍니다.
+    fn frames(
+        sender: &mut InputSender,
+        from: f64,
+        to: f64,
+        controls: &Controls,
+    ) -> Vec<(f64, u32)> {
+        let mut sent = Vec::new();
+        let mut now = from;
+        while now < to {
+            if let Some(input) = sender.poll(now, controls, None) {
+                sent.push((now, input.seq));
+            }
+            now += FRAME_SECS;
+        }
+        sent
+    }
+
+    #[test]
+    fn a_window_of_inputs_goes_out_and_then_the_sender_waits_for_the_server() {
+        let mut sender = InputSender::new(TICK_HZ);
+
+        let sent = frames(&mut sender, 0.0, 1.9, &Controls::default());
+
+        let seqs: Vec<u32> = sent.iter().map(|(_, seq)| *seq).collect();
+        assert_eq!(seqs, (1..=WINDOW).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn while_the_server_does_not_confirm_one_input_goes_out_per_probe_interval() {
+        let mut sender = InputSender::new(TICK_HZ);
+
+        let sent = frames(&mut sender, 0.0, 6.5, &Controls::default());
+
+        let probes = &sent[WINDOW as usize..];
+        assert_eq!(probes.len(), 5, "one in each second after the window");
+        for pair in probes.windows(2) {
+            let gap = pair[1].0 - pair[0].0;
+            assert!(
+                (f64::from(INPUT_PROBE_SECS)..f64::from(INPUT_PROBE_SECS) + 0.03).contains(&gap),
+                "the probes are {gap} seconds apart"
+            );
+        }
+        assert_eq!(probes[0].1, WINDOW + 1, "the sequence goes on");
+    }
+
+    #[test]
+    fn a_confirmation_lets_the_sender_go_on_with_the_controls_of_that_moment_without_a_burst() {
+        let mut sender = InputSender::new(TICK_HZ);
+        frames(&mut sender, 0.0, 1.9, &Controls::default());
+        let right = Controls {
+            right: true,
+            ..Controls::default()
+        };
+        assert_eq!(seq_of(sender.poll(1.9, &right, None)), None);
+
+        sender.confirm(WINDOW);
+        let resumed = sender.poll(1.9, &right, None).expect("the window is open");
+
+        assert_eq!(resumed.seq, WINDOW + 1);
+        assert!(resumed.move_dir.x != 0.0 || resumed.move_dir.y != 0.0);
+        assert_eq!(seq_of(sender.poll(1.9, &right, None)), None, "no burst");
+        assert_eq!(seq_of(sender.poll(1.951, &right, None)), Some(WINDOW + 2));
+    }
+
+    #[test]
+    fn a_confirmation_of_half_a_window_lets_half_a_window_go_out() {
+        let mut sender = InputSender::new(TICK_HZ);
+        frames(&mut sender, 0.0, 1.9, &Controls::default());
+
+        sender.confirm(WINDOW / 2);
+        let sent = frames(&mut sender, 1.9, 2.8, &Controls::default());
+
+        assert_eq!(sent.len() as u32, WINDOW / 2);
+    }
+
+    #[test]
+    fn a_confirmation_that_is_older_or_of_an_input_never_sent_does_not_move_the_window() {
+        let mut sender = InputSender::new(TICK_HZ);
+        sender.confirm(1000);
+        let first = frames(&mut sender, 0.0, 1.9, &Controls::default());
+        assert_eq!(first.len() as u32, WINDOW, "the window is still {WINDOW}");
+
+        sender.confirm(10);
+        sender.confirm(4);
+        let second = frames(&mut sender, 1.9, 2.8, &Controls::default());
+
+        assert_eq!(second.len(), 10, "the older confirmation took nothing back");
+    }
+
+    #[test]
+    fn a_press_made_while_the_sender_waits_is_sent_once_with_the_next_input() {
+        let mut sender = InputSender::new(TICK_HZ);
+        frames(&mut sender, 0.0, 1.0, &Controls::default());
+        let enter = Controls {
+            confirm: true,
+            ..Controls::default()
+        };
+
+        assert_eq!(seq_of(sender.poll(1.2, &enter, None)), None);
+        let probe = sender.poll(1.97, &Controls::default(), None).unwrap();
+        assert!(
+            probe.confirm,
+            "the press that came while waiting is not lost"
+        );
+        let next = sender.poll(2.99, &Controls::default(), None).unwrap();
+        assert!(!next.confirm, "and it is sent only once");
+    }
+
+    #[test]
+    fn however_long_the_network_stops_the_inputs_waiting_in_it_stay_below_the_message_limit_of_the_server()
+     {
+        let limits = ServerLimits::default();
+        let tick_hz = Tuning::default().tick_hz;
+        let mut sender = InputSender::new(tick_hz);
+        // 서버는 이만큼 메시지가 없으면 접속을 닫으므로, 접속이 같은 상태로 풀릴 수 있는 가장 긴 멈춤입니다.
+        let stall = limits.idle_timeout.as_secs_f64();
+
+        let waiting = frames(&mut sender, 0.0, stall, &Controls::default()).len() as u32;
+        let ten_seconds = frames(
+            &mut InputSender::new(tick_hz),
+            0.0,
+            10.0,
+            &Controls::default(),
+        );
+        // 풀리면 서버가 밀린 입력을 처리해서 확인하고, 클라이언트는 같은 1초 구간 안에 Tick마다 입력을 다시 보냅니다.
+        sender.confirm(waiting);
+        let after = frames(&mut sender, stall, stall + 1.0, &Controls::default()).len() as u32;
+
+        assert!(
+            waiting + after <= limits.max_messages_per_sec,
+            "{waiting} waiting inputs and {after} more in the same second, over the limit of {} per second",
+            limits.max_messages_per_sec
+        );
+        assert!(
+            ten_seconds.len() as u32 <= tick_hz * INPUT_WINDOW_SECS + 10 / INPUT_PROBE_SECS,
+            "ten seconds of stall leave {} inputs",
+            ten_seconds.len()
+        );
     }
 }

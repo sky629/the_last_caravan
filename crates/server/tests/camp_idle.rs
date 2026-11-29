@@ -231,6 +231,29 @@ fn a_solo_player_who_does_nothing_pauses_the_room_and_an_operation_starts_it_aga
     assert!(here_of_roster(&heard, welcome.you));
 }
 
+#[test]
+fn a_paused_room_confirms_no_input_until_the_input_that_starts_it_again_arrives() {
+    let mut rig = rig();
+    let (mut kang, welcome) = rig.join_welcomed("camp", "KANG", None);
+    let seq = run(&mut rig, &mut [(&mut kang, Behavior::Still)], 1, 62.0);
+    hear(&mut kang);
+
+    // 일시 정지한 방은 입력을 받아도 스냅샷을 보내지 않으므로, 서버가 그 입력을 처리했다고 알리지 않습니다.
+    let seq = run(&mut rig, &mut [(&mut kang, Behavior::Still)], seq, 5.0);
+    assert!(hear(&mut kang).snapshots.is_empty());
+
+    kang.send(&input_with(seq, (1.0, 0.0), false));
+    rig.run_ticks(1);
+
+    let snapshot = hear(&mut kang).last_snapshot().clone();
+    let me = snapshot
+        .players
+        .iter()
+        .find(|player| player.id == welcome.you)
+        .expect("KANG is in the snapshot");
+    assert_eq!(me.last_input_seq, seq, "the input that woke the room");
+}
+
 fn here_of_roster(heard: &common::Heard, id: u32) -> bool {
     heard
         .last_roster()
