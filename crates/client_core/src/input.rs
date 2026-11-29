@@ -245,7 +245,7 @@ impl InputSender {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use caravan_protocol::ServerLimits;
+    use caravan_protocol::{ServerLimits, max_messages_after_stall};
     use caravan_rules::Tuning;
 
     fn close(a: WireVec2, x: f32, y: f32) -> bool {
@@ -858,9 +858,15 @@ mod tests {
         sender.confirm(waiting);
         let after = frames(&mut sender, stall, stall + 1.0, &Controls::default()).len() as u32;
 
+        // 서버는 시작할 때 한도가 이 수 이상인지 확인합니다.
+        let most = max_messages_after_stall(tick_hz, limits.idle_timeout);
         assert!(
-            waiting + after <= limits.max_messages_per_sec,
-            "{waiting} waiting inputs and {after} more in the same second, over the limit of {} per second",
+            waiting + after <= most,
+            "{waiting} waiting inputs and {after} more in the same second, over the {most} the server counts on"
+        );
+        assert!(
+            most <= limits.max_messages_per_sec,
+            "the default limit of {} per second is below the {most} of the longest stall",
             limits.max_messages_per_sec
         );
         assert!(

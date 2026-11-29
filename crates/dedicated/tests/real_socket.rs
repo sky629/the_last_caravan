@@ -15,9 +15,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use caravan_protocol::{
-    ClientMsg, INPUT_PROBE_SECS, INPUT_WINDOW_SECS, InputMsg, PROTOCOL_VERSION, SeatToken,
-    ServerLimits, ServerMsg, Snapshot, Welcome, WireMember, WireVec2, decode_server, encode_client,
-    loopback,
+    ClientMsg, InputMsg, PROTOCOL_VERSION, SeatToken, ServerLimits, ServerMsg, Snapshot, Welcome,
+    WireMember, WireVec2, decode_server, encode_client, loopback, max_messages_after_stall,
 };
 use caravan_rules::{Seed, Tuning};
 use caravan_server::{GameServer, Notice, PredictableRandom, RandomSource, RoomSeeds};
@@ -338,13 +337,15 @@ fn a_client_that_keeps_to_its_window_of_unconfirmed_inputs_stays_connected_after
 
     // 서버가 접속을 닫지 않는 가장 긴 멈춤 동안 클라이언트는 확인받지 못한 입력을 한 창만큼 보내 두고, 그 뒤로 확인을 기다리며 1초마다 하나씩 보냅니다.
     // 멈춤이 풀리면 이 입력이 한꺼번에 도착하고, 같은 1초 구간에 Tick마다 하나씩 입력이 이어집니다.
-    let waiting =
-        tick_hz * INPUT_WINDOW_SECS + limits.idle_timeout.as_secs() as u32 / INPUT_PROBE_SECS;
+    let most = max_messages_after_stall(tick_hz, limits.idle_timeout);
     assert!(
-        waiting + tick_hz <= limits.max_messages_per_sec,
-        "{waiting} waiting inputs and {tick_hz} more would break the limit of {} per second",
+        most <= limits.max_messages_per_sec,
+        "{most} messages in a second would break the limit of {} per second",
         limits.max_messages_per_sec
     );
+    let waiting = most - tick_hz;
+    // 서버는 1초 구간마다 메시지를 세므로, 입장 메시지가 이 입력들과 같은 구간에 들지 않도록 구간이 지나기를 기다립니다. 실제 멈춤은 입장보다 한참 뒤에 일어납니다.
+    thread::sleep(Duration::from_millis(1100));
     let mut seq = 0;
     let mut send_input = |client: &mut TestClient| {
         seq += 1;

@@ -14,6 +14,18 @@ pub const INPUT_WINDOW_SECS: u32 = 1;
 /// 입력은 접속이 살아 있다는 표시이고, 자리에 있는 사람이 없어서 멈춘 방(확인을 실은 스냅샷이 오지 않는 방)을 깨우는 조작이기도 하므로, 확인이 오지 않아도 끊지 않고 보냅니다.
 pub const INPUT_PROBE_SECS: u32 = 1;
 
+/// 서버가 메시지 없는 접속을 닫는 시간(`idle_timeout`)까지 멈췄다가 풀린 접속이, 풀린 때부터 1초 구간에 보낼 수 있는 메시지의 가장 큰 수입니다.
+/// 멈춘 동안 클라이언트는 확인받지 못한 입력을 `tick_hz` × `INPUT_WINDOW_SECS`개까지 보내 두고 그 뒤로 `INPUT_PROBE_SECS`마다 하나씩 보내며,
+/// 이 입력은 멈춤이 풀릴 때 한꺼번에 도착합니다. 같은 1초 구간에는 풀린 뒤 Tick마다 보내는 입력이 `tick_hz`개 더 들어옵니다.
+/// 20 Hz와 30초에서는 20 + 30 + 20 = 70입니다. 서버는 시작할 때 `ServerLimits::max_messages_per_sec`가 이 값 이상인지 확인하고,
+/// 클라이언트의 테스트는 실제로 보내는 입력의 수가 이 값을 넘지 않는지 확인합니다.
+pub fn max_messages_after_stall(tick_hz: u32, idle_timeout: Duration) -> u32 {
+    let probes = (idle_timeout.as_secs_f64() / f64::from(INPUT_PROBE_SECS)).ceil() as u32;
+    tick_hz
+        .saturating_mul(INPUT_WINDOW_SECS + 1)
+        .saturating_add(probes)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ServerLimits {
     /// WebSocket 연결 절차(handshake)를 끝내야 하는 시간입니다.
@@ -56,7 +68,7 @@ pub struct ServerLimits {
     pub inbound_capacity: usize,
     /// 접속 하나가 1초에 보낼 수 있는 메시지의 수입니다. 넘으면 접속을 닫습니다.
     /// 기본값은 네트워크가 멈췄다가 풀려서 밀린 입력이 몰려와도 닿지 않는 값입니다. 클라이언트가 확인받지 못한 입력을 보내 두는 양에 끝이 있기 때문입니다(`INPUT_WINDOW_SECS`).
-    /// 서버는 시작할 때 이 값이 Tick 속도에 비해 충분한지 확인하며, 몰려오는 입력의 수는 `caravan_server`의 `LINK_RATE_HEADROOM`에 적혀 있습니다.
+    /// 서버는 시작할 때 이 값이 `max_messages_after_stall`이 셈한 수(Tick 속도와 `idle_timeout`으로 정해집니다) 이상인지 확인합니다.
     pub max_messages_per_sec: u32,
     /// 클라이언트가 보내는 메시지 하나의 최대 크기(바이트)입니다. 클라이언트의 메시지는 작으므로, 큰 메시지로 메모리를 쓰게 하지 못하게 합니다.
     pub max_message_bytes: usize,
@@ -115,5 +127,35 @@ impl Default for ServerLimits {
             seat_hold: Duration::from_secs(60),
             input_stale_ticks: 10,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_of_inputs_a_probe_per_second_and_a_second_of_ticks_arrive_in_one_second() {
+        let limits = ServerLimits::default();
+        assert_eq!(
+            max_messages_after_stall(20, limits.idle_timeout),
+            20 + 30 + 20
+        );
+    }
+
+    #[test]
+    fn a_probe_that_fits_only_in_part_of_the_last_second_still_counts() {
+        assert_eq!(
+            max_messages_after_stall(20, Duration::from_millis(30_500)),
+            71
+        );
+    }
+
+    #[test]
+    fn a_tick_rate_too_large_to_count_saturates_instead_of_wrapping() {
+        assert_eq!(
+            max_messages_after_stall(u32::MAX, Duration::from_secs(30)),
+            u32::MAX
+        );
     }
 }

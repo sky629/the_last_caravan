@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use caravan_protocol::{
     LinkId, PlayerName, RejectReason, RoomCode, SeatToken, ServerLimits, ServerTransport, Welcome,
-    check_welcome,
+    check_welcome, max_messages_after_stall,
 };
 use caravan_rules::{PlayerId, Seed, Tuning};
 
@@ -166,15 +166,6 @@ pub struct ServerStats {
     pub ticks: u64,
 }
 
-/// 접속 하나가 1초에 보낼 수 있는 메시지 수(`ServerLimits::max_messages_per_sec`)는 `tick_hz`의 이 배수 이상이어야 합니다.
-/// 클라이언트는 서버가 처리했다고 알리지 않은 입력을 `tick_hz` × `INPUT_WINDOW_SECS`개까지만 보내고, 그 뒤로는 확인이 올 때까지 `INPUT_PROBE_SECS`마다 하나씩 보냅니다.
-/// 그래서 네트워크가 멈췄다가 풀릴 때 한꺼번에 도착하는 입력의 수는 멈춘 시간이 아니라 이 규칙으로 정해집니다.
-/// 서버는 메시지가 없는 접속을 `idle_timeout`에 닫으므로, 같은 접속으로 풀릴 수 있는 가장 긴 멈춤은 그 시간입니다.
-/// 한도가 세는 1초 구간에는 밀린 입력 전부와 그 뒤 1초 분량의 입력이 함께 들어올 수 있으므로, 한 구간에 들어오는 가장 많은 메시지는
-/// `tick_hz` × (`INPUT_WINDOW_SECS` + 1) + `idle_timeout`의 초 ÷ `INPUT_PROBE_SECS`입니다. 20 Hz와 30초에서는 20 × 2 + 30 = 70이고, 지금의 5배인 100에 닿지 않습니다.
-/// 5배가 이 값 이상인 것은 `idle_timeout`의 초가 `tick_hz`의 3배 이하일 때입니다. 서버는 시작할 때 5배만 확인합니다.
-const LINK_RATE_HEADROOM: u32 = 5;
-
 pub struct GameServer {
     transport: Box<dyn ServerTransport>,
     hub: Hub,
@@ -191,11 +182,12 @@ fn check_config(tuning: &Tuning, limits: &ServerLimits) -> Result<(), ServerErro
     // 어떤 클라이언트도 들어올 수 없는 서버가 시작되지 않게 합니다. 이 상한은 맵 좌표가 전송 범위(`WirePos`)를 넘는 설정도 거절합니다.
     check_welcome(&first_welcome(tuning, limits)).map_err(ServerError::InvalidTuning)?;
 
-    let needed = tuning.tick_hz.saturating_mul(LINK_RATE_HEADROOM);
+    // 서버가 메시지 없는 접속을 닫는 시간까지 멈췄다가 풀린 정상적인 클라이언트가 한도 때문에 끊기지 않아야 합니다.
+    let needed = max_messages_after_stall(tuning.tick_hz, limits.idle_timeout);
     if limits.max_messages_per_sec < needed {
         return Err(ServerError::InvalidLimits(format!(
-            "max_messages_per_sec {} must be at least {needed} (tick_hz {} x {LINK_RATE_HEADROOM})",
-            limits.max_messages_per_sec, tuning.tick_hz
+            "max_messages_per_sec {} must be at least {needed}, the most messages one link sends in a second after a stall of idle_timeout {:?} at tick_hz {}",
+            limits.max_messages_per_sec, limits.idle_timeout, tuning.tick_hz
         )));
     }
 
@@ -275,7 +267,7 @@ fn first_welcome(tuning: &Tuning, limits: &ServerLimits) -> Welcome {
 impl GameServer {
     /// 수치가 규칙의 전제를 지키고, 클라이언트가 받아들이는 입장 안내를 만들고, 접속 한도에 맞는지 한 번 검사하고, 어긋나면 오류를 돌려줍니다.
     /// 이 검사를 통과한 수치로 만든 방은 개체가 벽을 통과하는 것 같은 오동작을 일으키지 않습니다.
-    /// 또 접속 하나의 1초 메시지 수 한도가 `LINK_RATE_HEADROOM`에 적힌 배수 이상인지 확인합니다.
+    /// 또 접속 하나의 1초 메시지 수 한도가, 가장 길게 멈췄다가 풀린 접속이 1초 구간에 보낼 수 있는 메시지의 수(`max_messages_after_stall`) 이상인지 확인합니다.
     pub fn new(
         transport: Box<dyn ServerTransport>,
         tuning: Tuning,

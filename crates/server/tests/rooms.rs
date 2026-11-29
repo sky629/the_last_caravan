@@ -8,7 +8,7 @@ use std::time::Duration;
 use caravan_protocol::{
     ClientEvent, ClientMsg, ClientTransport, LoopbackClient, PROTOCOL_VERSION, RejectReason,
     RoomCode, SeatToken, ServerLimits, ServerMsg, Welcome, WireBuffs, WireLife, WireNightStep,
-    WirePhase, check_welcome, loopback,
+    WirePhase, check_welcome, loopback, max_messages_after_stall,
 };
 use caravan_rules::{PlayerId, Seed, Sim, Tuning};
 use caravan_server::{GameServer, Notice, RoomSeeds, ServerError, ServerStats};
@@ -235,7 +235,7 @@ fn pump_reports_rooms_created_and_removed_with_the_joins_and_leaves() {
 
 #[test]
 fn the_snapshot_rate_follows_tuning_tick_hz() {
-    // 기본 접속 한도는 20 Hz까지만 실을 수 있으므로, 더 빠른 Tick은 한도를 함께 올립니다.
+    // 기본 접속 한도로는 35 Hz까지만 실을 수 있으므로, 더 빠른 Tick은 한도를 함께 올립니다.
     let limits = ServerLimits {
         max_messages_per_sec: 1000,
         ..ServerLimits::default()
@@ -702,20 +702,61 @@ fn a_server_refuses_a_tick_rate_that_the_link_message_limit_cannot_carry() {
 }
 
 #[test]
-fn the_default_limits_carry_the_default_tick_rate_and_nothing_faster() {
+fn a_server_needs_exactly_the_message_limit_that_the_longest_stall_of_a_link_calls_for() {
     let limits = ServerLimits::default();
-    let default_hz = Tuning::default().tick_hz;
+    let tuning = Tuning::default();
+    let most = max_messages_after_stall(tuning.tick_hz, limits.idle_timeout);
+    let with_limit = |max_messages_per_sec| ServerLimits {
+        max_messages_per_sec,
+        ..limits
+    };
+
+    assert_eq!(try_start(tuning.clone(), limits), Ok(()));
+    assert_eq!(try_start(tuning.clone(), with_limit(most)), Ok(()));
+    assert!(
+        matches!(
+            try_start(tuning, with_limit(most - 1)),
+            Err(ServerError::InvalidLimits(_))
+        ),
+        "one message fewer than the longest stall sends"
+    );
+}
+
+#[test]
+fn the_default_limits_carry_35_hz_and_nothing_faster() {
+    let limits = ServerLimits::default();
     let at = |tick_hz| Tuning {
         tick_hz,
         ..Tuning::default()
     };
-    assert_eq!(try_start(at(default_hz), limits), Ok(()));
+
+    // 한도 100은 가장 길게 멈춘 접속의 2 × tick_hz + 30개를 싣습니다. 35 Hz에서 정확히 100입니다.
+    assert_eq!(try_start(at(35), limits), Ok(()));
     assert!(
         matches!(
-            try_start(at(default_hz + 1), limits),
+            try_start(at(36), limits),
             Err(ServerError::InvalidLimits(_))
         ),
-        "a faster tick leaves too little room for inputs that arrive late"
+        "36 Hz sends 102 messages after the longest stall"
+    );
+}
+
+#[test]
+fn a_server_refuses_an_idle_timeout_long_enough_for_a_link_to_stall_into_the_message_limit() {
+    let closing_after = |secs| ServerLimits {
+        idle_timeout: Duration::from_secs(secs),
+        seat_hold: Duration::from_secs(secs),
+        ..ServerLimits::default()
+    };
+
+    // 20 Hz에서 한도 100은 가장 길게 멈춘 접속의 20 × 2 + 60개를 싣습니다.
+    assert_eq!(try_start(Tuning::default(), closing_after(60)), Ok(()));
+    assert!(
+        matches!(
+            try_start(Tuning::default(), closing_after(61)),
+            Err(ServerError::InvalidLimits(_))
+        ),
+        "a stall of 61 seconds sends 101 messages"
     );
 }
 
