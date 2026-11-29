@@ -875,4 +875,56 @@ mod tests {
             ten_seconds.len()
         );
     }
+
+    #[test]
+    fn a_move_key_tapped_while_the_sender_waits_is_carried_by_exactly_one_of_the_inputs_after_it() {
+        let mut sender = waiting_sender();
+        let right = Controls {
+            right: true,
+            ..Controls::default()
+        };
+        assert_eq!(seq_of(sender.poll(1.2, &right, None)), None);
+
+        let mut sent = 0;
+        let mut moving = 0;
+        let mut now = 1.4;
+        while now < 8.0 {
+            if let Some(input) = sender.poll(now, &Controls::default(), None) {
+                sent += 1;
+                if input.move_dir != WireVec2::default() {
+                    moving += 1;
+                }
+            }
+            now += FRAME_SECS;
+        }
+
+        assert!(sent >= 6, "{sent} inputs went out");
+        assert_eq!(moving, 1, "the tap moves the character once");
+    }
+
+    #[test]
+    fn a_key_held_as_the_window_filled_and_then_released_and_pressed_again_makes_an_operation() {
+        let right = Controls {
+            right: true,
+            ..Controls::default()
+        };
+        let mut sender = InputSender::new(TICK_HZ);
+        let mut last = None;
+        let mut now = 0.0;
+        while now < 1.0 {
+            if let Some(input) = sender.poll(now, &right, None) {
+                last = Some(input);
+            }
+            now += FRAME_SECS;
+        }
+        let last = last.expect("the window went out");
+        assert_eq!(seq_of(sender.poll(1.2, &Controls::default(), None)), None);
+        assert_eq!(seq_of(sender.poll(1.4, &right, None)), None);
+
+        let next = sender
+            .poll(1.97, &right, None)
+            .expect("a second after the last input");
+
+        assert!(is_an_operation_after(&next, &last));
+    }
 }

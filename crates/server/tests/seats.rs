@@ -662,13 +662,15 @@ fn a_server_refuses_limits_that_leave_a_seat_over_before_its_link_or_its_protect
     };
     assert_eq!(try_start(ServerLimits::default()), Ok(()));
 
+    // 메시지 수의 한도는 넉넉하게 두어서, 거절하는 것이 자리를 유지하는 시간과의 비교뿐이게 합니다.
     let slow_close = ServerLimits {
         idle_timeout: Duration::from_secs(61),
+        max_messages_per_sec: 1000,
         ..ServerLimits::default()
     };
     assert!(matches!(
         try_start(slow_close),
-        Err(ServerError::InvalidLimits(why)) if why.contains("idle_timeout")
+        Err(ServerError::InvalidLimits(why)) if why.contains("idle_timeout") && why.contains("seat_hold")
     ));
     let at_the_hold = ServerLimits {
         idle_timeout: Duration::from_secs(60),

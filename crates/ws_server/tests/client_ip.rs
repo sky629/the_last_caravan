@@ -275,13 +275,12 @@ fn the_seats_counted_for_the_address_of_the_header_come_back_when_the_links_clos
 
     drop((first, second));
 
+    let again = open_link_once_a_seat_is_free(addr, &headers);
+    assert!(again.is_some(), "the first seat came back");
+    let both = open_link_once_a_seat_is_free(addr, &headers);
     assert!(
-        open_link_once_a_seat_is_free(addr, &headers).is_some(),
-        "the first seat came back"
-    );
-    assert!(
-        open_link_once_a_seat_is_free(addr, &headers).is_some(),
-        "the second seat came back"
+        both.is_some(),
+        "the second seat came back while the first is taken again"
     );
 }
 

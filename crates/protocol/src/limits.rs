@@ -154,7 +154,7 @@ mod tests {
     #[test]
     fn a_tick_rate_too_large_to_count_saturates_instead_of_wrapping() {
         assert_eq!(
-            max_messages_after_stall(u32::MAX, Duration::from_secs(30)),
+            max_messages_after_stall(1 << 31, Duration::from_secs(30)),
             u32::MAX
         );
     }
