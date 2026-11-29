@@ -415,7 +415,7 @@ mod tests {
     }
 
     #[test]
-    fn sprint_is_dark_only_when_the_gauge_is_empty() {
+    fn sprint_is_dark_exactly_when_the_snapshot_says_zero() {
         let tired = player(alive(0, None), two_weapons(), None);
         let bar = bar_of(&tired, &frame(night(), 100), KO);
         assert_eq!(cell(&bar, "Shift").state, CellState::Inactive);

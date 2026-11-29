@@ -1,4 +1,4 @@
-//! 영어의 문구표입니다. 영문 대문자의 짧은 문구이고, 키의 이름 뒤에 그 키가 하는 일이 옵니다. 키의 이름은 대문자가 아니라 글쇠에 적힌 대로 쓰고(`mod.rs`의 상수), 한국어와 같은 글자입니다.
+//! 영어의 문구표입니다. 영문 대문자의 짧은 문구이고, 키의 이름 뒤에 그 키가 하는 일이 옵니다. 키의 이름은 대문자가 아니라 글쇠에 적힌 대로 쓰고(`mod.rs`의 상수, 한국어와 같은 글자입니다), 마우스 버튼의 이름(`LEFT CLICK`)만 영어로 씁니다.
 
 use caravan_protocol::{
     NameError, PROTOCOL_VERSION, RejectReason, RoomCodeError, WireCannotBuild, WirePrompt,
