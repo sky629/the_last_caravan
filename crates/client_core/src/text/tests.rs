@@ -4,6 +4,7 @@ use caravan_protocol::{
 };
 
 use super::*;
+use crate::session::WelcomeFault;
 
 const WEAPONS: [WireWeaponKind; 6] = [
     WireWeaponKind::Sword,
@@ -223,9 +224,12 @@ fn problems() -> Vec<Phrase> {
             reason,
         }));
     }
-    all.push(Phrase::Problem(Problem::Failed {
-        detail: "123".to_string(),
-    }));
+    for fault in [
+        WelcomeFault::OverLimit("123".to_string()),
+        WelcomeFault::BadRoomCode(RoomCodeError::BadChar('!')),
+    ] {
+        all.push(Phrase::Problem(Problem::Failed { fault }));
+    }
     all.push(Phrase::Problem(Problem::TakenOver));
     all
 }

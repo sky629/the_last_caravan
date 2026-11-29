@@ -58,6 +58,6 @@ pub use memory::Memory;
 pub use page::Page;
 pub use preview::{build_preview, range_preview};
 pub use ranges::{RangeRing, range_rings};
-pub use session::{Joined, Problem, Session};
+pub use session::{Joined, Problem, Session, WelcomeFault};
 pub use start::{Field, Focus, FormKey, JoinRequest, StartForm, TextField};
 pub use text::{Lang, Phrase, RecordColumn, display_width, pad_end, pad_start};

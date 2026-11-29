@@ -8,7 +8,7 @@ use caravan_protocol::{
 use super::{Phrase, RecordColumn, clock};
 use crate::hud::InviteKind;
 use crate::launch::{LaunchError, MAX_PROFILE_LEN};
-use crate::session::Problem;
+use crate::session::{Problem, WelcomeFault};
 use caravan_protocol::Disconnect;
 
 pub(super) fn say(phrase: &Phrase) -> String {
@@ -243,6 +243,13 @@ fn launch_problem(err: &LaunchError) -> String {
     }
 }
 
+fn welcome_fault(fault: &WelcomeFault) -> String {
+    match fault {
+        WelcomeFault::OverLimit(detail) => detail.clone(),
+        WelcomeFault::BadRoomCode(err) => room_problem(err),
+    }
+}
+
 fn heading(problem: &Problem) -> &'static str {
     match problem {
         Problem::Rejected(_) => "Join rejected",
@@ -279,7 +286,12 @@ fn reason(problem: &Problem) -> String {
             server,
             reason: None,
         } => format!("Could not open {server}. Check the address and that the server is running."),
-        Problem::Failed { detail } => format!("the server sent an unusable welcome: {detail}"),
+        Problem::Failed { fault } => {
+            format!(
+                "the server sent an unusable welcome: {}",
+                welcome_fault(fault)
+            )
+        }
         Problem::TakenOver => "Another window took over this seat".to_string(),
     }
 }

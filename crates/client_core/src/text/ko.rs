@@ -9,7 +9,7 @@ use caravan_protocol::{
 use super::{Phrase, RecordColumn, clock};
 use crate::hud::InviteKind;
 use crate::launch::{LaunchError, MAX_PROFILE_LEN};
-use crate::session::Problem;
+use crate::session::{Problem, WelcomeFault};
 
 pub(super) fn say(phrase: &Phrase) -> String {
     match phrase {
@@ -250,6 +250,13 @@ fn launch_problem(err: &LaunchError) -> String {
     }
 }
 
+fn welcome_fault(fault: &WelcomeFault) -> String {
+    match fault {
+        WelcomeFault::OverLimit(detail) => detail.clone(),
+        WelcomeFault::BadRoomCode(err) => room_problem(err),
+    }
+}
+
 fn heading(problem: &Problem) -> &'static str {
     match problem {
         Problem::Rejected(_) => "입장이 거절되었습니다",
@@ -290,8 +297,11 @@ fn reason(problem: &Problem) -> String {
         } => format!(
             "{server}에 접속하지 못했습니다. 주소가 맞는지, 서버가 켜져 있는지 확인하십시오"
         ),
-        Problem::Failed { detail } => {
-            format!("서버가 보낸 입장 안내를 쓸 수 없습니다: {detail}")
+        Problem::Failed { fault } => {
+            format!(
+                "서버가 보낸 입장 안내를 쓸 수 없습니다: {}",
+                welcome_fault(fault)
+            )
         }
         Problem::TakenOver => "다른 창이 이 자리를 이어받았습니다".to_string(),
     }
