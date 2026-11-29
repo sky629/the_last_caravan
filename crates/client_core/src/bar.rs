@@ -22,6 +22,8 @@
 //! | 야영지로 | 결과 화면이고 내가 아직 확인하지 않았습니다 | 확인은 한 번 켜면 끌 수 없습니다 |
 //!
 //! 건설할 타일이 비어 있는지와 마차에서 가까운지는 어디를 바라보는지에 따라 달라지므로 칸의 밝기에 넣지 않습니다. 눌렀을 때 거절 이유가 화면에 뜹니다.
+//!
+//! 이 표와 서버의 일치는 `agreement`의 테스트가 확인합니다. 상황마다 실제 `Sim`을 만들고, 칸마다 그 키를 눌렀을 때 서버가 받아 주는지를 칸의 밝기와 견줍니다.
 
 use caravan_protocol::{
     WireInteraction, WireLife, WirePhase, WirePrompt, WireRepairTarget, WorldInfo,
