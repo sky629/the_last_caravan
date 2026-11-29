@@ -1419,20 +1419,37 @@ mod tests {
     }
 
     #[test]
-    fn two_monsters_that_walk_side_by_side_do_not_step_through_their_cells_in_unison() {
-        let mut app = app();
-        let pair = |x: f32| frame(vec![], vec![monster(1, x, 3.0, 60), monster(2, x, 5.0, 60)]);
-        let mut together = 0;
-        for step in 0..8 {
-            show(&mut app, pair(3.0 + step as f32 * 0.2));
-            let first = located(&app, monster_entity(&app, 1)).cell;
-            let second = located(&app, monster_entity(&app, 2)).cell;
-            together += usize::from(first == second);
+    fn two_monsters_that_walk_side_by_side_change_their_cells_in_different_frames_whatever_their_numbers_are()
+     {
+        for (first, second) in [(1, 2), (1, 3)] {
+            let mut app = app();
+            let pair = |x: f32| {
+                frame(
+                    vec![],
+                    vec![monster(first, x, 3.0, 60), monster(second, x, 5.0, 60)],
+                )
+            };
+            let cells =
+                |app: &App| [first, second].map(|id| located(app, monster_entity(app, id)).cell);
+            // 처음 본 프레임은 걷는 것으로 보지 않으므로, 걷는 칸이 정해진 뒤의 프레임부터 비교합니다.
+            for step in 0..3 {
+                show(&mut app, pair(3.0 + step as f32 * 0.2));
+            }
+            let mut before = cells(&app);
+            let (mut first_changes, mut second_changes) = (Vec::new(), Vec::new());
+            for step in 3..11 {
+                show(&mut app, pair(3.0 + step as f32 * 0.2));
+                let now = cells(&app);
+                first_changes.push(now[0] != before[0]);
+                second_changes.push(now[1] != before[1]);
+                before = now;
+            }
+            assert!(first_changes.contains(&true) && second_changes.contains(&true));
+            assert_ne!(
+                first_changes, second_changes,
+                "{first} and {second} changed their cells in the same frames"
+            );
         }
-        assert!(
-            together < 3,
-            "they showed the same cell in {together} of the last 7 looks"
-        );
     }
 
     #[test]

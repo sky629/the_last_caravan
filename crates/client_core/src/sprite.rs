@@ -39,13 +39,18 @@ impl Gait {
     }
 }
 
+/// `phase`마다 칸이 바뀌는 때를 어긋나게 하는 비율입니다. 황금비에서 1을 뺀 값이어서, 번호가 이어지거나 홀짝이 같은 개체끼리도 어긋남이 고르게 퍼집니다.
+const PHASE_SPREAD: f64 = 0.618_033_988_749_895;
+
 /// 걷는 동안 보일 그림의 칸입니다. 서 있으면 첫 칸이고, 걸으면 `WALK_CELL_SECS`마다 다음 칸으로 가서 마지막 칸 다음에 첫 칸으로 돌아옵니다.
-/// `phase`는 개체마다 다른 수여서, 같은 때에 걷는 개체들이 같은 칸에서 한꺼번에 바뀌지 않게 합니다. 칸이 하나뿐인 그림은 늘 첫 칸입니다.
+/// `phase`는 개체마다 다른 수이고, 이 수에서 정한 만큼 시간을 어긋나게 해서 개체마다 칸이 바뀌는 때가 다릅니다.
+/// 그래서 나란히 걷는 개체들이 같은 순간에 한꺼번에 칸을 바꾸지 않습니다. 칸이 하나뿐인 그림은 늘 첫 칸입니다.
 pub fn walk_cell(cells: u32, walking: bool, secs: f64, phase: u32) -> u32 {
     if !walking || cells <= 1 {
         return 0;
     }
-    let step = (secs / WALK_CELL_SECS).floor() as u64 + u64::from(phase);
+    let lag = (f64::from(phase) * PHASE_SPREAD).fract() * f64::from(cells);
+    let step = (secs / WALK_CELL_SECS + lag).floor() as u64;
     (step % u64::from(cells)) as u32
 }
 
@@ -199,11 +204,58 @@ mod tests {
         }
     }
 
+    /// `phase`인 개체가 4초 동안 0.01초마다 칸을 볼 때, 바로 앞에 본 칸과 달라진 것이 몇 번째로 본 것인지의 목록입니다.
+    fn changes_of(cells: u32, phase: u32) -> Vec<usize> {
+        let shown: Vec<u32> = (0..400)
+            .map(|look| walk_cell(cells, true, f64::from(look) * 0.01, phase))
+            .collect();
+        (1..shown.len())
+            .filter(|look| shown[*look] != shown[look - 1])
+            .collect()
+    }
+
     #[test]
-    fn the_phase_keeps_neighbours_from_stepping_in_unison() {
-        let secs = 0.01;
-        assert_ne!(walk_cell(2, true, secs, 0), walk_cell(2, true, secs, 1));
-        assert_eq!(walk_cell(2, true, secs, 0), walk_cell(2, true, secs, 2));
+    fn two_things_that_walk_together_change_their_cell_at_different_moments_whatever_their_numbers_are()
+     {
+        for (first, second) in [(1, 2), (1, 3), (2, 4), (3, 5), (0, 2)] {
+            let first_changes = changes_of(2, first);
+            let second_changes = changes_of(2, second);
+            assert!(!first_changes.is_empty());
+            assert!(
+                first_changes
+                    .iter()
+                    .all(|look| !second_changes.contains(look)),
+                "{first} and {second} changed their cell at the same moment"
+            );
+        }
+    }
+
+    #[test]
+    fn a_crowd_that_walks_together_never_changes_its_cell_all_at_once_and_is_never_all_on_one_cell()
+    {
+        const CROWD: u32 = 40;
+        let mut changing = [0_u32; 400];
+        for phase in 1..=CROWD {
+            for look in changes_of(2, phase) {
+                changing[look] += 1;
+            }
+        }
+        let most = changing.into_iter().max().unwrap();
+        assert!(
+            most < CROWD / 2,
+            "{most} of {CROWD} changed their cell at one look"
+        );
+
+        for look in 0..400 {
+            let secs = f64::from(look) * 0.01;
+            let on_the_second = (1..=CROWD)
+                .filter(|phase| walk_cell(2, true, secs, *phase) == 1)
+                .count();
+            assert!(
+                (1..CROWD as usize).contains(&on_the_second),
+                "{on_the_second} of {CROWD} are on the second cell at {secs}"
+            );
+        }
     }
 
     #[test]
