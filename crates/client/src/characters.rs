@@ -1419,6 +1419,23 @@ mod tests {
     }
 
     #[test]
+    fn two_monsters_that_walk_side_by_side_do_not_step_through_their_cells_in_unison() {
+        let mut app = app();
+        let pair = |x: f32| frame(vec![], vec![monster(1, x, 3.0, 60), monster(2, x, 5.0, 60)]);
+        let mut together = 0;
+        for step in 0..8 {
+            show(&mut app, pair(3.0 + step as f32 * 0.2));
+            let first = located(&app, monster_entity(&app, 1)).cell;
+            let second = located(&app, monster_entity(&app, 2)).cell;
+            together += usize::from(first == second);
+        }
+        assert!(
+            together < 3,
+            "they showed the same cell in {together} of the last 7 looks"
+        );
+    }
+
+    #[test]
     fn a_picture_is_the_only_part_of_a_character_drawn_from_a_file_and_the_bar_and_the_mark_stay_shapes()
      {
         let mut app = app();
