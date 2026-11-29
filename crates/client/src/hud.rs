@@ -1205,6 +1205,34 @@ mod tests {
     }
 
     #[test]
+    fn the_full_load_line_and_the_countdown_wrap_at_the_line_width_and_line_up_on_the_right() {
+        let app = drawn();
+        let nodes = app.world().resource::<HudNodes>();
+        for node in [nodes.carry, nodes.camp_countdown] {
+            assert_eq!(
+                app.world().get::<Node>(node).unwrap().max_width,
+                px(layout::RIGHT_LINE_WIDTH)
+            );
+            let text_layout = app.world().get::<TextLayout>(node).unwrap();
+            assert_eq!(text_layout.justify, Justify::Right);
+            assert_eq!(text_layout.linebreak, bevy::text::LineBreak::WordBoundary);
+        }
+        for node in [
+            nodes.day,
+            nodes.timer,
+            nodes.expedition,
+            nodes.stash,
+            nodes.buffs,
+        ] {
+            assert_eq!(
+                app.world().get::<TextLayout>(node).unwrap().linebreak,
+                bevy::text::LineBreak::NoWrap,
+                "the short lines do not wrap"
+            );
+        }
+    }
+
+    #[test]
     fn h_opens_the_help_window_with_one_row_per_control_and_closes_it() {
         let mut app = drawn();
         assert_eq!(display_of(&app, |nodes| nodes.help_overlay), Display::None);
