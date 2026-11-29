@@ -24,8 +24,8 @@ use crate::layout::{self, HUGE, LARGE, MEDIUM, SMALL};
 use crate::net::{ClientFlow, CurrentFrame, InviteFlash};
 
 const PANEL_BACK: Color = Color::srgba(0.0, 0.0, 0.0, 0.55);
-/// 결과 화면과 나가기 확인 창과 조작법 창의 뒤판입니다. 뒤의 세계와 이름표가 줄 사이에 비치지 않도록 거의 불투명합니다.
-const DIALOG_BACK: Color = Color::srgba(0.0, 0.0, 0.0, 0.95);
+/// 결과 화면과 나가기 확인 창과 조작법 창의 뒤판입니다. 뒤의 세계와 이름표가 줄 사이에 비치지 않도록 불투명합니다.
+const DIALOG_BACK: Color = Color::srgb(0.03, 0.04, 0.02);
 const TEXT: Color = Color::srgb(0.92, 0.92, 0.92);
 const TEXT_DIM: Color = Color::srgb(0.65, 0.65, 0.68);
 const BLEED: Color = Color::srgb(1.0, 0.45, 0.25);
