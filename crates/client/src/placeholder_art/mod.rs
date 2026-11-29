@@ -101,6 +101,7 @@ fn preview_the_placeholder_sheets() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config;
 
     #[test]
     fn every_sheet_is_drawn_at_the_size_its_spec_says_and_passes_the_spec_check() {
@@ -117,6 +118,39 @@ mod tests {
                 spec.file
             );
             assert!(picture.solid_count() > 0, "{} is not empty", spec.file);
+        }
+    }
+
+    #[test]
+    fn the_flag_of_a_site_stands_above_the_progress_bar_that_is_drawn_over_the_site() {
+        use caravan_protocol::WireStructureKind as Kind;
+        let kinds = [
+            Kind::Watchtower,
+            Kind::SlowTower,
+            Kind::StunTower,
+            Kind::HasteTower,
+            Kind::SwiftTower,
+        ];
+        for kind in kinds {
+            let sheet = Sheet::of_tower(kind);
+            let color = crate::palette::tower_color(kind);
+            let site = blocks::tower(sheet, color, true);
+            // 막대의 가운데는 발에서 위로 `SITE_HEIGHT + BAR_GAP`이고, 테두리까지 쳐서 막대 높이의 절반만큼 더 위가 막대의 윗가장자리입니다.
+            let bar_top = config::SITE_HEIGHT
+                + config::BAR_GAP
+                + (config::BAR_SIZE.y + 2.0 * config::BAR_BORDER) / 2.0;
+            let foot_y = sheet.spec().foot.y as f32;
+            let flag = canvas::Rgba::of(color);
+            let above_the_bar = (0..site.height as i32)
+                .filter(|y| foot_y - (*y + 1) as f32 >= bar_top)
+                .flat_map(|y| (0..site.width as i32).map(move |x| (x, y)))
+                .filter(|(x, y)| site.at(*x, *y) == flag)
+                .count();
+            assert!(
+                above_the_bar >= 6,
+                "{}: only {above_the_bar} points of the flag are above the bar",
+                sheet.spec().file
+            );
         }
     }
 }

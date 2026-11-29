@@ -368,7 +368,7 @@ fn tower_standing(canvas: &mut Canvas, ground: Box3, kind: Sheet, color: Rgba, s
     }
 }
 
-/// 짓는 중인 포탑입니다. 나무 발판 위에 종류의 색으로 칠한 낮은 상자가 있고, 깃발이 꽂혀 있습니다.
+/// 짓는 중인 포탑입니다. 나무 발판 위에 종류의 색으로 칠한 낮은 상자가 있고, 진행 막대보다 높이 올라간 깃발이 꽂혀 있습니다.
 fn tower_site(canvas: &mut Canvas, ground: Box3, color: Rgba) {
     let wood = Rgba::rgb(150, 108, 62);
     let deck = Box3 {
@@ -390,12 +390,13 @@ fn tower_site(canvas: &mut Canvas, ground: Box3, color: Rgba) {
         let post_top = y - 16;
         canvas.line((x, y - 2), (x, post_top), wood.scaled(0.7));
     }
-    canvas.line((24, 76 - 12 - 2), (24, 76 - 12 - 22), wood.scaled(0.7));
+    // 진행 막대는 발에서 위로 `SITE_HEIGHT + BAR_GAP`의 높이에서 이 그림의 앞에 그려지므로, 깃발은 그보다 위에 둡니다.
+    canvas.line((24, 76 - 12 - 2), (24, 76 - 47), wood.scaled(0.7));
     canvas.polygon(
         &[
-            (24.5, 76.0 - 34.0),
-            (24.5 + 8.0, 76.0 - 31.0),
-            (24.5, 76.0 - 28.0),
+            (24.5, 76.0 - 47.0),
+            (24.5 + 8.0, 76.0 - 44.0),
+            (24.5, 76.0 - 41.0),
         ],
         color,
     );

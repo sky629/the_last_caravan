@@ -460,11 +460,11 @@ cargo test -p caravan_client --locked --bin caravan-client redraw_the_placeholde
 SPRITE_PREVIEW_DIR=<폴더> cargo test -p caravan_client --locked --bin caravan-client preview_the_placeholder_sheets -- --ignored
 ```
 
-**파일의 크기:** 19개의 합은 16,238바이트(`wc -c`)입니다. 파일마다 `gzip -9`로 압축한 크기의 합은 16,564바이트로 원래보다 큽니다. PNG가 이미 압축한 파일이어서 `gzip`이 더 줄이지 못하고 파일마다 머리가 붙기 때문입니다. 19개를 이어서 한 번에 `gzip -9`로 압축하면 15,191바이트입니다. 그림판은 252×622픽셀이고, 그래픽 메모리에서 626,976바이트(RGBA 8비트)입니다.
+**파일의 크기:** 19개의 합은 16,238바이트(`wc -c`)입니다. 파일마다 `gzip -9 -n`으로 압축한 크기의 합은 16,583바이트로 원래보다 큽니다(`-n`은 파일 이름과 시간을 `gzip`의 머리에 넣지 않게 합니다). PNG가 이미 압축한 파일이어서 `gzip`이 더 줄이지 못하고 파일마다 머리가 붙기 때문입니다. 19개를 이어서 한 번에 `gzip -9`로 압축하면 15,218바이트입니다. 그림판은 252×622픽셀이고, 그래픽 메모리에서 626,976바이트(RGBA 8비트)입니다.
 
 ```sh
 wc -c crates/client/assets/sprites/*.png
-for f in crates/client/assets/sprites/*.png; do gzip -9 -c "$f" | wc -c; done
+for f in crates/client/assets/sprites/*.png; do gzip -9 -n -c "$f" | wc -c; done
 cat crates/client/assets/sprites/*.png | gzip -9 | wc -c
 ```
 
