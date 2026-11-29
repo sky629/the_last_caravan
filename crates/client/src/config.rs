@@ -163,7 +163,7 @@ pub const DOWNED: Color = Color::srgb(0.95, 0.45, 0.15);
 pub const DEAD: Color = Color::srgb(0.40, 0.40, 0.42);
 pub const MONSTER: Color = Color::srgb(0.85, 0.22, 0.28);
 /// 돌격병은 몬스터(빨강)와 달리 밝은 주황이어서, 마차로 곧장 달려오는 것이 무리 속에서 한눈에 구분됩니다.
-/// 쓰러진 플레이어(주황)와 내 캐릭터(노랑) 사이에 있고, 둘과 모두 테스트가 확인하는 거리만큼 떨어져 있습니다.
+/// 쓰러진 플레이어(주황)와 첫째 자리(노랑) 사이에 있고, 둘과 모두 테스트가 확인하는 거리만큼 떨어져 있습니다.
 pub const RUNNER: Color = Color::srgb(1.00, 0.68, 0.00);
 /// 허수아비는 몬스터(빨강)와 달리 밀짚색이어서, 때려도 되는 과녁임을 알 수 있습니다.
 pub const SCARECROW: Color = Color::srgb(0.82, 0.70, 0.40);
@@ -184,7 +184,7 @@ pub const BOSS_TARGET: Color = Color::srgb(1.00, 0.25, 0.25);
 pub const BOSS_TARGET_LIFT_PX: f32 = 84.0;
 pub const BOSS_TARGET_SIZE_PX: f32 = 13.0;
 /// 몬스터와 허수아비의 몸통이 효과에 걸렸을 때의 색입니다. 여러 효과가 함께 걸리면 기절, 감속, 출혈의 순서로 앞선 하나만 보입니다.
-/// 몬스터(빨강), 허수아비(밀짚), 내 캐릭터(노랑), 동료(파랑), 다른 편 플레이어(연보라)와 어느 쪽과도 구분됩니다.
+/// 몬스터(빨강), 허수아비(밀짚), 자리의 색 네 가지(노랑, 파랑, 보라, 분홍)와 어느 쪽과도 구분됩니다.
 pub const EFFECT_STUN: Color = Color::srgb(0.97, 0.97, 1.00);
 pub const EFFECT_SLOW: Color = Color::srgb(0.45, 0.88, 0.98);
 pub const EFFECT_BLEED: Color = Color::srgb(0.42, 0.10, 0.42);

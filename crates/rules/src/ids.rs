@@ -37,7 +37,7 @@ pub struct GroundWeaponId(pub u32);
 ///
 /// 「누가 누구를 공격할 수 있는가」와 「누가 누구를 도울 수 있는가」는 모두 `is_hostile_to`와 `is_allied_with`로 판정합니다.
 /// 규칙은 「플레이어인가 몬스터인가」를 직접 묻지 않습니다.
-/// 따라서 팀 대전을 추가할 때는 새 플레이어에게 줄 진영(`Sim::team_for_new_player`)만 바꾸면 됩니다.
+/// 따라서 규칙에서 팀 대전을 추가할 때는 새 플레이어에게 줄 진영(`Sim::team_for_new_player`)만 바꾸면 됩니다. 화면은 편이 아니라 플레이어 번호로 색을 정하므로, 상대 편을 구분하는 표시는 클라이언트에 따로 더해야 합니다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Team(pub u8);
 
