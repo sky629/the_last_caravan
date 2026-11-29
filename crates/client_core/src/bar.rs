@@ -209,6 +209,9 @@ fn acting(me: &PlayerView) -> Option<WirePrompt> {
 }
 
 #[cfg(test)]
+mod agreement;
+
+#[cfg(test)]
 mod tests {
     use caravan_protocol::{
         RoomCode, SeatToken, Welcome, WireBuffs, WireLoadout, WireNightStep, WireOutcome,
