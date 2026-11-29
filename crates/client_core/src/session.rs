@@ -24,7 +24,7 @@ use crate::input::{Controls, InputSender};
 use crate::interp::{Frame, SnapshotBuffer};
 use crate::leave::LeavePrompt;
 use crate::start::JoinRequest;
-use crate::text::Phrase;
+use crate::text::{Lang, Phrase};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Session {
@@ -335,7 +335,7 @@ impl Session {
 /// 입장 안내를 처음 믿기 전에 하는 확인입니다. 통과하면 서버가 알려 준 방 코드를 돌려줍니다.
 fn checked_room(welcome: &Welcome) -> Result<RoomCode, String> {
     check_welcome(welcome)?;
-    RoomCode::parse(&welcome.room).map_err(|err| format!("room code: {err:?}"))
+    RoomCode::parse(&welcome.room).map_err(|err| Lang::En.say(&Phrase::RoomProblem(err)))
 }
 
 /// 접속 방식이 알려 준 이유 중 사용자에게 도움이 되는 것만 남깁니다.
@@ -515,6 +515,23 @@ mod tests {
         session.on_event(message(ServerMsg::Snapshot(Box::new(snapshot(1)))));
         assert!(matches!(session, Session::Failed { .. }));
         assert!(session.frame().is_none());
+    }
+
+    #[test]
+    fn a_welcome_with_a_room_code_that_is_not_valid_says_why_in_words() {
+        let mut session = connecting();
+        session.on_event(ClientEvent::Connected);
+        let ServerMsg::Welcome(mut hostile) = welcome(3) else {
+            unreachable!("welcome() builds a Welcome");
+        };
+        hostile.room = "k7!".to_string();
+
+        session.on_event(message(ServerMsg::Welcome(hostile)));
+
+        let Session::Failed { detail } = &session else {
+            panic!("expected Failed, got {session:?}");
+        };
+        assert_eq!(detail, "room code contains '!'; use a-z, 0-9, - or _");
     }
 
     #[test]

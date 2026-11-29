@@ -98,7 +98,6 @@ mod browser {
                 ("autocapitalize", "off"),
                 ("autocorrect", "off"),
                 ("spellcheck", "false"),
-                ("aria-hidden", "true"),
                 ("tabindex", "-1"),
             ] {
                 input.set_attribute(name, value).ok()?;

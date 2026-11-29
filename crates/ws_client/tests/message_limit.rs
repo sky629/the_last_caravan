@@ -122,6 +122,7 @@ fn a_message_above_the_limit_ends_the_connection_with_a_reason() {
     let Some(ClientEvent::Disconnected { reason }) = events.last() else {
         panic!("expected Disconnected last, got {events:?}");
     };
+    // PC에서는 ewebsock이 프레임 한도를 넘는 프레임을 먼저 끊으므로 `Transport`(라이브러리의 영어 문장)가 오고, 프레임 한도가 없는 웹에서는 받은 뒤에 크기를 확인하므로 `TooLarge`가 옵니다.
     assert!(
         matches!(
             reason,
