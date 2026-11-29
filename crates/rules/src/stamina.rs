@@ -54,3 +54,37 @@ fn refill_ticks(t: &Tuning) -> u32 {
 fn full_points(t: &Tuning) -> u32 {
     sprint_ticks(t) * refill_ticks(t)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_percentage_is_zero_below_one_sprint_tick_and_at_least_one_from_it() {
+        let t = Tuning::default();
+        let cost = refill_ticks(&t);
+        assert_eq!(cost, 200);
+        assert_eq!(Stamina(0).percent(&t), 0);
+        assert_eq!(
+            Stamina(cost - 1).percent(&t),
+            0,
+            "199 points cannot pay a tick"
+        );
+        assert_eq!(
+            Stamina(cost).percent(&t),
+            1,
+            "200 points pay exactly one tick"
+        );
+        assert_eq!(Stamina::full(&t).percent(&t), 100);
+    }
+
+    #[test]
+    fn a_gauge_that_pays_a_tick_shows_at_least_one_percent_whatever_the_sprint_time() {
+        // 가득 찬 값이 클수록 점수 하나가 가리키는 백분율이 작아집니다. 10초를 달릴 수 있으면 한 Tick의 비용(200점)은 가득 찬 값(40000점)의 0.5%입니다.
+        let mut t = Tuning::default();
+        t.sprint.sprint_secs = 10.0;
+        let cost = refill_ticks(&t);
+        assert_eq!(Stamina(cost).percent(&t), 1);
+        assert_eq!(Stamina(cost - 1).percent(&t), 0);
+    }
+}
