@@ -15,7 +15,7 @@ const HEADER: &str = "CF-Connecting-IP";
 /// RFC 6455가 예로 드는 `Sec-WebSocket-Key`입니다.
 const WEBSOCKET_KEY: &str = "dGhlIHNhbXBsZSBub25jZQ==";
 
-/// 접속 하나가 열 수 있는 접속의 수를 2로 낮춘 한도입니다.
+/// 주소 하나가 동시에 열 수 있는 접속의 수(`max_links_per_ip`)를 2로 낮춘 한도입니다.
 fn limits() -> ServerLimits {
     ServerLimits {
         max_links_per_ip: 2,
@@ -105,6 +105,20 @@ fn open_link(addr: SocketAddr, headers: &[(&str, &str)]) -> Option<TcpStream> {
     let mut stream = TcpStream::connect(addr).expect("connect to the server");
     let answer = answer_of(&mut stream, &upgrade_request(headers));
     answer.starts_with("HTTP/1.1 101").then_some(stream)
+}
+
+/// 서버가 닫힌 접속을 알아채고 자리를 돌려줄 때까지 기다리면서 게임 접속을 엽니다. 5초 안에 열지 못하면 `None`입니다.
+fn open_link_once_a_seat_is_free(addr: SocketAddr, headers: &[(&str, &str)]) -> Option<TcpStream> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(stream) = open_link(addr, headers) {
+            return Some(stream);
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// 파일 요청의 응답의 첫 줄입니다. 서버가 답하지 않고 닫았으면 빈 글자입니다.
@@ -244,6 +258,47 @@ fn a_file_request_is_counted_for_the_address_of_the_header_too() {
         page_status(addr, &[(HEADER, "203.0.113.2")]),
         "HTTP/1.1 200 OK"
     );
+}
+
+#[test]
+fn the_seats_counted_for_the_address_of_the_header_come_back_when_the_links_close() {
+    let folder = Folder::new();
+    let server = server_behind_a_proxy(&folder, true);
+    let addr = server.local_addr();
+    let headers = [(HEADER, "203.0.113.1")];
+    let first = open_link(addr, &headers).expect("a link");
+    let second = open_link(addr, &headers).expect("a link");
+    assert!(
+        open_link(addr, &headers).is_none(),
+        "the address is at its limit"
+    );
+
+    drop((first, second));
+
+    assert!(
+        open_link_once_a_seat_is_free(addr, &headers).is_some(),
+        "the first seat came back"
+    );
+    assert!(
+        open_link_once_a_seat_is_free(addr, &headers).is_some(),
+        "the second seat came back"
+    );
+}
+
+#[test]
+fn a_file_request_gives_back_the_seat_counted_for_the_address_of_the_header() {
+    let folder = Folder::new();
+    let server = server_behind_a_proxy(&folder, true);
+    let addr = server.local_addr();
+
+    // 한도(2)보다 많은 요청이 차례로 와도 요청마다 자리를 돌려주므로, 모두 답을 받습니다.
+    for request in 1..=5 {
+        assert_eq!(
+            page_status(addr, &[(HEADER, "203.0.113.1")]),
+            "HTTP/1.1 200 OK",
+            "request {request}"
+        );
+    }
 }
 
 #[test]

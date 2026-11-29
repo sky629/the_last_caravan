@@ -362,13 +362,13 @@ impl Seat {
         })
     }
 
-    /// 요청의 머리가 알려 준 주소(`forwarded`)로 이 접속의 상대를 정하고 그 열쇠를 돌려줍니다. 그 상대의 자리가 없으면 `None`입니다.
+    /// 요청의 머리가 알려 준 주소(`header_address`)로 이 접속의 상대를 정하고 그 열쇠를 돌려줍니다. 그 상대의 자리가 없으면 `None`입니다.
     /// 상대가 프록시일 수 없는 접속은 이미 상대 주소로 열쇠가 정해져 있고, 머리가 있어도 바뀌지 않습니다.
-    fn settle(&mut self, forwarded: Option<IpAddr>) -> Option<PeerKey> {
+    fn settle(&mut self, header_address: Option<IpAddr>) -> Option<PeerKey> {
         if let Some(key) = self.key {
             return Some(key);
         }
-        let key = PeerKey::of(counted_address(self.peer, forwarded));
+        let key = PeerKey::of(counted_address(self.peer, header_address));
         if lock(&self.seats).claim(key) {
             self.key = Some(key);
             Some(key)
@@ -408,11 +408,11 @@ async fn serve_link(
     let deadline = Instant::now() + limits.handshake_timeout;
     let routed =
         tokio::time::timeout_at(deadline, route(stream, web.as_ref(), client_ip.as_deref()));
-    let Ok(Some((routed, forwarded))) = routed.await else {
+    let Ok(Some((routed, header_address))) = routed.await else {
         return;
     };
     // 한도에 닿은 상대의 요청은 답하지 않고 닫습니다.
-    let Some(peer_key) = seat.settle(forwarded) else {
+    let Some(peer_key) = seat.settle(header_address) else {
         return;
     };
     let replayed = match routed {
@@ -596,11 +596,14 @@ async fn route(
         }
         read.extend_from_slice(&chunk[..n]);
         match parse_head(&read, client_ip) {
-            Head::Complete(_, true, forwarded) => {
-                return Some((Routed::Game(replay(read, stream)), forwarded));
+            Head::Complete(_, true, header_address) => {
+                return Some((Routed::Game(replay(read, stream)), header_address));
             }
-            Head::Complete(request, false, forwarded) => {
-                return Some((Routed::File(Arc::clone(web?), stream, request), forwarded));
+            Head::Complete(request, false, header_address) => {
+                return Some((
+                    Routed::File(Arc::clone(web?), stream, request),
+                    header_address,
+                ));
             }
             Head::Incomplete if read.len() < MAX_HEAD_BYTES => {}
             Head::Incomplete | Head::Refused => return None,
@@ -633,8 +636,8 @@ fn parse_head(read: &[u8], client_ip: Option<&ClientIpHeader>) -> Head {
                 method: method.to_string(),
                 target: target.to_string(),
             };
-            let forwarded = client_ip.and_then(|header| header.address_in(parsed.headers));
-            Head::Complete(request, websocket, forwarded)
+            let header_address = client_ip.and_then(|header| header.address_in(parsed.headers));
+            Head::Complete(request, websocket, header_address)
         }
         Ok(httparse::Status::Partial) => Head::Incomplete,
         Err(_) => Head::Refused,

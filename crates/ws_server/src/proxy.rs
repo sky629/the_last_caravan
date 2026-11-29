@@ -63,10 +63,10 @@ pub(crate) fn may_be_a_proxy(peer: IpAddr) -> bool {
     peer.to_canonical().is_loopback()
 }
 
-/// 접속을 세는 데 쓸 주소입니다. 머리가 알려 준 주소(`forwarded`)는 상대(`peer`)가 프록시일 수 있을 때만 믿고,
-/// 그 밖의 상대는 누구나 머리를 꾸밀 수 있으므로 머리가 있어도 상대 주소 그대로입니다. 머리가 없거나 읽을 수 없으면 `forwarded`가 `None`이고 상대 주소 그대로입니다.
-pub(crate) fn counted_address(peer: IpAddr, forwarded: Option<IpAddr>) -> IpAddr {
-    match forwarded {
+/// 접속을 세는 데 쓸 주소입니다. 머리가 알려 준 주소(`header_address`)는 상대(`peer`)가 프록시일 수 있을 때만 믿고,
+/// 그 밖의 상대는 누구나 머리를 꾸밀 수 있으므로 머리가 있어도 상대 주소 그대로입니다. 머리가 없거나 읽을 수 없으면 `header_address`가 `None`이고 상대 주소 그대로입니다.
+pub(crate) fn counted_address(peer: IpAddr, header_address: Option<IpAddr>) -> IpAddr {
+    match header_address {
         Some(address) if may_be_a_proxy(peer) => address,
         _ => peer,
     }
