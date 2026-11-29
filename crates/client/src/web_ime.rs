@@ -8,7 +8,13 @@
 //! - 붙여 넣기는 입력 칸의 `paste` 이벤트에서 글자를 읽으므로 브라우저의 읽기 권한을 묻지 않습니다.
 
 #[cfg(any(target_arch = "wasm32", test))]
-use caravan_client_core::FormKey;
+use caravan_client_core::{FormKey, Lang, Phrase};
+
+/// 스크린 리더가 숨은 입력 칸을 읽을 때 쓰는 이름입니다. 이름 칸의 이름표와 같은 글자를 지금 언어로 말합니다.
+#[cfg(any(target_arch = "wasm32", test))]
+fn aria_label(lang: Lang) -> String {
+    lang.say(&Phrase::NameLabel)
+}
 
 /// 입력 칸의 `keydown`이 폼에 주는 키입니다. 글자를 입력하는 키는 `input` 이벤트가 글자로 알려 주므로 여기서는 없습니다.
 /// 조합하는 중의 키는 입력기의 것이고, 누르고 있어서 되풀이되는 것은 글자 지우기뿐입니다. 입장과 칸 이동과 언어 바꾸기가 되풀이되면 안 됩니다.
@@ -56,7 +62,7 @@ mod browser {
         KeyboardEvent,
     };
 
-    use super::{key_for, typed};
+    use super::{aria_label, key_for, typed};
     use crate::net::{ClientFlow, Net, run_commands};
     use crate::start::{StartNodes, ime_anchor};
 
@@ -216,6 +222,7 @@ mod browser {
     }
 
     /// 이름 칸에 입력이 있는 동안만 입력 칸에 초점을 주고, 아니면 캔버스에 돌려줍니다. 입력 칸은 이름 칸 아래에 놓아서 입력기의 후보 창이 그 곁에 뜨게 합니다.
+    /// 입력 칸의 접근성 이름(`aria-label`)은 프레임마다 지금 언어의 「이름」과 맞춥니다.
     pub fn focus(
         hidden: Option<NonSend<Hidden>>,
         flow: Res<ClientFlow>,
@@ -225,6 +232,10 @@ mod browser {
         let Some(hidden) = hidden else {
             return;
         };
+        let label = aria_label(flow.0.lang());
+        if hidden.input.get_attribute("aria-label").as_deref() != Some(label.as_str()) {
+            let _ = hidden.input.set_attribute("aria-label", &label);
+        }
         let wanted = flow.0.form().is_some_and(|form| form.focus == Focus::Name);
         let Some(document) = web_sys::window().and_then(|window| window.document()) else {
             return;
@@ -260,6 +271,12 @@ mod browser {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_hidden_input_is_named_name_in_the_language_of_the_screen() {
+        assert_eq!(aria_label(Lang::Ko), "이름");
+        assert_eq!(aria_label(Lang::En), "NAME");
+    }
 
     #[test]
     fn the_keys_that_do_not_type_a_letter_go_to_the_form_once() {
