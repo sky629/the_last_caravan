@@ -5,8 +5,6 @@
 //! 두 방식 모두 `from_values`에서 같은 규칙으로 검사합니다. 서버 주소가 없을 때 PC는 `DEFAULT_SERVER`를, 웹은 페이지가 정한 서버(`from_page`)를 씁니다. 이름과 방 코드는 시작 화면의 칸을 미리 채우고,
 //! 둘 다 있으면 시작 화면 없이 입장합니다. 값이 없으면 마지막으로 입장한 방과 이름을 기기에서 불러오고, 그것도 없으면 칸이 빕니다.
 
-use std::fmt;
-
 use caravan_protocol::{RoomCode, RoomCodeError};
 
 use crate::page::Page;
@@ -29,7 +27,7 @@ pub struct LaunchOptions {
 }
 
 /// 기억 파일을 고르는 이름의 최대 길이입니다.
-const MAX_PROFILE_LEN: usize = 16;
+pub(crate) const MAX_PROFILE_LEN: usize = 16;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LaunchError {
@@ -38,26 +36,6 @@ pub enum LaunchError {
     BadRoomCode(RoomCodeError),
     BadServerUrl(String),
     BadProfile(String),
-}
-
-impl fmt::Display for LaunchError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            LaunchError::UnknownArgument(arg) => write!(f, "unknown argument: {arg}"),
-            LaunchError::MissingValue(flag) => write!(f, "{flag} needs a value"),
-            LaunchError::BadRoomCode(err) => write!(f, "{err}"),
-            LaunchError::BadServerUrl(url) => {
-                write!(
-                    f,
-                    "server address must start with ws:// or wss://, got {url}"
-                )
-            }
-            LaunchError::BadProfile(profile) => write!(
-                f,
-                "--profile must be 1-{MAX_PROFILE_LEN} letters, digits, - or _, got {profile}"
-            ),
-        }
-    }
 }
 
 impl LaunchOptions {

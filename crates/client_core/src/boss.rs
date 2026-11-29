@@ -9,6 +9,7 @@ use caravan_rules::Vec2;
 
 use crate::hud::{Meter, Tone, bar_fraction};
 use crate::interp::{Frame, MonsterView};
+use crate::text::{Lang, Phrase};
 
 /// 지금 그리는 프레임의 보스입니다. 몸(위치와 HP)은 몬스터 목록에서 오고, 최대 HP와 노리는 대상과 하는 일은 단계에서 옵니다.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -78,9 +79,12 @@ pub fn warning_secs(frame: &Frame) -> Option<u32> {
 
 impl BossView {
     /// 화면 위쪽 가운데의 HP 막대입니다.
-    pub fn meter(&self) -> Meter {
+    pub fn meter(&self, lang: Lang) -> Meter {
         Meter {
-            label: format!("BOSS  {} / {}", self.body.hp, self.state.max_hp),
+            label: lang.say(&Phrase::BossHp {
+                hp: self.body.hp,
+                max_hp: self.state.max_hp,
+            }),
             fraction: bar_fraction(self.body.hp, self.state.max_hp),
             tone: Tone::Boss,
         }
@@ -213,7 +217,7 @@ mod tests {
     fn the_bar_shows_the_hp_of_the_drawn_body_against_the_max_hp_of_this_party() {
         let view = boss_view(&boss_frame(WireBossAct::Walking, 1800)).unwrap();
 
-        let meter = view.meter();
+        let meter = view.meter(Lang::En);
 
         assert_eq!(meter.label, "BOSS  1800 / 3000");
         assert!((meter.fraction - 0.6).abs() < 1e-6);

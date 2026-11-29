@@ -13,19 +13,23 @@
 //! 만들었어도 칸에 서버가 정한 코드가 채워집니다) 그 표식을 `Join`에 실어서, 서버가 60초 동안 유지하는 같은 캐릭터로 돌아갑니다.
 //! 확인 창에서 Enter로 나가는 것은 스스로 나가는 것이므로 서버에 `Leave`를 보내서 자리를 곧바로 내놓고 표식을 지웁니다.
 //!
+//! 화면의 언어도 이 파일이 가지고 있습니다. 시작 화면의 언어 칸과 방 안의 `L`이 언어를 바꾸면 기기가 기억하는 값에 넣고 저장하게 합니다.
+//! 저장된 언어가 없으면 처음의 언어는 기기의 언어(`Flow::new`가 받은 `system_lang`)입니다.
+//!
 //! 이 파일은 접속 방식, 저장소, 클립보드를 직접 다루지 않고 해야 할 일을 `Command`로 돌려줍니다.
 //! 그래서 Bevy 없이 키와 이벤트를 넣고 돌아온 `Command`를 보는 테스트로 확인합니다.
 
 use caravan_protocol::{ClientEvent, ClientMsg, PlayerName, RejectReason};
 
-use crate::hud::{InviteKind, reject_text};
+use crate::hud::InviteKind;
 use crate::input::Controls;
 use crate::launch::{DEFAULT_SERVER, LaunchError, LaunchOptions};
 use crate::leave::{PromptStep, RoomKey};
 use crate::memory::Memory;
 use crate::page::Page;
-use crate::session::Session;
-use crate::start::{Field, FormKey, JoinRequest, StartForm};
+use crate::session::{Problem, Session};
+use crate::start::{Focus, FormKey, JoinRequest, StartForm};
+use crate::text::{Lang, Phrase};
 
 /// 클라이언트가 실행할 일입니다. `caravan_client`의 `net.rs`가 순서대로 실행합니다.
 #[derive(Clone, Debug, PartialEq)]
@@ -54,11 +58,13 @@ pub struct Flow {
     /// 접속할 서버입니다. 실행하는 동안 바뀌지 않습니다.
     server: String,
     /// 실행 인자가 틀렸으면 그 이유입니다. 틀린 인자로 다른 서버에 접속하지 않으므로, 이유가 있으면 입장하지 않습니다.
-    launch_error: Option<String>,
+    launch_error: Option<LaunchError>,
     /// 웹 페이지가 열린 곳입니다. 친구에게 보낼 링크의 앞부분과, 그 링크를 여는 사람이 기본으로 접속할 서버가 여기서 나옵니다.
     /// PC에서는 없고, 방 코드만 복사합니다.
     page: Option<Page>,
     memory: Memory,
+    /// 지금 화면의 언어입니다. 기억한 언어가 있으면 그 언어이고, 없으면 기기의 언어입니다.
+    lang: Lang,
     /// 마지막으로 입장을 요청한 값입니다. 입장하면 방 코드가 서버가 정한 코드로 바뀝니다. 시작 화면으로 돌아올 때 칸을 다시 채웁니다.
     attempt: Option<JoinRequest>,
 }
@@ -68,10 +74,12 @@ impl Flow {
     /// 방 코드 칸: 인자의 방 코드, 없으면 이 서버에서 마지막으로 입장한 방 코드, 없으면 빈 칸.
     /// 이름 칸: 인자의 이름, 없으면 지난번에 쓴 이름, 없으면 빈 칸.
     /// 인자에 이름과 방 코드가 모두 있고 이름이 맞으면 시작 화면 없이 곧바로 입장합니다(`Connect`를 돌려줍니다).
+    /// `system_lang`은 기기(운영체제나 브라우저)의 언어이고, 기억한 언어가 없을 때만 씁니다.
     pub fn new(
         launch: Result<LaunchOptions, LaunchError>,
         memory: Memory,
         page: Option<Page>,
+        system_lang: Lang,
     ) -> (Flow, Vec<Command>) {
         let (launch, launch_error) = match launch {
             Ok(launch) => (launch, None),
@@ -83,7 +91,7 @@ impl Flow {
                     debug_net: false,
                     profile: None,
                 },
-                Some(err.to_string()),
+                Some(err),
             ),
         };
         let room = launch
@@ -103,19 +111,25 @@ impl Flow {
             .name
             .as_deref()
             .and_then(|raw| PlayerName::parse(raw).err())
-            .map(|err| err.to_string());
+            .map(Phrase::NameProblem);
         let direct = launch.name.is_some() && launch.room.is_some() && name_error.is_none();
-        let mut form = StartForm::new(&name, &room, launch_error.clone().or(name_error.clone()));
+        let notice = launch_error
+            .clone()
+            .map(Phrase::LaunchProblem)
+            .or_else(|| name_error.clone());
+        let mut form = StartForm::new(&name, &room, notice);
         if name_error.is_some() {
             // 고칠 것은 이름이므로 입력 위치를 이름 칸에 둡니다. 이름이 남아 있으면 방 코드 칸에 놓이기 때문입니다.
-            form.focus = Field::Name;
+            form.focus = Focus::Name;
         }
+        let lang = memory.lang().unwrap_or(system_lang);
         let mut flow = Flow {
             screen: Screen::Start(form),
             server: launch.server_url,
             launch_error,
             page,
             memory,
+            lang,
             attempt: None,
         };
         // 칸을 채운 시작 화면에서 Enter를 누른 것과 같습니다.
@@ -129,6 +143,19 @@ impl Flow {
 
     pub fn screen(&self) -> &Screen {
         &self.screen
+    }
+
+    /// 지금 화면의 언어입니다.
+    pub fn lang(&self) -> Lang {
+        self.lang
+    }
+
+    /// 화면의 언어를 다른 언어로 바꾸고 기억합니다. 시작 화면의 언어 칸과 방 안의 `L`이 부릅니다.
+    /// 화면의 모든 문구는 그리는 때마다 언어에서 만들어지므로, 바꾼 프레임부터 새 언어로 보입니다.
+    pub fn switch_lang(&mut self) -> Vec<Command> {
+        self.lang = self.lang.other();
+        self.memory.set_lang(self.lang);
+        vec![Command::Save(self.memory.to_text())]
     }
 
     pub fn session(&self) -> Option<&Session> {
@@ -153,10 +180,18 @@ impl Flow {
     }
 
     /// 시작 화면의 키입니다. 방 안에서는 아무 일도 하지 않습니다.
+    /// 언어 칸에서의 왼쪽과 오른쪽 화살표는 언어를 바꿉니다. 다른 칸에서는 화살표가 아무 일도 하지 않습니다.
     pub fn on_key(&mut self, key: FormKey) -> Vec<Command> {
         let Screen::Start(form) = &mut self.screen else {
             return Vec::new();
         };
+        if matches!(key, FormKey::Left | FormKey::Right) {
+            return if form.focus == Focus::Language {
+                self.switch_lang()
+            } else {
+                Vec::new()
+            };
+        }
         let request = form.press(key);
         match request {
             Some(request) => self.connect(request),
@@ -167,7 +202,7 @@ impl Flow {
     /// 클립보드를 읽지 못해서 붙여 넣지 못했습니다. 시작 화면에 알립니다.
     pub fn on_paste_failed(&mut self) {
         if let Screen::Start(form) = &mut self.screen {
-            form.notice = Some("Cannot read the clipboard. Type it instead".to_string());
+            form.notice = Some(Phrase::ClipboardUnreadable);
         }
     }
 
@@ -197,19 +232,20 @@ impl Flow {
             commands.push(Command::Save(self.memory.to_text()));
         }
         if session.is_over() {
-            let notice = match &*session {
-                Session::Rejected { reason } => reject_text(*reason),
-                other => other.status_text(),
-            };
+            // 거절은 이유만 보여 주고, 그 밖의 끝난 상태는 무슨 일이 있었는지의 제목과 이유를 함께 보여 줍니다.
+            let notice = session.problem().map(|problem| match problem {
+                Problem::Rejected(reason) => Phrase::Reject(reason),
+                other => Phrase::Problem(other),
+            });
             let rejected_name = matches!(
                 &*session,
                 Session::Rejected {
                     reason: RejectReason::BadName
                 }
             );
-            self.back_to_start(Some(notice));
+            self.back_to_start(notice);
             if rejected_name && let Screen::Start(form) = &mut self.screen {
-                form.focus = Field::Name;
+                form.focus = Focus::Name;
             }
             commands.push(Command::Disconnect);
         }
@@ -305,9 +341,9 @@ impl Flow {
     }
 
     fn connect(&mut self, request: JoinRequest) -> Vec<Command> {
-        if let Some(reason) = &self.launch_error {
+        if let Some(err) = &self.launch_error {
             if let Screen::Start(form) = &mut self.screen {
-                form.notice = Some(reason.clone());
+                form.notice = Some(Phrase::LaunchProblem(err.clone()));
             }
             return Vec::new();
         }
@@ -324,7 +360,7 @@ impl Flow {
     }
 
     /// 시작 화면으로 돌아갑니다. 마지막으로 입장을 요청한 이름과 방 코드를 칸에 채웁니다.
-    fn back_to_start(&mut self, notice: Option<String>) {
+    fn back_to_start(&mut self, notice: Option<Phrase>) {
         let (name, room) = match &self.attempt {
             Some(attempt) => (
                 attempt.name.as_str(),
@@ -352,7 +388,7 @@ fn encode_query_value(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use caravan_protocol::{PROTOCOL_VERSION, RoomCode, SeatToken, ServerMsg};
+    use caravan_protocol::{Disconnect, PROTOCOL_VERSION, RoomCode, SeatToken, ServerMsg};
     use caravan_rules::{Seed, Sim, Tuning};
 
     use super::*;
@@ -384,11 +420,16 @@ mod tests {
     }
 
     fn start(launch: Result<LaunchOptions, LaunchError>, memory: Memory) -> Flow {
-        Flow::new(launch, memory, None).0
+        Flow::new(launch, memory, None, Lang::En).0
     }
 
     fn form(flow: &Flow) -> &StartForm {
         flow.form().expect("the start screen")
+    }
+
+    /// 시작 화면의 안내 한 줄을 영어의 글자로 읽습니다.
+    fn said(form: &StartForm) -> Option<String> {
+        form.notice.as_ref().map(|phrase| Lang::En.say(phrase))
     }
 
     fn type_text(flow: &mut Flow, text: &str) {
@@ -437,7 +478,7 @@ mod tests {
     #[test]
     fn typing_a_name_entering_and_a_rejection_return_to_the_form_with_the_reason() {
         let mut flow = start(launch(None, None), Memory::default());
-        assert_eq!(form(&flow).focus, Field::Name, "no name yet");
+        assert_eq!(form(&flow).focus, Focus::Name, "no name yet");
 
         type_text(&mut flow, "KANG");
         flow.on_key(FormKey::Tab);
@@ -467,7 +508,7 @@ mod tests {
         let form = form(&flow);
         assert_eq!(form.name.text(), "KANG", "what was typed stays");
         assert_eq!(form.room.text(), "k7m2q");
-        assert_eq!(form.notice.as_deref(), Some("Room is full (4 / 4)"));
+        assert_eq!(said(form).as_deref(), Some("Room is full (4 / 4)"));
     }
 
     #[test]
@@ -488,7 +529,7 @@ mod tests {
 
         let form = form(&flow);
         assert_eq!(form.room.text(), "");
-        assert!(form.notice.as_deref().unwrap().contains("Update or reload"));
+        assert!(said(form).as_deref().unwrap().contains("Update or reload"));
     }
 
     #[test]
@@ -497,10 +538,9 @@ mod tests {
         connected(&mut flow, "KANG", "k7m2q");
         flow.on_event(rejected(RejectReason::BadName));
 
-        assert_eq!(form(&flow).focus, Field::Name);
+        assert_eq!(form(&flow).focus, Focus::Name);
         assert!(
-            form(&flow)
-                .notice
+            said(form(&flow))
                 .as_deref()
                 .unwrap()
                 .contains("Name must be")
@@ -512,7 +552,7 @@ mod tests {
         let mut flow = start(launch(None, None), Memory::default());
         flow.on_key(FormKey::Paste("   ".to_string()));
         assert_eq!(flow.on_key(FormKey::Enter), vec![]);
-        assert_eq!(form(&flow).notice.as_deref(), Some("Enter a name"));
+        assert_eq!(said(form(&flow)).as_deref(), Some("Enter a name"));
         assert!(matches!(flow.screen(), Screen::Start(_)));
     }
 
@@ -525,7 +565,7 @@ mod tests {
         assert_eq!(form(&flow).name.text(), "KANG", "the name of last time");
         assert_eq!(
             form(&flow).focus,
-            Field::Room,
+            Focus::Room,
             "only the room is left to check"
         );
 
@@ -566,8 +606,12 @@ mod tests {
 
     #[test]
     fn a_name_and_a_room_in_the_arguments_join_without_the_start_screen() {
-        let (flow, commands) =
-            Flow::new(launch(Some("k7m2q"), Some("KANG")), Memory::default(), None);
+        let (flow, commands) = Flow::new(
+            launch(Some("k7m2q"), Some("KANG")),
+            Memory::default(),
+            None,
+            Lang::En,
+        );
 
         assert_eq!(
             commands,
@@ -584,12 +628,12 @@ mod tests {
     #[test]
     fn a_name_and_a_room_from_the_memory_alone_do_not_skip_the_start_screen() {
         let memory = remembered("KANG", SERVER, "oldroom");
-        let (flow, commands) = Flow::new(launch(None, None), memory, None);
+        let (flow, commands) = Flow::new(launch(None, None), memory, None, Lang::En);
         assert_eq!(commands, vec![]);
         assert!(matches!(flow.screen(), Screen::Start(_)));
 
         let memory = remembered("KANG", SERVER, "oldroom");
-        let (flow, commands) = Flow::new(launch(Some("k7m2q"), None), memory, None);
+        let (flow, commands) = Flow::new(launch(Some("k7m2q"), None), memory, None, Lang::En);
         assert_eq!(commands, vec![], "a link has the room but not the name");
         assert!(matches!(flow.screen(), Screen::Start(_)));
     }
@@ -600,14 +644,15 @@ mod tests {
             launch(Some("k7m2q"), Some("bad name!")),
             Memory::default(),
             None,
+            Lang::En,
         );
 
         assert_eq!(commands, vec![]);
         assert_eq!(form(&flow).room.text(), "k7m2q");
-        assert!(form(&flow).notice.as_deref().unwrap().contains("'!'"));
+        assert!(said(form(&flow)).as_deref().unwrap().contains("'!'"));
         assert_eq!(
             form(&flow).focus,
-            Field::Name,
+            Focus::Name,
             "the name is what has to be fixed, though some of it was kept"
         );
     }
@@ -615,9 +660,9 @@ mod tests {
     #[test]
     fn a_wrong_argument_is_shown_on_the_start_screen_and_nothing_connects() {
         let bad = LaunchOptions::from_values(None, None, Some("http://x".to_string()), false);
-        let (mut flow, commands) = Flow::new(bad, Memory::default(), None);
+        let (mut flow, commands) = Flow::new(bad, Memory::default(), None, Lang::En);
         assert_eq!(commands, vec![]);
-        assert!(form(&flow).notice.as_deref().unwrap().contains("ws://"));
+        assert!(said(form(&flow)).as_deref().unwrap().contains("ws://"));
 
         type_text(&mut flow, "KANG");
         assert_eq!(
@@ -625,7 +670,7 @@ mod tests {
             vec![],
             "no guessing another server for a wrong address"
         );
-        assert!(form(&flow).notice.as_deref().unwrap().contains("ws://"));
+        assert!(said(form(&flow)).as_deref().unwrap().contains("ws://"));
     }
 
     #[test]
@@ -667,7 +712,7 @@ mod tests {
         flow.on_event(ClientEvent::Message(welcome("k7m2q")));
 
         let commands = flow.on_event(ClientEvent::Disconnected {
-            reason: "the server closed the connection".to_string(),
+            reason: Disconnect::Closed,
         });
 
         assert_eq!(commands, vec![Command::Disconnect]);
@@ -679,7 +724,7 @@ mod tests {
         );
         assert_eq!(form.name.text(), "KANG");
         assert_eq!(
-            form.notice.as_deref(),
+            said(form).as_deref(),
             Some("Disconnected: the server closed the connection")
         );
     }
@@ -691,11 +736,11 @@ mod tests {
         flow.on_key(FormKey::Enter);
 
         let commands = flow.on_event(ClientEvent::Disconnected {
-            reason: "Handshake not finished".to_string(),
+            reason: Disconnect::Transport("Handshake not finished".to_string()),
         });
 
         assert_eq!(commands, vec![Command::Disconnect]);
-        let notice = form(&flow).notice.clone().unwrap();
+        let notice = said(form(&flow)).unwrap();
         assert!(notice.contains("ws://127.0.0.1:7777"), "{notice}");
         assert_eq!(form(&flow).name.text(), "KANG");
     }
@@ -908,7 +953,7 @@ mod tests {
         assert!(prompt_is_open(&flow));
 
         flow.on_event(ClientEvent::Disconnected {
-            reason: "the server closed the connection".to_string(),
+            reason: Disconnect::Closed,
         });
         assert!(matches!(flow.screen(), Screen::Start(_)));
 
@@ -950,7 +995,7 @@ mod tests {
         connected(&mut flow, "KANG", "");
         flow.on_event(ClientEvent::Message(welcome("k7m2q")));
         flow.on_event(ClientEvent::Disconnected {
-            reason: "the server closed the connection".to_string(),
+            reason: Disconnect::Closed,
         });
         assert_eq!(
             form(&flow).room.text(),
@@ -984,9 +1029,9 @@ mod tests {
         connected(&mut flow, "KANG", "k7m2q");
         flow.on_event(ClientEvent::Message(welcome("k7m2q")));
         flow.on_event(ClientEvent::Disconnected {
-            reason: "gone".to_string(),
+            reason: Disconnect::Transport("gone".to_string()),
         });
-        assert_eq!(form(&flow).focus, Field::Room, "the cursor is on the room");
+        assert_eq!(form(&flow).focus, Focus::Room, "the cursor is on the room");
         for _ in 0..5 {
             flow.on_key(FormKey::Backspace);
         }
@@ -1009,7 +1054,7 @@ mod tests {
     #[test]
     fn a_link_to_the_room_the_device_remembers_a_seat_in_returns_to_that_seat() {
         let memory = remembered("KANG", SERVER, "k7m2q");
-        let (mut flow, _) = Flow::new(launch(Some("k7m2q"), Some("KANG")), memory, None);
+        let (mut flow, _) = Flow::new(launch(Some("k7m2q"), Some("KANG")), memory, None, Lang::En);
 
         let commands = flow.on_event(ClientEvent::Connected);
 
@@ -1101,7 +1146,7 @@ mod tests {
         assert_eq!(form.room.text(), "k7m2q");
         assert_eq!(form.name.text(), "KANG");
         assert_eq!(
-            form.notice.as_deref(),
+            said(form).as_deref(),
             Some("Seat taken over: Another window took over this seat")
         );
 
@@ -1167,7 +1212,7 @@ mod tests {
     fn a_failed_paste_says_so_on_the_form() {
         let mut flow = start(launch(None, None), Memory::default());
         flow.on_paste_failed();
-        assert!(form(&flow).notice.as_deref().unwrap().contains("clipboard"));
+        assert!(said(form(&flow)).as_deref().unwrap().contains("clipboard"));
     }
 
     #[test]
@@ -1176,6 +1221,7 @@ mod tests {
             launch(None, None),
             Memory::default(),
             Some(Page::open("http://127.0.0.1:8080", "/", None)),
+            Lang::En,
         );
         connected(&mut flow, "KANG", "");
         flow.on_event(ClientEvent::Message(welcome("k7m2q")));
@@ -1201,6 +1247,7 @@ mod tests {
             options,
             Memory::default(),
             Some(Page::open("https://game.example", "/", None)),
+            Lang::En,
         );
         connected(&mut flow, "KANG", "");
         flow.on_event(ClientEvent::Message(welcome("k7m2q")));
@@ -1220,7 +1267,7 @@ mod tests {
         let public = "https://quiet-river-1234.trycloudflare.com";
         let page = Page::open("http://127.0.0.1:7777", "/", Some(public));
         let options = LaunchOptions::from_page(None, None, None, false, &page);
-        let (mut flow, _) = Flow::new(options, Memory::default(), Some(page));
+        let (mut flow, _) = Flow::new(options, Memory::default(), Some(page), Lang::En);
         connected(&mut flow, "KANG", "");
         flow.on_event(ClientEvent::Message(welcome("k7m2q")));
         assert_eq!(
@@ -1231,7 +1278,7 @@ mod tests {
         // 친구가 공개 주소로 연 페이지에서도 같은 링크입니다.
         let page = Page::open(public, "/", Some(public));
         let options = LaunchOptions::from_page(None, None, None, false, &page);
-        let (mut flow, commands) = Flow::new(options, Memory::default(), Some(page));
+        let (mut flow, commands) = Flow::new(options, Memory::default(), Some(page), Lang::En);
         assert!(commands.is_empty());
         connected(&mut flow, "MIRO", "");
         flow.on_event(ClientEvent::Message(welcome("k7m2q")));
@@ -1251,7 +1298,7 @@ mod tests {
             false,
             &page,
         );
-        let (mut flow, _) = Flow::new(options, Memory::default(), Some(page));
+        let (mut flow, _) = Flow::new(options, Memory::default(), Some(page), Lang::En);
         connected(&mut flow, "KANG", "");
         flow.on_event(ClientEvent::Message(welcome("k7m2q")));
         assert_eq!(
@@ -1278,5 +1325,195 @@ mod tests {
         assert_eq!(flow.copy_invite(), None, "on the start screen");
         connected(&mut flow, "KANG", "k7m2q");
         assert_eq!(flow.copy_invite(), None, "while joining");
+    }
+
+    fn flow_in(system_lang: Lang, memory: Memory) -> Flow {
+        Flow::new(launch(None, None), memory, None, system_lang).0
+    }
+
+    #[test]
+    fn with_nothing_remembered_the_first_language_is_the_language_of_the_device() {
+        assert_eq!(flow_in(Lang::Ko, Memory::default()).lang(), Lang::Ko);
+        assert_eq!(flow_in(Lang::En, Memory::default()).lang(), Lang::En);
+    }
+
+    #[test]
+    fn a_remembered_language_comes_before_the_language_of_the_device() {
+        let mut memory = Memory::default();
+        memory.set_lang(Lang::En);
+        assert_eq!(flow_in(Lang::Ko, memory.clone()).lang(), Lang::En);
+
+        memory.set_lang(Lang::Ko);
+        assert_eq!(flow_in(Lang::En, memory).lang(), Lang::Ko);
+    }
+
+    #[test]
+    fn the_arrows_on_the_language_field_switch_the_language_and_save_it() {
+        let mut flow = flow_in(Lang::En, Memory::default());
+        flow.on_key(FormKey::Tab);
+        flow.on_key(FormKey::Tab);
+        assert_eq!(form(&flow).focus, Focus::Language);
+
+        let commands = flow.on_key(FormKey::Right);
+
+        assert_eq!(flow.lang(), Lang::Ko);
+        let [Command::Save(text)] = &commands[..] else {
+            panic!("expected one Save, got {commands:?}");
+        };
+        assert_eq!(Memory::parse(text).lang(), Some(Lang::Ko));
+
+        let commands = flow.on_key(FormKey::Left);
+        assert_eq!(
+            flow.lang(),
+            Lang::En,
+            "either arrow switches between two languages"
+        );
+        let [Command::Save(text)] = &commands[..] else {
+            panic!("expected one Save, got {commands:?}");
+        };
+        assert_eq!(Memory::parse(text).lang(), Some(Lang::En));
+    }
+
+    #[test]
+    fn the_arrows_on_the_name_and_the_room_do_not_switch_the_language() {
+        let mut flow = flow_in(Lang::En, Memory::default());
+        assert_eq!(form(&flow).focus, Focus::Name);
+        assert_eq!(flow.on_key(FormKey::Right), vec![]);
+        flow.on_key(FormKey::Tab);
+        assert_eq!(form(&flow).focus, Focus::Room);
+        assert_eq!(flow.on_key(FormKey::Left), vec![]);
+        assert_eq!(flow.lang(), Lang::En);
+    }
+
+    #[test]
+    fn typing_while_the_language_field_is_focused_changes_nothing_and_saves_nothing() {
+        let mut flow = flow_in(Lang::En, Memory::default());
+        flow.on_key(FormKey::Tab);
+        flow.on_key(FormKey::Tab);
+
+        assert_eq!(flow.on_key(FormKey::Char('k')), vec![]);
+        assert_eq!(flow.on_key(FormKey::Commit("한".to_string())), vec![]);
+        assert_eq!(flow.lang(), Lang::En);
+        assert_eq!(form(&flow).name.text(), "");
+    }
+
+    #[test]
+    fn a_notice_on_the_start_screen_is_said_in_the_language_chosen_after_it_appeared() {
+        let mut flow = flow_in(Lang::En, Memory::default());
+        flow.on_key(FormKey::Enter);
+        let notice = form(&flow).notice.clone().expect("a name is asked for");
+        assert_eq!(Lang::En.say(&notice), "Enter a name");
+
+        flow.switch_lang();
+
+        assert_eq!(flow.lang(), Lang::Ko);
+        assert_eq!(
+            Lang::Ko.say(form(&flow).notice.as_ref().unwrap()),
+            "이름을 입력하십시오",
+            "the same notice, in the new language"
+        );
+    }
+
+    #[test]
+    fn a_language_chosen_in_the_room_is_saved_with_the_name_and_the_seat() {
+        let mut flow = joined("k7m2q");
+        assert_eq!(flow.lang(), Lang::En);
+
+        let commands = flow.switch_lang();
+
+        assert_eq!(flow.lang(), Lang::Ko);
+        let saved = Memory::parse(&saved_text(&commands));
+        assert_eq!(saved.lang(), Some(Lang::Ko));
+        assert_eq!(saved.name().map(PlayerName::as_str), Some("KANG"));
+        assert_eq!(
+            saved.seat(SERVER, &RoomCode::parse("k7m2q").unwrap()),
+            Some(WELCOMED_TOKEN),
+            "the seat is not lost by choosing a language"
+        );
+        assert!(
+            flow.session().and_then(Session::joined).is_some(),
+            "the room goes on"
+        );
+    }
+
+    #[test]
+    fn the_language_survives_a_restart_and_leaving_a_room() {
+        let mut flow = joined("k7m2q");
+        let saved = saved_text(&flow.switch_lang());
+
+        let (restarted, _) = Flow::new(launch(None, None), Memory::parse(&saved), None, Lang::En);
+        assert_eq!(restarted.lang(), Lang::Ko);
+
+        flow.leave();
+        assert_eq!(flow.lang(), Lang::Ko, "leaving the room keeps the language");
+        assert!(matches!(flow.screen(), Screen::Start(_)));
+    }
+
+    #[test]
+    fn a_launch_problem_is_kept_as_a_kind_so_it_follows_the_language() {
+        let bad = LaunchOptions::from_values(None, None, Some("http://x".to_string()), false);
+        let (mut flow, _) = Flow::new(bad, Memory::default(), None, Lang::En);
+        let notice = form(&flow).notice.clone().unwrap();
+        assert_eq!(
+            Lang::En.say(&notice),
+            "server address must start with ws:// or wss://, got http://x"
+        );
+
+        flow.switch_lang();
+        type_text(&mut flow, "KANG");
+        flow.on_key(FormKey::Enter);
+        assert_eq!(
+            Lang::Ko.say(form(&flow).notice.as_ref().unwrap()),
+            "서버 주소는 ws:// 또는 wss://로 시작해야 합니다 (입력: http://x)"
+        );
+    }
+
+    #[test]
+    fn a_hangul_name_joins_with_its_letters_whole() {
+        let mut flow = start(launch(None, None), Memory::default());
+        type_text(&mut flow, "기태");
+        flow.on_key(FormKey::Tab);
+        type_text(&mut flow, "k7m2q");
+        flow.on_key(FormKey::Enter);
+
+        let commands = flow.on_event(ClientEvent::Connected);
+
+        assert_eq!(
+            commands,
+            vec![Command::Send(ClientMsg::Join {
+                version: PROTOCOL_VERSION,
+                room: Some("k7m2q".to_string()),
+                name: "기태".to_string(),
+                token: None,
+            })]
+        );
+    }
+
+    #[test]
+    fn a_hangul_name_from_the_link_or_the_arguments_is_taken_like_any_other() {
+        let (flow, commands) = Flow::new(
+            launch(Some("k7m2q"), Some("기태")),
+            Memory::default(),
+            None,
+            Lang::Ko,
+        );
+        assert_eq!(
+            commands,
+            vec![Command::Connect {
+                server: SERVER.to_string()
+            }]
+        );
+        assert!(matches!(flow.screen(), Screen::Playing(_)));
+
+        let (flow, _) = Flow::new(
+            launch(Some("k7m2q"), Some("ㄱㅏ")),
+            Memory::default(),
+            None,
+            Lang::Ko,
+        );
+        assert_eq!(
+            Lang::Ko.say(form(&flow).notice.as_ref().unwrap()),
+            "이름에 쓸 수 없는 글자가 있습니다 ('ㄱ'). 한글, 영문자, 숫자, 띄어쓰기, -, _만 쓸 수 있습니다"
+        );
     }
 }

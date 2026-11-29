@@ -502,7 +502,7 @@ pub fn update(
         copied: flash.copied(time.elapsed_secs_f64()),
     };
     let hud = match flow.0.session() {
-        Some(session) => Hud::of(session, frame.0.as_ref(), invite),
+        Some(session) => Hud::of(session, frame.0.as_ref(), invite, flow.0.lang()),
         None => Hud::none(),
     };
 
@@ -759,5 +759,33 @@ mod tests {
         assert_eq!(leave_display(&app), Display::None);
         assert_eq!(text_of(&app, |nodes| nodes.leave_title), "");
         assert_eq!(text_of(&app, |nodes| nodes.leave_action), "");
+    }
+
+    #[test]
+    fn the_drop_key_and_the_leave_prompt_are_drawn_in_the_language_of_the_screen_and_change_with_it()
+     {
+        let mut app = drawn();
+        app.world_mut().resource_mut::<CurrentFrame>().0 = Some(night_with(WireLoadout {
+            held: WireWeaponKind::Bow,
+            spare: Some(WireWeaponKind::Sword),
+        }));
+        press(&mut app, RoomKey::Escape);
+        assert_eq!(text_of(&app, |nodes| nodes.drop_weapon), "G  DROP");
+        assert_eq!(text_of(&app, |nodes| nodes.leave_title), "LEAVE THE ROOM?");
+
+        app.world_mut().resource_mut::<ClientFlow>().0.switch_lang();
+        app.update();
+
+        assert_eq!(text_of(&app, |nodes| nodes.drop_weapon), "G  버리기");
+        assert_eq!(
+            text_of(&app, |nodes| nodes.leave_title),
+            "방을 나가시겠습니까?"
+        );
+        assert_eq!(
+            text_of(&app, |nodes| nodes.leave_action),
+            "Enter  나가기      Esc  머무르기"
+        );
+        assert_eq!(text_of(&app, |nodes| nodes.connection), "접속됨");
+        assert_eq!(text_of(&app, |nodes| nodes.weapon), "무기  [활]  검  [Q]");
     }
 }

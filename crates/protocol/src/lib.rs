@@ -49,7 +49,9 @@ pub use snapshot::{
     WirePlayer, WireProjectile, WirePrompt, WireRepairTarget, WireShot, WireStruck,
     WireStructureKind, WireTower, WireTowerState, WireWagon, WireWeaponKind,
 };
-pub use transport::{ClientEvent, ClientTransport, LinkId, PeerKey, ServerEvent, ServerTransport};
+pub use transport::{
+    ClientEvent, ClientTransport, Disconnect, LinkId, PeerKey, ServerEvent, ServerTransport,
+};
 pub use units::{WireAngle, WirePos, WireRect, WireTile};
 pub use welcome::{
     BossInfo, MonsterKindInfo, NodeInfo, RackInfo, StructureKindInfo, WeaponInfo, Welcome,

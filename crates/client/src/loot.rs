@@ -4,17 +4,17 @@
 //! 상자는 타일 하나 위에 서 있는 황금색 상자입니다. 움직이지 않고 열면 사라지므로 만들 때 한 번만 놓습니다.
 //! 상자 안의 무기는 스냅샷에 없으므로 화면에도 나타나지 않습니다.
 //! 바닥의 무기는 무기마다 색이 다른 납작한 원이고 위에 이름이 떠 있습니다. 다른 플레이어가 줍고 맞바꾸면 번호와 자리는 그대로이고 무기만 바뀌므로,
-//! 개체를 새로 만들지 않고 색과 이름을 바꿉니다.
+//! 개체를 새로 만들지 않고 색과 이름을 바꿉니다. 이름의 글자는 지금 언어로 프레임마다 맞춥니다(`name_weapons`).
 //! 진열대는 무기마다 색이 다른 상자이고 위에 무기의 이름이 떠 있습니다. 위치와 무기는 입장 안내에 있고, 야영지의 스냅샷일 때만 보입니다.
 //! 집어도 진열은 그대로이므로 개체를 만들 때 한 번만 놓습니다.
 
 use bevy::prelude::*;
-use caravan_client_core::weapon_name;
+use caravan_client_core::Phrase;
 use caravan_protocol::{WirePhase, WireWeaponKind};
 
 use crate::config;
 use crate::convert;
-use crate::net::CurrentFrame;
+use crate::net::{ClientFlow, CurrentFrame};
 use crate::palette::Palette;
 use crate::registry::Registry;
 use crate::view::Scene;
@@ -41,6 +41,21 @@ pub struct GroundWeaponView {
     kind: WireWeaponKind,
     disc: Entity,
     label: Entity,
+}
+
+/// 무기의 이름을 띄운 글자가 어느 무기의 이름인지입니다. 글자 자체는 `name_weapons`가 지금 언어로 정하므로, 언어를 바꾸면 이미 놓인 이름도 바뀝니다.
+#[derive(Component)]
+pub struct WeaponLabel(WireWeaponKind);
+
+/// 무기의 이름을 지금 언어의 글자로 맞춥니다. 바닥의 무기와 야영지의 진열대가 모두 이 시스템으로 이름을 얻습니다.
+pub fn name_weapons(flow: Res<ClientFlow>, mut labels: Query<(&WeaponLabel, &mut Text2d)>) {
+    let lang = flow.0.lang();
+    for (label, mut text) in &mut labels {
+        let wanted = lang.say(&Phrase::WeaponName(label.0));
+        if text.0 != wanted {
+            text.0 = wanted;
+        }
+    }
 }
 
 /// 스냅샷의 무기 상자에 맞게 상자를 만들고 지웁니다. 낮이 끝나거나 상자를 열면 스냅샷에서 사라져서 지워집니다.
@@ -101,7 +116,8 @@ pub fn sync_racks(
             }
             let label = commands
                 .spawn((
-                    Text2d::new(weapon_name(rack.kind)),
+                    Text2d::new(""),
+                    WeaponLabel(rack.kind),
                     TextFont {
                         font_size: FontSize::Px(config::GROUND_WEAPON_LABEL_SIZE),
                         ..default()
@@ -133,7 +149,7 @@ pub fn sync_ground_weapons(
     mut commands: Commands,
     mut views: Query<&mut GroundWeaponView>,
     mut discs: Query<&mut MeshMaterial2d<ColorMaterial>>,
-    mut labels: Query<&mut Text2d>,
+    mut labels: Query<&mut WeaponLabel>,
 ) {
     let Some(frame) = &frame.0 else {
         return;
@@ -152,8 +168,8 @@ pub fn sync_ground_weapons(
                 if let Ok(mut material) = discs.get_mut(view.disc) {
                     material.0 = palette.weapons.of(weapon.kind);
                 }
-                if let Ok(mut text) = labels.get_mut(view.label) {
-                    text.0 = weapon_name(weapon.kind).to_string();
+                if let Ok(mut label) = labels.get_mut(view.label) {
+                    label.0 = weapon.kind;
                 }
             }
             None => {
@@ -166,7 +182,8 @@ pub fn sync_ground_weapons(
                     .id();
                 let label = commands
                     .spawn((
-                        Text2d::new(weapon_name(weapon.kind)),
+                        Text2d::new(""),
+                        WeaponLabel(weapon.kind),
                         TextFont {
                             font_size: FontSize::Px(config::GROUND_WEAPON_LABEL_SIZE),
                             ..default()
@@ -223,6 +240,7 @@ mod tests {
                     sync_chests.run_if(resource_exists::<Scene>),
                     sync_ground_weapons.run_if(resource_exists::<Scene>),
                     sync_racks.run_if(resource_exists::<Scene>),
+                    name_weapons.run_if(resource_exists::<Scene>),
                 )
                     .chain(),
             );
@@ -338,6 +356,50 @@ mod tests {
             bow_color
         );
         assert_eq!(app.world().get::<Text2d>(label).unwrap().0, "BOW");
+    }
+
+    #[test]
+    fn the_names_on_the_ground_and_on_the_racks_follow_the_language_without_new_entities() {
+        let mut app = app();
+        show_in(
+            &mut app,
+            WirePhase::Camp {
+                ready: vec![],
+                starting_in: None,
+                struck: vec![],
+            },
+            Vec::new(),
+            vec![lying(1, WireWeaponKind::Spear)],
+        );
+        let names = |app: &mut App| -> Vec<String> {
+            let world = app.world_mut();
+            let mut names: Vec<String> = world
+                .query::<&Text2d>()
+                .iter(world)
+                .map(|text| text.0.clone())
+                .collect();
+            names.sort();
+            names
+        };
+        let before = names(&mut app);
+        assert_eq!(before.len(), 7, "six racks and one weapon on the ground");
+        assert!(before.contains(&"SPEAR".to_string()));
+        let entities = count::<Text2d>(&mut app);
+
+        app.world_mut().resource_mut::<ClientFlow>().0.switch_lang();
+        app.update();
+
+        let after = names(&mut app);
+        assert_eq!(after, ["검", "대검", "석궁", "소총", "창", "창", "활"]);
+        assert_eq!(
+            count::<Text2d>(&mut app),
+            entities,
+            "the same labels, new letters"
+        );
+
+        app.world_mut().resource_mut::<ClientFlow>().0.switch_lang();
+        app.update();
+        assert_eq!(names(&mut app), before);
     }
 
     #[test]

@@ -258,7 +258,7 @@ pub enum WireTowerState {
     },
 }
 
-/// 포탑의 마지막 사격입니다. 감시탑이 쏜 몬스터와 스턴 포탑이 스턴을 건 몬스터가 같은 값에 담깁니다.
+/// 포탑의 마지막 사격입니다. 감시탑이 쏜 몬스터와 기절 포탑이 기절을 건 몬스터가 같은 값에 담깁니다.
 /// 클라이언트는 `tick`이 최근일 때만 `target`을 향한 사격 선을 그립니다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireShot {

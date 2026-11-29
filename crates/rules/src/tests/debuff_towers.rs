@@ -1,4 +1,4 @@
-//! 피해 없이 몬스터에게 효과만 거는 포탑(감속 포탑, 스턴 포탑)을 확인합니다. 효과는 `MonsterEffects`의 질문과 몬스터가 걸은 거리로 읽고,
+//! 피해 없이 몬스터에게 효과만 거는 포탑(감속 포탑, 기절 포탑)을 확인합니다. 효과는 `MonsterEffects`의 질문과 몬스터가 걸은 거리로 읽고,
 //! 포탑의 사격은 `TowerState::Standing`의 `last_shot`으로 읽습니다.
 //!
 //! 시나리오는 20 x 20 맵이고 마차는 (17, 17)에서 (19, 19)까지입니다. 걷는 몬스터는 (5, 18)에서 마차를 향해 동쪽으로 걷습니다.
@@ -45,7 +45,7 @@ fn walked_in_a_tick(s: &mut Scenario, id: MonsterId) -> f32 {
     s.monster(id).unwrap().pos.distance(before)
 }
 
-/// 포탑의 마지막 사격입니다. 스턴 포탑이 효과를 건 몬스터가 여기에 남습니다.
+/// 포탑의 마지막 사격입니다. 기절 포탑이 효과를 건 몬스터가 여기에 남습니다.
 fn last_shot(s: &Scenario, id: TowerId) -> Option<Shot> {
     match s
         .sim
@@ -260,7 +260,7 @@ fn a_stun_tower_skips_a_monster_that_is_immune_to_stun() {
     let owner = s.player_at(2.0, 2.0);
     let near = s.monster_at(3.5, 10.5);
     let far = s.monster_at(5.0, 10.5);
-    // 한 Tick짜리 스턴이 끝나면 near는 면역입니다. 포탑은 그 뒤에 섭니다.
+    // 한 Tick짜리 기절이 끝나면 near는 면역입니다. 포탑은 그 뒤에 섭니다.
     s.afflict(near, Debuff::Stun { secs: 0.05 }, owner);
     s.run_ticks(1);
     assert!(!effects_of(&s, near).is_stunned(), "its stun is over");
@@ -283,7 +283,7 @@ fn a_stun_tower_with_nothing_to_stun_does_not_shoot_and_does_not_spend_its_coold
     let monster = s.monster_at(3.5, 10.5);
     s.afflict(monster, Debuff::Stun { secs: 0.8 }, owner);
 
-    // 스턴 0.8초와 면역 2초 동안에는 걸 수 없습니다. 면역이 끝난 다음 Tick에 곧바로 겁니다.
+    // 기절 0.8초와 면역 2초 동안에는 걸 수 없습니다. 면역이 끝난 다음 Tick에 곧바로 겁니다.
     s.run_ticks(s.ticks(0.8) + s.ticks(2.0));
     assert_eq!(last_shot(&s, tower), None, "nothing to stun until now");
     assert!(!effects_of(&s, monster).is_stunned());

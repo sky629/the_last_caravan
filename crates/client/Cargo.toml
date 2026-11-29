@@ -16,13 +16,31 @@ caravan_client_core.workspace = true
 caravan_ws_client.workspace = true
 bevy.workspace = true
 
-# PC는 운영체제의 클립보드로 붙여 넣고 링크를 복사합니다. 웹은 브라우저의 클립보드를 씁니다.
+# PC는 운영체제의 클립보드로 붙여 넣고 링크를 복사하며, 운영체제의 언어로 처음의 화면 언어를 정합니다.
+# 웹은 브라우저의 클립보드와 언어를 쓰고, 한글 입력기의 조합은 숨은 입력 칸(`web_ime.rs`)으로 받습니다.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 bevy = { workspace = true, features = ["system_clipboard"] }
+sys-locale.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 bevy = { workspace = true, features = ["web"] }
-web-sys = { workspace = true, features = ["Document", "Element"] }
+wasm-bindgen.workspace = true
+web-sys = { workspace = true, features = [
+    "ClipboardEvent",
+    "CompositionEvent",
+    "CssStyleDeclaration",
+    "DataTransfer",
+    "Document",
+    "Element",
+    "Event",
+    "EventTarget",
+    "HtmlElement",
+    "HtmlInputElement",
+    "InputEvent",
+    "KeyboardEvent",
+    "Navigator",
+    "Node",
+] }
 
 [lints]
 workspace = true

@@ -1,10 +1,11 @@
-//! 이 기기가 기억하는 것입니다: 지난번에 쓴 이름, 서버마다 마지막으로 입장한 방 코드, 그 방에서 내 자리의 표식.
+//! 이 기기가 기억하는 것입니다: 지난번에 쓴 이름, 화면의 언어, 서버마다 마지막으로 입장한 방 코드, 그 방에서 내 자리의 표식.
 //!
 //! 형식은 한 줄에 하나인 탭(`<TAB>`)으로 나눈 글자이고, 웹과 PC가 같은 글자를 씁니다. 저장하는 곳만 다릅니다
 //! (웹은 `localStorage`의 `caravan.memory` 하나, PC는 설정 폴더의 `memory.txt`, `caravan_client`의 `storage.rs`).
 //!
 //! ```text
 //! name<TAB>KANG
+//! lang<TAB>ko
 //! room<TAB>ws://127.0.0.1:7777<TAB>k7m2q
 //! seat<TAB>ws://127.0.0.1:7777<TAB>k7m2q<TAB>00017f80abcdefff1020304050607008
 //! ```
@@ -19,9 +20,13 @@ use std::collections::BTreeMap;
 
 use caravan_protocol::{PlayerName, RoomCode, SeatToken};
 
+use crate::text::Lang;
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Memory {
     name: Option<PlayerName>,
+    /// 사람이 고른 화면의 언어입니다. 고른 적이 없으면 없고, 그때는 기기의 언어로 정합니다.
+    lang: Option<Lang>,
     /// 서버 주소마다 마지막으로 입장한 방 코드입니다.
     last_room: BTreeMap<String, RoomCode>,
     /// 서버 주소마다 마지막으로 입장한 방과 그 방의 내 자리의 표식입니다. `last_room`에 있는 방과 같은 방이거나, 스스로 나가서 없습니다.
@@ -40,6 +45,7 @@ impl Memory {
                         memory.name = Some(name);
                     }
                 }
+                ["lang", code] => memory.lang = Lang::from_code(code).or(memory.lang),
                 ["room", server, room] => {
                     if let Ok(room) = RoomCode::parse(room) {
                         memory.last_room.insert(server.to_string(), room);
@@ -64,6 +70,9 @@ impl Memory {
         if let Some(name) = &self.name {
             text.push_str(&format!("name\t{name}\n"));
         }
+        if let Some(lang) = self.lang {
+            text.push_str(&format!("lang\t{}\n", lang.code()));
+        }
         for (server, room) in &self.last_room {
             text.push_str(&format!("room\t{server}\t{room}\n"));
         }
@@ -75,6 +84,16 @@ impl Memory {
 
     pub fn name(&self) -> Option<&PlayerName> {
         self.name.as_ref()
+    }
+
+    /// 사람이 고른 언어입니다. 고른 적이 없으면 없습니다.
+    pub fn lang(&self) -> Option<Lang> {
+        self.lang
+    }
+
+    /// 사람이 언어를 골랐습니다. 다음 실행에도 이 언어로 시작합니다.
+    pub fn set_lang(&mut self, lang: Lang) {
+        self.lang = Some(lang);
     }
 
     pub fn last_room(&self, server: &str) -> Option<&RoomCode> {
@@ -203,6 +222,47 @@ mod tests {
         );
         let loaded = Memory::parse(&memory.to_text());
         assert_eq!(loaded, memory, "what was forgotten stays forgotten");
+    }
+
+    #[test]
+    fn the_language_a_person_chose_comes_back_after_saving_and_loading() {
+        let mut memory = Memory::default();
+        assert_eq!(memory.lang(), None, "nothing chosen yet");
+        assert_eq!(memory.to_text(), "", "nothing chosen, nothing saved");
+
+        memory.set_lang(Lang::Ko);
+        let loaded = Memory::parse(&memory.to_text());
+        assert_eq!(loaded.lang(), Some(Lang::Ko));
+        assert_eq!(loaded, memory);
+
+        let mut loaded = loaded;
+        loaded.set_lang(Lang::En);
+        assert_eq!(Memory::parse(&loaded.to_text()).lang(), Some(Lang::En));
+    }
+
+    #[test]
+    fn a_language_the_game_does_not_know_is_dropped_and_the_rest_is_kept() {
+        let memory = Memory::parse("lang\tfr\nname\tKANG\nlang\t\nlang\tko\textra\n");
+
+        assert_eq!(memory.lang(), None);
+        assert_eq!(memory.name().map(PlayerName::as_str), Some("KANG"));
+
+        let later_bad = Memory::parse("lang\tko\nlang\tfr\n");
+        assert_eq!(
+            later_bad.lang(),
+            Some(Lang::Ko),
+            "a line that cannot be read does not erase a good one"
+        );
+    }
+
+    #[test]
+    fn the_language_stays_when_a_join_is_remembered_and_when_a_seat_is_forgotten() {
+        let mut memory = Memory::default();
+        memory.set_lang(Lang::Ko);
+        memory.remember_join("ws://a:1", &name("KANG"), &room("first"), TOKEN);
+        memory.forget_seat("ws://a:1");
+
+        assert_eq!(Memory::parse(&memory.to_text()).lang(), Some(Lang::Ko));
     }
 
     #[test]

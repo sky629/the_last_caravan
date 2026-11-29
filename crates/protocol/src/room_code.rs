@@ -46,17 +46,3 @@ impl fmt::Display for RoomCode {
         f.write_str(&self.0)
     }
 }
-
-impl fmt::Display for RoomCodeError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            RoomCodeError::Empty => write!(f, "room code is empty"),
-            RoomCodeError::TooLong { max } => {
-                write!(f, "room code is longer than {max} characters")
-            }
-            RoomCodeError::BadChar(c) => {
-                write!(f, "room code contains '{c}'; use a-z, 0-9, - or _")
-            }
-        }
-    }
-}

@@ -7,11 +7,11 @@ use bevy::prelude::*;
 use bevy::text::{Justify, TextLayout};
 use bevy::window::PrimaryWindow;
 use caravan_client_core::camera::{self, ViewRect};
-use caravan_client_core::{Setting, boss_view};
+use caravan_client_core::{Phrase, Setting, boss_view};
 
 use crate::config;
 use crate::convert;
-use crate::net::CurrentFrame;
+use crate::net::{ClientFlow, CurrentFrame};
 use crate::view::Scene;
 
 /// 카메라가 마지막으로 따라간 세계의 모습입니다. 값이 바뀌면 세계가 다시 놓여서 캐릭터가 등장 지점으로 돌아간 것이므로 카메라를 곧바로 옮깁니다.
@@ -29,13 +29,6 @@ pub enum Marked {
 
 impl Marked {
     const ALL: [Marked; 2] = [Marked::Wagon, Marked::Boss];
-
-    fn name(self) -> &'static str {
-        match self {
-            Marked::Wagon => "WAGON",
-            Marked::Boss => "BOSS",
-        }
-    }
 
     fn color(self) -> Color {
         match self {
@@ -115,9 +108,10 @@ pub fn follow(
     camera.translation.y = center.y;
 }
 
-/// 마차나 보스가 화면 밖에 있으면 표시를 그쪽 가장자리에 놓고 「WAGON 23」이나 「BOSS 17」처럼 내 캐릭터에서 그것까지의 타일 수를 적습니다.
+/// 마차나 보스가 화면 밖에 있으면 표시를 그쪽 가장자리에 놓고 「WAGON 23」이나 「BOSS 17」(한국어는 「마차 23」, 「보스 17」)처럼 내 캐릭터에서 그것까지의 타일 수를 적습니다.
 /// 보스의 자리는 스냅샷의 보스 몸에서 오므로, 보스가 없는 때에는 보스의 표시가 숨습니다.
 pub fn mark_off_screen(
+    flow: Res<ClientFlow>,
     frame: Res<CurrentFrame>,
     scene: Res<Scene>,
     window: Single<&Window, With<PrimaryWindow>>,
@@ -157,7 +151,10 @@ pub fn mark_off_screen(
         visibility.set_if_neq(Visibility::Inherited);
         node.left = percent(shown.anchor.x * 100.0);
         node.top = percent(shown.anchor.y * 100.0);
-        let label = format!("{} {}", marked.name(), shown.distance_tiles);
+        let label = flow.0.lang().say(&match marked {
+            Marked::Wagon => Phrase::WagonAt(shown.distance_tiles),
+            Marked::Boss => Phrase::BossAt(shown.distance_tiles),
+        });
         if text.0 != label {
             text.0 = label;
         }
@@ -347,6 +344,22 @@ mod tests {
             marker(&mut app, Marked::Wagon).0,
             Visibility::Hidden,
             "back in view"
+        );
+    }
+
+    #[test]
+    fn the_edge_markers_are_said_in_the_language_of_the_screen_and_change_with_it() {
+        let mut app = app();
+        show(&mut app, 2, 5.0, 5.0);
+        assert_eq!(marker(&mut app, Marked::Wagon).1, "WAGON 38");
+
+        app.world_mut().resource_mut::<ClientFlow>().0.switch_lang();
+        app.update();
+
+        assert_eq!(
+            marker(&mut app, Marked::Wagon).1,
+            "마차 38",
+            "the same distance in the new language, at once"
         );
     }
 

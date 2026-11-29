@@ -15,16 +15,16 @@
 //! 끝난 상태(Rejected, Disconnected, Unreachable, Failed, TakenOver)가 되면 `Flow`가 접속을 버리고 시작 화면으로 돌아갑니다.
 
 use caravan_protocol::{
-    ClientEvent, ClientMsg, PROTOCOL_VERSION, PlayerName, RejectReason, RoomCode, SeatToken,
-    ServerMsg, Snapshot, Welcome, WireMember, WireReport, WireRoster, check_welcome,
+    ClientEvent, ClientMsg, Disconnect, PROTOCOL_VERSION, PlayerName, RejectReason, RoomCode,
+    SeatToken, ServerMsg, Snapshot, Welcome, WireMember, WireReport, WireRoster, check_welcome,
 };
 use caravan_rules::Vec2;
 
-use crate::hud::reject_text;
 use crate::input::{Controls, InputSender};
 use crate::interp::{Frame, SnapshotBuffer};
 use crate::leave::LeavePrompt;
 use crate::start::JoinRequest;
+use crate::text::{Lang, Phrase};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Session {
@@ -50,18 +50,18 @@ pub enum Session {
     },
     /// 열려 있던 접속이 끝났습니다. 자동 재접속은 없습니다.
     Disconnected {
-        reason: String,
+        reason: Disconnect,
     },
     /// 접속이 한 번도 열리지 않고 끝났습니다. 서버가 꺼져 있거나 주소가 틀린 경우도 있고, 서버가 응답했지만 접속을 받지 않은 경우도 있습니다.
     /// 접속 방식이 알려 준 이유는 `reason`에 보관해서 시도한 서버 주소와 함께 보여 줍니다.
     /// 브라우저는 이유를 알려 주지 않고 접속 방식이 일반적인 문구를 채우므로, 이 경우 `reason`은 `None`입니다.
     Unreachable {
         server: String,
-        reason: Option<String>,
+        reason: Option<Disconnect>,
     },
-    /// 실행 인자가 잘못되었거나 접속을 시작하지 못했습니다.
+    /// 서버가 보낸 입장 안내를 믿을 수 없어서 입장하지 못했습니다. `detail`은 어느 값이 한도를 넘었는지 알려 주는 설명입니다.
     Failed {
-        reason: String,
+        detail: String,
     },
     /// 같은 표식의 새 접속이 이 접속의 자리를 이어받았습니다. 서버는 이 접속을 닫지 않으므로, 이유를 읽은 쪽이 닫습니다.
     TakenOver,
@@ -178,9 +178,7 @@ impl Session {
                         }
                         Session::InRoom(Box::new(joined))
                     }
-                    Err(reason) => Session::Failed {
-                        reason: format!("the server sent an unusable welcome: {reason}"),
-                    },
+                    Err(detail) => Session::Failed { detail },
                 };
                 None
             }
@@ -226,7 +224,7 @@ impl Session {
             (Session::Connecting { server, .. }, ClientEvent::Disconnected { reason }) => {
                 *self = Session::Unreachable {
                     server: server.clone(),
-                    reason: transport_reason(reason),
+                    reason: useful_reason(reason),
                 };
                 None
             }
@@ -301,54 +299,35 @@ impl Session {
             .map(ClientMsg::Input)
     }
 
-    /// 끝난 상태(`is_over`)의 이유입니다. `Flow`가 시작 화면으로 돌아가면서 안내 한 줄로 보여 주고, 접속 상태 문장(`status_text`)도 이 값으로 만듭니다.
+    /// 끝난 상태(`is_over`)의 이유입니다. `Flow`가 시작 화면으로 돌아가면서 안내 한 줄로 보여 주고, 접속 상태(`status`)도 이 값으로 만듭니다.
     /// 그 밖의 상태에서는 없습니다.
     pub fn problem(&self) -> Option<Problem> {
         match self {
-            Session::Rejected { reason } => Some(Problem {
-                heading: "Join rejected",
-                reason: reject_text(*reason),
-            }),
-            Session::Disconnected { reason } => Some(Problem {
-                heading: "Disconnected",
+            Session::Rejected { reason } => Some(Problem::Rejected(*reason)),
+            Session::Disconnected { reason } => Some(Problem::Disconnected(reason.clone())),
+            Session::Unreachable { server, reason } => Some(Problem::Unreachable {
+                server: server.clone(),
                 reason: reason.clone(),
             }),
-            Session::Unreachable { server, reason } => Some(Problem {
-                heading: "Cannot reach the server",
-                reason: match reason {
-                    Some(reason) => format!(
-                        "Could not open {server} ({reason}). Check the address and that the server is running."
-                    ),
-                    None => format!(
-                        "Could not open {server}. Check the address and that the server is running."
-                    ),
-                },
+            Session::Failed { detail } => Some(Problem::Failed {
+                detail: detail.clone(),
             }),
-            Session::Failed { reason } => Some(Problem {
-                heading: "Cannot start",
-                reason: reason.clone(),
-            }),
-            Session::TakenOver => Some(Problem {
-                heading: "Seat taken over",
-                reason: "Another window took over this seat".to_string(),
-            }),
+            Session::TakenOver => Some(Problem::TakenOver),
             _ => None,
         }
     }
 
-    /// 화면의 접속 상태 표시줄에 쓰는 문장입니다. Bevy의 기본 글꼴은 영문만 표시하므로 영어로 씁니다.
-    pub fn status_text(&self) -> String {
+    /// 화면의 접속 상태 표시줄에 쓰는 문구입니다. 어느 언어로 보일지는 그리는 쪽이 정합니다.
+    pub fn status(&self) -> Phrase {
         match (self, self.problem()) {
-            (_, Some(Problem { heading, reason })) => format!("{heading}: {reason}"),
-            (Session::Connecting { request, .. }, None) => match &request.room {
-                Some(room) => format!("Connecting... (room {room})"),
-                None => "Connecting... (new room)".to_string(),
+            (_, Some(problem)) => Phrase::Problem(problem),
+            (Session::Connecting { request, .. }, None) => Phrase::Connecting {
+                room: request.room.as_ref().map(ToString::to_string),
             },
-            (Session::Joining { request, .. }, None) => match &request.room {
-                Some(room) => format!("Joining room {room}..."),
-                None => "Creating a room...".to_string(),
+            (Session::Joining { request, .. }, None) => Phrase::Joining {
+                room: request.room.as_ref().map(ToString::to_string),
             },
-            _ => "Connected".to_string(),
+            _ => Phrase::Connected,
         }
     }
 }
@@ -356,35 +335,55 @@ impl Session {
 /// 입장 안내를 처음 믿기 전에 하는 확인입니다. 통과하면 서버가 알려 준 방 코드를 돌려줍니다.
 fn checked_room(welcome: &Welcome) -> Result<RoomCode, String> {
     check_welcome(welcome)?;
-    RoomCode::parse(&welcome.room).map_err(|err| format!("room code: {err}"))
+    RoomCode::parse(&welcome.room).map_err(|err| Lang::En.say(&Phrase::RoomProblem(err)))
 }
 
 /// 접속 방식이 알려 준 이유 중 사용자에게 도움이 되는 것만 남깁니다.
 /// 브라우저가 이유를 모를 때 접속 방식이 채우는 `Unknown error`와 빈 문자열은 정보가 없으므로 버립니다.
-fn transport_reason(reason: String) -> Option<String> {
-    let reason = reason.trim();
-    if reason.is_empty() || reason.eq_ignore_ascii_case("Unknown error") {
-        None
-    } else {
-        Some(reason.to_string())
+fn useful_reason(reason: Disconnect) -> Option<Disconnect> {
+    match reason {
+        Disconnect::Transport(text)
+            if text.trim().is_empty() || text.trim().eq_ignore_ascii_case("Unknown error") =>
+        {
+            None
+        }
+        Disconnect::Transport(text) => Some(Disconnect::Transport(text.trim().to_string())),
+        other => Some(other),
     }
 }
 
-/// 끝난 상태의 이유입니다. `heading`은 짧은 제목이고 `reason`은 서버나 접속 방식이 알려 준 이유, 또는 사용자가 확인할 내용입니다.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Problem {
-    pub heading: &'static str,
-    pub reason: String,
+/// 끝난 상태의 이유입니다. 문구로 바꾸는 일(제목과 이유의 글자)은 `text` 모듈이 합니다.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Problem {
+    /// 서버가 입장을 거절했습니다.
+    Rejected(RejectReason),
+    /// 열려 있던 접속이 끊겼습니다.
+    Disconnected(Disconnect),
+    /// 접속이 한 번도 열리지 않았습니다. 시도한 서버 주소와, 접속 방식이 알려 준 쓸 만한 이유입니다.
+    Unreachable {
+        server: String,
+        reason: Option<Disconnect>,
+    },
+    /// 서버가 보낸 입장 안내를 믿을 수 없습니다.
+    Failed { detail: String },
+    /// 같은 표식의 다른 접속이 이 자리를 이어받았습니다.
+    TakenOver,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::text::Lang;
     use caravan_protocol::{InputMsg, WireRecordRow};
     use caravan_rules::{Seed, Sim, Tuning};
 
     fn room() -> RoomCode {
         RoomCode::parse("test").unwrap()
+    }
+
+    /// 접속 상태 표시줄의 글자를 영어로 읽습니다.
+    fn said(session: &Session) -> String {
+        Lang::En.say(&session.status())
     }
 
     const SERVER: &str = "ws://127.0.0.1:7777";
@@ -503,15 +502,15 @@ mod tests {
 
         session.on_event(message(ServerMsg::Welcome(hostile)));
 
-        let Session::Failed { reason } = &session else {
+        let Session::Failed { detail } = &session else {
             panic!("expected Failed, got {session:?}");
         };
-        assert!(reason.contains("capacity"), "{reason}");
+        assert!(detail.contains("capacity"), "{detail}");
         assert!(session.is_over());
         assert!(session.joined().is_none());
         // 닫히는 접속이 거절 이유를 지우지 않고, 이후의 스냅샷은 그려지지 않습니다.
         session.on_event(ClientEvent::Disconnected {
-            reason: "closed".to_string(),
+            reason: Disconnect::Closed,
         });
         session.on_event(message(ServerMsg::Snapshot(Box::new(snapshot(1)))));
         assert!(matches!(session, Session::Failed { .. }));
@@ -519,35 +518,56 @@ mod tests {
     }
 
     #[test]
+    fn a_welcome_with_a_room_code_that_is_not_valid_says_why_in_words() {
+        let mut session = connecting();
+        session.on_event(ClientEvent::Connected);
+        let ServerMsg::Welcome(mut hostile) = welcome(3) else {
+            unreachable!("welcome() builds a Welcome");
+        };
+        hostile.room = "k7!".to_string();
+
+        session.on_event(message(ServerMsg::Welcome(hostile)));
+
+        let Session::Failed { detail } = &session else {
+            panic!("expected Failed, got {session:?}");
+        };
+        assert_eq!(detail, "room code contains '!'; use a-z, 0-9, - or _");
+    }
+
+    #[test]
     fn a_link_that_closes_before_it_opens_keeps_the_reason_and_names_the_server() {
         let mut session = connecting();
         session.on_event(ClientEvent::Disconnected {
-            reason: "Handshake not finished".to_string(),
+            reason: Disconnect::Transport("Handshake not finished".to_string()),
         });
 
         assert_eq!(
             session,
             Session::Unreachable {
                 server: SERVER.to_string(),
-                reason: Some("Handshake not finished".to_string()),
+                reason: Some(Disconnect::Transport("Handshake not finished".to_string())),
             }
         );
         assert!(session.is_over());
         assert_eq!(
             session.problem(),
-            Some(Problem {
-                heading: "Cannot reach the server",
-                reason: "Could not open ws://127.0.0.1:7777 (Handshake not finished). Check the address and that the server is running.".to_string(),
+            Some(Problem::Unreachable {
+                server: SERVER.to_string(),
+                reason: Some(Disconnect::Transport("Handshake not finished".to_string())),
             })
         );
 
         // 이어서 닫힘이 다시 알려져도 이유가 바뀌지 않습니다.
         session.on_event(ClientEvent::Disconnected {
-            reason: "closed".to_string(),
+            reason: Disconnect::Closed,
         });
         assert_eq!(
-            session.status_text(),
+            said(&session),
             "Cannot reach the server: Could not open ws://127.0.0.1:7777 (Handshake not finished). Check the address and that the server is running."
+        );
+        assert_eq!(
+            Lang::Ko.say(&session.status()),
+            "서버에 접속할 수 없습니다: ws://127.0.0.1:7777에 접속하지 못했습니다 (Handshake not finished). 주소가 맞는지, 서버가 켜져 있는지 확인하십시오"
         );
     }
 
@@ -556,7 +576,7 @@ mod tests {
         for reason in ["Unknown error", "unknown error", "", "  "] {
             let mut session = connecting();
             session.on_event(ClientEvent::Disconnected {
-                reason: reason.to_string(),
+                reason: Disconnect::Transport(reason.to_string()),
             });
 
             assert_eq!(
@@ -568,7 +588,7 @@ mod tests {
                 "reason {reason:?}"
             );
             assert_eq!(
-                session.status_text(),
+                said(&session),
                 "Cannot reach the server: Could not open ws://127.0.0.1:7777. Check the address and that the server is running.",
                 "reason {reason:?}"
             );
@@ -580,12 +600,16 @@ mod tests {
         let mut waiting_for_welcome = connecting();
         waiting_for_welcome.on_event(ClientEvent::Connected);
         waiting_for_welcome.on_event(ClientEvent::Disconnected {
-            reason: "the server closed the connection".to_string(),
+            reason: Disconnect::Closed,
         });
 
         assert_eq!(
-            waiting_for_welcome.status_text(),
+            said(&waiting_for_welcome),
             "Disconnected: the server closed the connection"
+        );
+        assert_eq!(
+            Lang::Ko.say(&waiting_for_welcome.status()),
+            "접속이 끊겼습니다: 서버가 접속을 닫았습니다"
         );
     }
 
@@ -595,7 +619,7 @@ mod tests {
         assert!(!in_room().is_over());
         let mut disconnected = in_room();
         disconnected.on_event(ClientEvent::Disconnected {
-            reason: "closed".to_string(),
+            reason: Disconnect::Closed,
         });
         assert!(disconnected.is_over());
     }
@@ -769,10 +793,14 @@ mod tests {
         let reason = RejectReason::RoomFull { capacity: 4 };
         session.on_event(message(ServerMsg::JoinRejected { reason }));
         session.on_event(ClientEvent::Disconnected {
-            reason: "closed".to_string(),
+            reason: Disconnect::Closed,
         });
         assert_eq!(session, Session::Rejected { reason });
-        assert_eq!(session.status_text(), "Join rejected: Room is full (4 / 4)");
+        assert_eq!(said(&session), "Join rejected: Room is full (4 / 4)");
+        assert_eq!(
+            Lang::Ko.say(&session.status()),
+            "입장이 거절되었습니다: 방이 가득 찼습니다 (4 / 4)"
+        );
     }
 
     #[test]
@@ -782,7 +810,7 @@ mod tests {
             (RejectReason::BadName, "Name must be"),
             (RejectReason::VersionMismatch { server: 9 }, "protocol 9"),
         ] {
-            let text = Session::Rejected { reason }.status_text();
+            let text = said(&Session::Rejected { reason });
             assert!(text.contains(expected), "{text}");
         }
     }
@@ -791,16 +819,16 @@ mod tests {
     fn losing_the_connection_in_the_room_ends_the_session() {
         let mut session = in_room();
         session.on_event(ClientEvent::Disconnected {
-            reason: "the server closed the connection".to_string(),
+            reason: Disconnect::Closed,
         });
         assert_eq!(
             session,
             Session::Disconnected {
-                reason: "the server closed the connection".to_string()
+                reason: Disconnect::Closed
             }
         );
         assert_eq!(
-            session.status_text(),
+            said(&session),
             "Disconnected: the server closed the connection"
         );
         assert_eq!(

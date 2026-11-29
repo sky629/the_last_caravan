@@ -8,8 +8,8 @@ use bevy::clipboard::Clipboard;
 use bevy::ecs::schedule::ScheduleConfigs;
 use bevy::ecs::system::ScheduleSystem;
 use bevy::prelude::*;
-use caravan_client_core::{Command, Flow, Frame, Joined, RoomKey, Session};
-use caravan_protocol::{ClientEvent, ClientTransport, ServerMsg, WirePhase};
+use caravan_client_core::{Command, Flow, Frame, Joined, Lang, RoomKey, Session};
+use caravan_protocol::{ClientEvent, ClientTransport, Disconnect, ServerMsg, WirePhase};
 use caravan_ws_client::WsClient;
 
 use crate::config;
@@ -23,6 +23,21 @@ pub struct Net {
     debug_net: bool,
     /// 기억하는 것을 남기는 곳입니다. 앱은 기기의 저장소(`storage::Device`)를, 시험은 메모리의 저장소(`testing::MemoryStore`)를 가집니다.
     store: Box<dyn Store>,
+}
+
+#[cfg(test)]
+impl Net {
+    /// 시험이 만드는 `Net`입니다. 저장소는 언제나 메모리의 저장소이므로, 시험은 이 컴퓨터의 설정 폴더에 닿지 않습니다.
+    pub(crate) fn in_memory(
+        transport: Option<Box<dyn ClientTransport>>,
+        store: &crate::testing::MemoryStore,
+    ) -> Net {
+        Net {
+            transport,
+            debug_net: false,
+            store: Box::new(store.clone()),
+        }
+    }
 }
 
 /// 화면 흐름입니다. `Flow`는 Bevy를 모르는 크레이트의 타입이므로 리소스로 쓰려면 감쌉니다.
@@ -92,9 +107,9 @@ pub fn run_commands(
                 info!("connecting to {server}");
                 match WsClient::connect(&server) {
                     Ok(client) => net.transport = Some(Box::new(client)),
-                    Err(reason) => {
-                        queue.extend(flow.on_event(ClientEvent::Disconnected { reason }))
-                    }
+                    Err(reason) => queue.extend(flow.on_event(ClientEvent::Disconnected {
+                        reason: Disconnect::Transport(reason),
+                    })),
                 }
             }
             Command::Send(msg) => {
@@ -120,8 +135,20 @@ pub fn run_commands(
 /// 한 프레임의 앞부분입니다. 키를 먼저 읽고 그다음에 네트워크 이벤트를 처리합니다.
 /// 키를 누른 순간에 화면에 떠 있던 쪽이 그 키를 받아야 하기 때문입니다. 순서가 반대이면 접속이 끊겨서 시작 화면이 나타난 프레임에,
 /// 방에서 누른 키(이동 키 등)가 방금 나타난 시작 화면의 칸에 글자로 들어갑니다.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn keys_then_network() -> ScheduleConfigs<ScheduleSystem> {
     (crate::start::read_form_keys, pump_network).chain()
+}
+
+/// 웹은 이름 칸의 키를 숨은 입력 칸(`web_ime`)에서도 받으므로, 캔버스의 키 다음에 입력 칸의 키를 폼에 줍니다.
+#[cfg(target_arch = "wasm32")]
+pub fn keys_then_network() -> ScheduleConfigs<ScheduleSystem> {
+    (
+        crate::start::read_form_keys,
+        crate::web_ime::deliver,
+        pump_network,
+    )
+        .chain()
 }
 
 /// 첫 프레임에 시작 일을 실행하고, 접속 방식에 도착한 이벤트를 모두 `Flow`에 넘깁니다.
@@ -146,7 +173,7 @@ pub fn pump_network(
         run_commands(commands, &mut flow.0, &mut net, &mut clipboard);
         // 스냅샷은 초당 20개이므로 상태가 바뀔 수 있는 이벤트만 기록합니다.
         if !is_snapshot && let Some(session) = flow.0.session() {
-            info!("{}", session.status_text());
+            info!("{}", Lang::En.say(&session.status()));
         }
     }
 }
@@ -165,7 +192,7 @@ pub fn advance_playback(
 
 /// 방 안의 키입니다. Esc는 나가기 확인 창을 열고 닫고, 창이 떠 있을 때의 Enter는 시작 화면으로 돌아갑니다(입장하는 중의 Esc는 확인 없이 돌아갑니다).
 /// 창이 떠 있는 프레임의 Enter는 창의 것이므로 `read_controls`가 읽은 결과 화면의 확인에서 지웁니다(`Flow::on_room_frame`). 이 시스템은 `read_controls`와 `send_input` 사이에 있습니다.
-/// 야영지에서 C는 링크나 방 코드를 복사합니다.
+/// 야영지에서 C는 링크나 방 코드를 복사합니다. L은 화면의 언어를 바꾸고 기억합니다. 서버가 쓰지 않는 키이므로 게임은 그대로 진행됩니다.
 pub fn read_room_keys(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time<Real>>,
@@ -178,6 +205,10 @@ pub fn read_room_keys(
 ) {
     let commands = flow.0.on_room_frame(room_key(&keys), &mut controls.0);
     run_commands(commands, &mut flow.0, &mut net, &mut clipboard);
+    if keys.just_pressed(KeyCode::KeyL) {
+        let commands = flow.0.switch_lang();
+        run_commands(commands, &mut flow.0, &mut net, &mut clipboard);
+    }
     if invite_requested(&keys, frame.0.as_ref())
         && let Some(command) = flow.0.copy_invite()
         && run_commands(vec![command], &mut flow.0, &mut net, &mut clipboard)
@@ -257,15 +288,6 @@ mod tests {
     use caravan_client_core::{LaunchOptions, Memory};
     use caravan_protocol::{ClientMsg, PROTOCOL_VERSION};
 
-    /// 시험이 만드는 `Net`입니다. 저장소는 언제나 메모리의 저장소이므로, 시험은 이 컴퓨터의 설정 폴더에 닿지 않습니다.
-    fn net_with(transport: Option<Box<dyn ClientTransport>>, store: &MemoryStore) -> Net {
-        Net {
-            transport,
-            debug_net: false,
-            store: Box::new(store.clone()),
-        }
-    }
-
     /// 보낸 메시지를 모아 두는 접속 방식입니다.
     struct Recorder(Rc<RefCell<Vec<ClientMsg>>>);
 
@@ -281,7 +303,7 @@ mod tests {
 
     fn start_screen() -> Flow {
         let launch = LaunchOptions::from_values(None, None, None, false);
-        Flow::new(launch, Memory::default(), None).0
+        Flow::new(launch, Memory::default(), None, Lang::En).0
     }
 
     /// 처음 `poll`할 때 접속이 끊겼다고 알리는 접속 방식입니다.
@@ -294,7 +316,7 @@ mod tests {
             }
             self.0 = true;
             Some(ClientEvent::Disconnected {
-                reason: "the server closed the connection".to_string(),
+                reason: Disconnect::Closed,
             })
         }
 
@@ -304,29 +326,30 @@ mod tests {
     #[test]
     fn a_key_pressed_in_the_frame_the_start_screen_appears_is_not_typed_into_it() {
         use bevy::input::ButtonState;
-        use bevy::input::keyboard::{Key, KeyboardFocusLost, KeyboardInput};
+        use bevy::input::keyboard::{Key, KeyboardInput};
+        use bevy::window::WindowEvent;
 
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
-            .add_message::<KeyboardInput>()
-            .add_message::<KeyboardFocusLost>()
+            .add_message::<WindowEvent>()
             .insert_resource(crate::testing::joined_flow())
             .insert_resource(StartupCommands(Vec::new()))
             .insert_resource(Clipboard::default())
-            .insert_non_send(net_with(
+            .insert_non_send(Net::in_memory(
                 Some(Box::new(DropsOnce(false))),
                 &MemoryStore::default(),
             ))
             .add_systems(Update, keys_then_network());
         // 방에 있을 때 이동 키를 눌렀고, 같은 프레임에 접속이 끊겼습니다.
-        app.world_mut().write_message(KeyboardInput {
-            key_code: KeyCode::KeyD,
-            logical_key: Key::Character("d".into()),
-            state: ButtonState::Pressed,
-            text: Some("d".into()),
-            repeat: false,
-            window: Entity::PLACEHOLDER,
-        });
+        app.world_mut()
+            .write_message(WindowEvent::KeyboardInput(KeyboardInput {
+                key_code: KeyCode::KeyD,
+                logical_key: Key::Character("d".into()),
+                state: ButtonState::Pressed,
+                text: Some("d".into()),
+                repeat: false,
+                window: Entity::PLACEHOLDER,
+            }));
 
         app.update();
 
@@ -344,7 +367,7 @@ mod tests {
     #[test]
     fn what_the_flow_sends_goes_out_on_the_open_connection_and_leaving_closes_it() {
         let sent = Rc::new(RefCell::new(Vec::new()));
-        let mut net = net_with(
+        let mut net = Net::in_memory(
             Some(Box::new(Recorder(sent.clone()))),
             &MemoryStore::default(),
         );
@@ -377,7 +400,7 @@ mod tests {
 
     #[test]
     fn a_message_with_no_open_connection_is_dropped_without_an_error() {
-        let mut net = net_with(None, &MemoryStore::default());
+        let mut net = Net::in_memory(None, &MemoryStore::default());
         let join = ClientMsg::Join {
             version: PROTOCOL_VERSION,
             room: None,
@@ -460,7 +483,7 @@ mod tests {
             .init_resource::<HeldControls>()
             .insert_resource(crate::testing::joined_flow())
             .insert_resource(Clipboard::default())
-            .insert_non_send(net_with(None, store))
+            .insert_non_send(Net::in_memory(None, store))
             .add_systems(Update, read_room_keys);
         app
     }
@@ -499,7 +522,7 @@ mod tests {
             copied: false,
         };
         Some(
-            caravan_client_core::Hud::of(session, None, invite)
+            caravan_client_core::Hud::of(session, None, invite, Lang::En)
                 .leave
                 .is_some(),
         )
@@ -550,6 +573,77 @@ mod tests {
             None,
             "the seat was given up, so its token is forgotten"
         );
+    }
+
+    fn lang_of(app: &App) -> Lang {
+        app.world().resource::<ClientFlow>().0.lang()
+    }
+
+    #[test]
+    fn l_in_the_room_switches_the_language_and_the_choice_is_saved_and_read_back() {
+        let store = MemoryStore::default();
+        let mut app = room_app(&store);
+        assert_eq!(lang_of(&app), Lang::En);
+        assert_eq!(store.load().lang(), None, "nothing chosen yet");
+
+        tap(&mut app, KeyCode::KeyL);
+
+        assert_eq!(lang_of(&app), Lang::Ko);
+        assert_eq!(store.saves().len(), 1, "one save for the choice");
+        assert_eq!(store.load().lang(), Some(Lang::Ko));
+        assert_eq!(prompt_shown(&app), Some(false), "the room goes on");
+        assert!(
+            app.world().resource::<ClientFlow>().joined().is_some(),
+            "still in the room"
+        );
+
+        tap(&mut app, KeyCode::KeyL);
+        assert_eq!(lang_of(&app), Lang::En);
+        assert_eq!(store.load().lang(), Some(Lang::En), "the last choice wins");
+
+        let (restarted, _) = Flow::new(
+            LaunchOptions::from_values(None, None, None, false),
+            store.load(),
+            None,
+            Lang::Ko,
+        );
+        assert_eq!(
+            restarted.lang(),
+            Lang::En,
+            "a saved choice comes before the language of the device"
+        );
+    }
+
+    #[test]
+    fn a_language_chosen_in_the_room_survives_leaving_it_with_the_name_and_the_room() {
+        let store = MemoryStore::default();
+        let mut app = room_app(&store);
+        tap(&mut app, KeyCode::KeyL);
+        tap(&mut app, KeyCode::Escape);
+        tap(&mut app, KeyCode::Enter);
+
+        let kept = store.load();
+        assert_eq!(kept.lang(), Some(Lang::Ko));
+        assert_eq!(
+            kept.name().map(ToString::to_string).as_deref(),
+            Some("KANG")
+        );
+    }
+
+    #[test]
+    fn other_keys_do_not_switch_the_language() {
+        let store = MemoryStore::default();
+        let mut app = room_app(&store);
+        for key in [
+            KeyCode::KeyK,
+            KeyCode::KeyH,
+            KeyCode::Tab,
+            KeyCode::ArrowRight,
+        ] {
+            tap(&mut app, key);
+        }
+        assert_eq!(lang_of(&app), Lang::En);
+        assert!(store.saves().is_empty());
     }
 
     #[test]

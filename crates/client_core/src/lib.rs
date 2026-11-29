@@ -2,8 +2,10 @@
 //!
 //! - `launch`: 실행 인자(PC)나 페이지 주소의 값(웹)을 `LaunchOptions`로 해석합니다.
 //! - `page`: 웹 페이지가 열린 곳에서 기본 서버의 주소와 초대 링크의 앞부분을 정합니다.
-//! - `start`: 시작 화면의 입력 칸과 키 처리입니다. `memory`: 이 기기가 기억하는 이름과 마지막 방 코드입니다.
-//! - `flow`: 시작 화면과 방 안의 접속 상태 가운데 어느 쪽인지, 그리고 접속, 저장, 복사처럼 클라이언트가 해야 할 일(`Command`)을 정합니다.
+//! - `text`: 화면에 보이는 모든 문구입니다. 문구의 종류(`Phrase`)를 한국어와 영어의 글자로 바꾸고, 표의 칸을 맞추는 글자 폭을 셉니다.
+//! - `start`: 시작 화면의 입력 칸과 키 처리입니다. `hangul`: 자모로 풀어 쓴 한글을 완성형으로 합쳐서, 붙여 넣은 이름을 칸이 받게 합니다.
+//!   `memory`: 이 기기가 기억하는 이름과 화면의 언어와 마지막 방 코드입니다.
+//! - `flow`: 시작 화면과 방 안의 접속 상태 가운데 어느 쪽인지, 화면의 언어, 그리고 접속, 저장, 복사처럼 클라이언트가 해야 할 일(`Command`)을 정합니다.
 //! - `session`: 접속 방식의 이벤트에 따라 바뀌는 접속 상태입니다. 입장한 뒤에는 명단, 스냅샷 보관, 입력 순서 번호, 나가기 확인 창의 상태를 가집니다.
 //! - `leave`: 방을 나가기 전에 한 번 더 묻는 확인 창입니다. 창이 떠 있는지와 Esc와 Enter가 무엇을 하는지를 정합니다.
 //! - `fps`: 프레임 속도를 1초마다 알려 주는 계수기입니다.
@@ -20,6 +22,7 @@ mod boss;
 pub mod camera;
 mod flow;
 mod fps;
+mod hangul;
 mod hud;
 mod input;
 mod interp;
@@ -32,13 +35,14 @@ mod preview;
 mod ranges;
 mod session;
 mod start;
+mod text;
 
 pub use boss::{BossView, Danger, boss_view, lane_corners, warning_secs};
 pub use flow::{Command, Flow, Screen};
 pub use fps::FpsMeter;
 pub use hud::{
     Banner, BannerTone, CampPanel, DebriefPanel, Hud, Invite, InviteKind, LeavePanel, Meter, Tone,
-    bar_fraction, reject_text, structure_name, weapon_name,
+    bar_fraction,
 };
 pub use input::Controls;
 pub use interp::{
@@ -55,4 +59,5 @@ pub use page::Page;
 pub use preview::{build_preview, range_preview};
 pub use ranges::{RangeRing, range_rings};
 pub use session::{Joined, Problem, Session};
-pub use start::{Field, FormKey, JoinRequest, StartForm, TextField};
+pub use start::{Field, Focus, FormKey, JoinRequest, StartForm, TextField};
+pub use text::{Lang, Phrase, RecordColumn, display_width, pad_end, pad_start};
