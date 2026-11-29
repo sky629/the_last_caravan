@@ -11,9 +11,10 @@
 //!
 //! | 칸 | 밝은 조건 | 서버의 근거 |
 //! |---|---|---|
-//! | 이동, 공격 | 야영지나 원정이고, 살아 있고 하고 있는 일이 없습니다 | 하고 있는 일이 있으면 이동과 공격을 하지 못합니다 |
-//! | 달리기 | 위와 같고 달리기 게이지가 남았습니다 | 게이지가 없으면 달리지 못합니다 |
-//! | 교체 | 위와 같고 다른 칸에도 무기가 있습니다 | 한 칸만 차 있으면 바뀌지 않습니다 |
+//! | 이동 | 야영지나 원정이고, 살아 있고 하고 있는 일이 없거나 쓰러져 있습니다 | 쓰러진 플레이어는 기어가고, 하고 있는 일이 있으면 움직이지 못합니다 |
+//! | 공격 | 야영지나 원정이고, 살아 있고 하고 있는 일이 없습니다 | 하고 있는 일이 있으면 공격하지 못합니다 |
+//! | 달리기 | 공격과 같고 달리기 게이지가 남았습니다 | 게이지가 달리는 Tick 하나의 비용에 모자라면 달리지 못합니다 |
+//! | 교체 | 공격과 같고 다른 칸에도 무기가 있습니다 | 한 칸만 차 있으면 바뀌지 않습니다 |
 //! | 상호작용 | 야영지나 원정이고, F가 지금 하고 있거나 시작할 일이 있습니다 | `Sim::prompt`와 하고 있는 일 |
 //! | 건설 | 원정이고, 살아 있고 건설하는 중이거나, 하고 있는 일이 없고 보관함이 비용 이상이고 포탑이 상한보다 적습니다 | 비용은 건설을 시작할 때 내고, 이어지는 건설은 비용과 상한을 보지 않습니다 |
 //! | 버리기 | 원정이고, 살아 있고 하고 있는 일이 없고 다른 칸에도 무기가 있습니다 | `loot::drops_this_tick` |
@@ -97,6 +98,7 @@ impl ControlBar {
             WireLife::Downed { .. } | WireLife::Dead => 0,
         };
         let free = alive && interaction.is_none();
+        let crawling = matches!(me.life, WireLife::Downed { .. });
         let playing = stage != Stage::Debrief;
         let has_spare = me.loadout.spare.is_some();
         let say = |phrase: Phrase| lang.say(&phrase);
@@ -131,7 +133,7 @@ impl ControlBar {
                     state: CellState::Inactive,
                 },
             },
-            named(Control::Move, free && playing),
+            named(Control::Move, (free || crawling) && playing),
             named(Control::Attack, free && playing),
             named(Control::Sprint, free && playing && stamina > 0),
             named(Control::Swap, free && playing && has_spare),
@@ -587,26 +589,43 @@ mod tests {
     }
 
     #[test]
-    fn a_downed_or_dead_player_still_has_the_weapon_cells_lit_and_every_key_dark() {
-        for life in [
-            WireLife::Downed {
-                bleed_secs_left: 10.0,
-                revive_progress: None,
-            },
-            WireLife::Dead,
-        ] {
-            let me = player(life, two_weapons(), None);
-            let bar = bar_of(&me, &frame(night(), 1000), KO);
-            assert_eq!(bar.cells[0].state, CellState::Held, "{life:?}");
-            assert_eq!(bar.cells[1].state, CellState::Active, "{life:?}");
-            assert!(
-                bar.cells[2..]
-                    .iter()
-                    .all(|cell| cell.state == CellState::Inactive),
-                "{life:?}: {:?}",
-                shown(&bar)
-            );
-        }
+    fn a_downed_player_crawls_so_only_the_move_key_is_lit_and_the_weapon_cells_stay() {
+        let downed = WireLife::Downed {
+            bleed_secs_left: 10.0,
+            revive_progress: None,
+        };
+        let me = player(downed, two_weapons(), None);
+
+        let bar = bar_of(&me, &frame(night(), 1000), KO);
+
+        assert_eq!(bar.cells[0].state, CellState::Held);
+        assert_eq!(bar.cells[1].state, CellState::Active);
+        assert_eq!(cell(&bar, "WASD").state, CellState::Active);
+        assert_eq!(cell(&bar, "WASD").label, "이동");
+        assert!(
+            bar.cells[3..]
+                .iter()
+                .all(|cell| cell.state == CellState::Inactive),
+            "{:?}",
+            shown(&bar)
+        );
+    }
+
+    #[test]
+    fn a_dead_player_keeps_the_weapon_cells_and_has_no_key_lit() {
+        let me = player(WireLife::Dead, two_weapons(), None);
+
+        let bar = bar_of(&me, &frame(night(), 1000), KO);
+
+        assert_eq!(bar.cells[0].state, CellState::Held);
+        assert_eq!(bar.cells[1].state, CellState::Active);
+        assert!(
+            bar.cells[2..]
+                .iter()
+                .all(|cell| cell.state == CellState::Inactive),
+            "{:?}",
+            shown(&bar)
+        );
     }
 
     #[test]
