@@ -7,6 +7,7 @@
 
 use caravan_protocol::{RoomCode, RoomCodeError};
 
+use crate::hangul::join_jamo;
 use crate::page::Page;
 
 pub const DEFAULT_SERVER: &str = "ws://127.0.0.1:7777";
@@ -15,7 +16,7 @@ pub const DEFAULT_SERVER: &str = "ws://127.0.0.1:7777";
 pub struct LaunchOptions {
     /// 링크나 인자에 있던 방 코드입니다. 시작 화면의 방 코드 칸을 채웁니다.
     pub room: Option<RoomCode>,
-    /// 링크나 인자에 있던 이름입니다. 방 코드와 함께 있으면 시작 화면 없이 입장합니다. 이름은 시작 화면이나 서버가 검사합니다.
+    /// 링크나 인자에 있던 이름입니다. 자모로 풀어 쓴 한글은 합쳐 놓은 값입니다. 방 코드와 함께 있으면 시작 화면 없이 입장합니다. 이름은 시작 화면이나 서버가 검사합니다.
     pub name: Option<String>,
     pub server_url: String,
     /// 켜면 주고받는 메시지를 읽을 수 있는 형태로 로그에 출력합니다.
@@ -105,7 +106,8 @@ impl LaunchOptions {
         let room = present(room)
             .map(|raw| RoomCode::parse(&raw).map_err(LaunchError::BadRoomCode))
             .transpose()?;
-        let name = present(name);
+        // 이름이 들어오는 곳은 인자와 링크가 모두 이 함수이므로, 자모로 풀어 쓴 한글은 여기서 한 번 합칩니다.
+        let name = present(name).map(|raw| join_jamo(&raw));
         let server_url = present(server).unwrap_or_else(|| DEFAULT_SERVER.to_string());
         if !(server_url.starts_with("ws://") || server_url.starts_with("wss://")) {
             return Err(LaunchError::BadServerUrl(server_url));
@@ -216,6 +218,29 @@ mod tests {
         assert_eq!(options.name.as_deref(), Some("KANG"));
         assert_eq!(options.server_url, "ws://10.0.0.5:9000");
         assert!(options.debug_net);
+    }
+
+    /// macOS의 파일 이름처럼 음절을 자모로 풀어 쓴 글(NFD)입니다. 「기태」입니다.
+    const DECOMPOSED: &str = "\u{1100}\u{1175}\u{1110}\u{1162}";
+
+    #[test]
+    fn a_name_written_in_separate_jamo_comes_in_joined_from_an_argument_and_from_a_link() {
+        let from_arg = LaunchOptions::from_args(&args(&["--name", DECOMPOSED])).unwrap();
+        assert_eq!(from_arg.name.as_deref(), Some("기태"));
+
+        let page = Page::open("http://127.0.0.1:8080", "/", None);
+        let from_link =
+            LaunchOptions::from_page(None, Some(DECOMPOSED.to_string()), None, false, &page)
+                .unwrap();
+        assert_eq!(from_link.name.as_deref(), Some("기태"));
+
+        let values =
+            LaunchOptions::from_values(None, Some(format!(" {DECOMPOSED}")), None, false).unwrap();
+        assert_eq!(
+            values.name.as_deref(),
+            Some(" 기태"),
+            "only the jamo are joined, the rest of the value is left for the name rules"
+        );
     }
 
     #[test]

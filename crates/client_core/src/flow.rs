@@ -626,6 +626,40 @@ mod tests {
     }
 
     #[test]
+    fn a_name_in_separate_jamo_from_an_argument_joins_as_the_joined_name_and_fills_the_field() {
+        let decomposed = "\u{1100}\u{1175}\u{1110}\u{1162}";
+        let (flow, commands) = Flow::new(
+            launch(Some("k7m2q"), Some(decomposed)),
+            Memory::default(),
+            None,
+            Lang::En,
+        );
+        assert_eq!(
+            commands,
+            vec![Command::Connect {
+                server: SERVER.to_string()
+            }],
+            "the name is valid once the jamo are joined, so no start screen"
+        );
+        let Screen::Playing(Session::Connecting { request, .. }) = flow.screen() else {
+            panic!("expected to be connecting, got {:?}", flow.screen());
+        };
+        assert_eq!(request.name.as_str(), "기태");
+
+        let (flow, _) = Flow::new(
+            launch(None, Some(decomposed)),
+            Memory::default(),
+            None,
+            Lang::En,
+        );
+        assert_eq!(
+            form(&flow).name.text(),
+            "기태",
+            "a link with only a name fills the field with the joined name"
+        );
+    }
+
+    #[test]
     fn a_name_and_a_room_from_the_memory_alone_do_not_skip_the_start_screen() {
         let memory = remembered("KANG", SERVER, "oldroom");
         let (flow, commands) = Flow::new(launch(None, None), memory, None, Lang::En);
