@@ -41,7 +41,7 @@ pub(super) fn say(phrase: &Phrase) -> String {
         Phrase::Stash(amount) => format!("보관함  {amount}"),
         Phrase::Carry { carried, capacity } => format!("소지  {carried} / {capacity}"),
         Phrase::CarryFull { carried, capacity } => {
-            format!("소지  {carried} / {capacity}  가득 참. 마차에 맡기십시오")
+            format!("소지  {carried} / {capacity}  가득 참. 마차로 가져가십시오")
         }
         Phrase::DayOf { day, day_count } => format!("낮 {day} / {day_count}"),
         Phrase::NightOf { day, day_count } => format!("밤 {day} / {day_count}"),
@@ -52,7 +52,7 @@ pub(super) fn say(phrase: &Phrase) -> String {
             wave,
             wave_count,
             secs,
-        } => format!("무리 {wave} / {wave_count}까지 {secs}초"),
+        } => format!("무리 {wave} / {wave_count}  {secs}초 뒤"),
         Phrase::Wave { wave, wave_count } => format!("무리 {wave} / {wave_count}"),
         Phrase::BossIn(secs) => format!("보스까지 {secs}초"),
         Phrase::Boss => "보스".to_string(),
@@ -60,7 +60,7 @@ pub(super) fn say(phrase: &Phrase) -> String {
             day,
             day_count,
             secs,
-        } => format!("낮 {day} / {day_count}까지 {secs}초"),
+        } => format!("낮 {day} / {day_count}  {secs}초 뒤"),
         Phrase::Weapons { held, spare } => format!(
             "무기  [{}]  {}  [Q]",
             weapon_name(*held),
@@ -74,7 +74,6 @@ pub(super) fn say(phrase: &Phrase) -> String {
             None => format!("건설  {}", structure_name(*kind)),
         },
         Phrase::WeaponName(kind) => weapon_name(*kind).to_string(),
-        Phrase::StructureName(kind) => structure_name(*kind).to_string(),
 
         Phrase::You { hp, max_hp } => format!("나  {hp} / {max_hp}"),
         Phrase::YouDowned => "나  쓰러짐".to_string(),
@@ -84,22 +83,22 @@ pub(super) fn say(phrase: &Phrase) -> String {
         Phrase::BossHp { hp, max_hp } => format!("보스  {hp} / {max_hp}"),
         Phrase::AllyHp { id, hp, max_hp } => format!("{id}P  {hp} / {max_hp}"),
         Phrase::AllyReviving { id, percent } => format!("{id}P  부활 중 {percent}%"),
-        Phrase::AllyDowned { id, secs } => format!("{id}P  쓰러짐 {secs}초"),
+        Phrase::AllyDowned { id, secs } => format!("{id}P  쓰러짐 ({secs}초 남음)"),
         Phrase::AllyDead { id } => format!("{id}P  사망"),
-        Phrase::Reviving { target } => format!("{target}P 부활시키는 중"),
+        Phrase::Reviving { target } => format!("{target}P를 부활시키는 중"),
         Phrase::RepairingWagon { hp, max_hp } => format!("마차 수리 중  {hp} / {max_hp}"),
         Phrase::RepairingTower { hp, max_hp } => format!("포탑 수리 중  {hp} / {max_hp}"),
         Phrase::Gathering { amount, total } => format!("채집 중  {amount} / {total}"),
         Phrase::BuildingTower => "포탑 건설 중".to_string(),
         Phrase::OpeningChest => "상자 여는 중".to_string(),
-        Phrase::BeingRevived => "부활되는 중".to_string(),
+        Phrase::BeingRevived => "부활 받는 중".to_string(),
 
         Phrase::OpenChest => "F  상자 열기".to_string(),
         Phrase::TakeWeapon(kind) => format!("F  {} 줍기", weapon_name(*kind)),
         Phrase::CannotBuild(why) => format!("건설 불가: {}", cannot_build(*why)),
         Phrase::CannotRepairStash => "수리 불가: 보관함의 자원이 모자랍니다".to_string(),
         Phrase::DownedBeingRevived { secs } => {
-            format!("쓰러짐  부활되는 중  ({secs}초 남음)")
+            format!("쓰러짐  부활 받는 중  ({secs}초 남음)")
         }
         Phrase::DownedBleeding { secs } => format!("쓰러짐  {secs}초 뒤 사망"),
         Phrase::BossComing { secs } => format!("보스가 다가옵니다  {secs}"),
@@ -111,7 +110,7 @@ pub(super) fn say(phrase: &Phrase) -> String {
         Phrase::PlayerNumber(id) => format!("플레이어 {id}"),
         Phrase::YouMark => "(나)".to_string(),
         Phrase::Away => "자리 비움".to_string(),
-        Phrase::Ready => "준비".to_string(),
+        Phrase::Ready => "준비 완료".to_string(),
         Phrase::ReadyHint { ready: false } => "R  준비".to_string(),
         Phrase::ReadyHint { ready: true } => "R  준비 취소".to_string(),
         Phrase::StartingIn(secs) => format!("{secs}초 뒤 출발"),
@@ -247,7 +246,7 @@ fn heading(problem: &Problem) -> &'static str {
         Problem::Disconnected(_) => "접속이 끊겼습니다",
         Problem::Unreachable { .. } => "서버에 접속할 수 없습니다",
         Problem::Failed { .. } => "시작할 수 없습니다",
-        Problem::TakenOver => "자리를 넘겨주었습니다",
+        Problem::TakenOver => "자리를 잃었습니다",
     }
 }
 

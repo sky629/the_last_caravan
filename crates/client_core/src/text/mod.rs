@@ -26,7 +26,7 @@ pub enum Lang {
 }
 
 impl Lang {
-    /// 언어 칸에서 고를 수 있는 언어이고, 칸에 보이는 순서입니다.
+    /// 저장된 글자(`code`)를 언어로 되돌릴 때 찾는 모든 언어입니다.
     pub const ALL: [Lang; 2] = [Lang::Ko, Lang::En];
 
     /// 언어 칸과 `L`이 바꾸는 다음 언어입니다. 언어가 둘이므로 지금이 아닌 쪽입니다.
@@ -180,7 +180,6 @@ pub enum Phrase {
         cost: Option<u32>,
     },
     WeaponName(WireWeaponKind),
-    StructureName(WireStructureKind),
 
     // 막대
     You {

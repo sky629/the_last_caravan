@@ -2937,14 +2937,14 @@ mod tests {
                     secs_left: 3.2
                 }
             }),
-            text("밤 2 / 3", "무리 3 / 3까지 4초")
+            text("밤 2 / 3", "무리 3 / 3  4초 뒤")
         );
         assert_eq!(
             shown(WirePhase::Dawn {
                 next_day: 3,
                 secs_left: 0.4
             }),
-            text("새벽", "낮 3 / 3까지 1초")
+            text("새벽", "낮 3 / 3  1초 뒤")
         );
         assert_eq!(
             shown(WirePhase::Camp {
@@ -2976,7 +2976,7 @@ mod tests {
         );
         assert_eq!(
             hud.carry.as_deref(),
-            Some("소지  10 / 10  가득 참. 마차에 맡기십시오")
+            Some("소지  10 / 10  가득 참. 마차로 가져가십시오")
         );
 
         let with_allies = Hud::of(
@@ -3001,7 +3001,10 @@ mod tests {
             .iter()
             .map(|a| a.label.as_str())
             .collect();
-        assert_eq!(labels, ["2P  40 / 100", "3P  쓰러짐 23초", "4P  사망"]);
+        assert_eq!(
+            labels,
+            ["2P  40 / 100", "3P  쓰러짐 (23초 남음)", "4P  사망"]
+        );
 
         let bleeding = player(
             YOU,
@@ -3037,7 +3040,7 @@ mod tests {
 
         assert_eq!(
             panel.rows,
-            ["기태  (나)  ...", "미로  준비", "플레이어 3  ..."]
+            ["기태  (나)  ...", "미로  준비 완료", "플레이어 3  ..."]
         );
         assert_eq!(panel.hint, "R  준비");
         assert_eq!(panel.countdown.as_deref(), Some("3초 뒤 출발"));

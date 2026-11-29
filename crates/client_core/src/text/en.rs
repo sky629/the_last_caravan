@@ -74,7 +74,6 @@ pub(super) fn say(phrase: &Phrase) -> String {
             None => format!("BUILD  {}", structure_name(*kind)),
         },
         Phrase::WeaponName(kind) => weapon_name(*kind).to_string(),
-        Phrase::StructureName(kind) => structure_name(*kind).to_string(),
 
         Phrase::You { hp, max_hp } => format!("YOU  {hp} / {max_hp}"),
         Phrase::YouDowned => "YOU  DOWNED".to_string(),
