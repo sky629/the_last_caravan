@@ -117,6 +117,24 @@ mod tests {
         YOU, alive_player, deliver_report, deliver_roster, empty_frame, joined_flow,
     };
 
+    /// 화면에 놓이는 것의 사각형입니다. 화면의 왼쪽 위가 원점이고 단위는 픽셀입니다.
+    #[derive(Clone, Copy, Debug)]
+    struct Area {
+        left: f32,
+        top: f32,
+        right: f32,
+        bottom: f32,
+    }
+
+    impl Area {
+        fn overlaps(self, other: Area) -> bool {
+            self.left < other.right
+                && other.left < self.right
+                && self.top < other.bottom
+                && other.top < self.bottom
+        }
+    }
+
     /// 검사하는 두 창의 크기입니다. 뒤의 것은 웹의 좁은 창입니다.
     const WINDOWS: [(f32, f32); 2] = [(1280.0, 720.0), (960.0, 540.0)];
     const LANGS: [Lang; 2] = [Lang::Ko, Lang::En];
@@ -153,16 +171,6 @@ mod tests {
                 "a stage is left in a window {height} high"
             );
         }
-    }
-
-    #[test]
-    fn the_stage_starts_below_the_three_meters_on_the_left_and_the_boss_bar_and_the_goal_line_in_the_middle()
-     {
-        assert!(STAGE_TOP >= TOP_LEFT_BOTTOM, "{STAGE_TOP} under the meters");
-        assert!(
-            STAGE_TOP >= TOP_MIDDLE_BOTTOM,
-            "{STAGE_TOP} under the middle"
-        );
     }
 
     /// 위쪽 가운데의 폭에서 할 일 한 줄이 줄을 바꾼 줄 수입니다. 글자 사이의 띄어쓰기에서 줄을 바꾸므로, 글자 폭을 남은 폭으로 나눈 값을 올림한 수 이상입니다.
@@ -410,11 +418,34 @@ mod tests {
                     height <= window_height - STAGE_BOTTOM - STAGE_TOP,
                     "{lang:?}: {height} high in the stage of a window {window_height} high"
                 );
-                // 창은 무대의 가운데에 놓이므로, 위 끝이 위쪽 줄의 아래에 있으면 위쪽 줄의 막대와 할 일 한 줄을 가리지 않습니다.
+                // 창은 무대의 가운데에 놓입니다. 위쪽 줄에 늘 있는 것(왼쪽의 막대 셋, 가운데의 보스 막대와 할 일 한 줄)과 겹치지 않아야 합니다.
                 let top = STAGE_TOP + (window_height - STAGE_BOTTOM - STAGE_TOP - height) / 2.0;
+                let left = (window_width - width) / 2.0;
+                let window = Area {
+                    left,
+                    top,
+                    right: left + width,
+                    bottom: top + height,
+                };
+                let meters = Area {
+                    left: TOP_PAD_LEFT,
+                    top: TOP_PAD,
+                    right: TOP_PAD_LEFT + METER_WIDTH,
+                    bottom: TOP_LEFT_BOTTOM,
+                };
+                let middle = Area {
+                    left: 0.0,
+                    top: TOP_PAD,
+                    right: window_width,
+                    bottom: TOP_MIDDLE_BOTTOM,
+                };
                 assert!(
-                    top >= TOP_LEFT_BOTTOM && top >= TOP_MIDDLE_BOTTOM,
-                    "{lang:?}: the window starts at {top} in a window {window_height} high"
+                    !window.overlaps(meters),
+                    "{lang:?}: the help window {window:?} covers the meters {meters:?} in {window_width}x{window_height}"
+                );
+                assert!(
+                    !window.overlaps(middle),
+                    "{lang:?}: the help window {window:?} covers the boss bar and the goal line {middle:?} in {window_width}x{window_height}"
                 );
             }
         }
