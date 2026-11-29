@@ -72,6 +72,34 @@ fn axis(positive: bool, negative: bool) -> f32 {
     f32::from(positive) - f32::from(negative)
 }
 
+/// 누르고 있는 동안 이어지는 조작입니다. 이동 방향과 눌러 둔 버튼(`interact`, `build`, `sprint`)을 담고, 조준과 누른 순간과 공격은 담지 않습니다.
+/// 누른 순간과 공격은 각자의 `*_latched`가 기억합니다.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Hold {
+    move_dir: WireVec2,
+    interact: bool,
+    build: bool,
+    sprint: bool,
+}
+
+impl Hold {
+    fn of(input: &InputMsg) -> Hold {
+        Hold {
+            move_dir: input.move_dir,
+            interact: input.interact,
+            build: input.build,
+            sprint: input.sprint,
+        }
+    }
+
+    fn put_in(self, input: &mut InputMsg) {
+        input.move_dir = self.move_dir;
+        input.interact = self.interact;
+        input.build = self.build;
+        input.sprint = self.sprint;
+    }
+}
+
 /// 입력에 순서 번호를 붙이고, 서버 Tick 간격마다 하나씩 내보냅니다.
 /// 서버는 일정 시간 동안 메시지가 없는 접속을 닫으므로, 아무것도 누르지 않아도 중립 입력을 보내서 접속이 살아 있음을 알립니다.
 ///
@@ -79,6 +107,8 @@ fn axis(positive: bool, negative: bool) -> f32 {
 /// 네트워크가 멈추면 서버의 확인이 오지 않으므로 입력이 그 분량에서 멈추고, 네트워크가 풀릴 때 한꺼번에 도착하는 입력의 수에 끝이 있습니다.
 /// 확인이 밀려서 기다리는 동안에도 `INPUT_PROBE_SECS`마다 입력을 하나씩 보냅니다. 자리에 있는 사람이 없어서 멈춘 방은 스냅샷을 보내지 않으므로
 /// 확인이 오지 않는데, 이 입력이 접속이 살아 있음을 알리고 멈춘 방을 깨웁니다. 확인이 따라오면 그때의 조작으로 다시 Tick마다 보냅니다.
+/// 서버는 앞서 받은 입력과 내용이 달라진 입력만 조작으로 보고 멈춘 방을 깨웁니다(`MemberInput::accept`). 그래서 기다리는 동안 이동 방향이나 눌러 둔 버튼이
+/// 마지막으로 보낸 입력과 달라졌다가 입력을 보낼 때는 같아진 조작이 있으면, 달라졌던 값을 기억했다가 그 입력에 싣습니다. 입력을 보내는 때와 수는 바뀌지 않습니다.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InputSender {
     period_secs: f64,
@@ -92,6 +122,10 @@ pub struct InputSender {
     next_at: f64,
     /// 입력을 마지막으로 보낸 시각입니다. 확인을 기다리는 동안 다음 입력을 보낼 시각을 정합니다.
     last_sent_at: f64,
+    /// 마지막으로 보낸 입력의 `Hold`입니다. 아직 보낸 입력이 없으면 서버가 입력을 받기 전에 가정하는 아무것도 누르지 않은 값입니다.
+    last_hold: Hold,
+    /// 확인을 기다리는 동안 처음으로 `last_hold`와 달라진 `Hold`입니다. 입력에 한 번 실으면 지웁니다.
+    changed_hold: Option<Hold>,
     /// 공격 버튼이 눌렸다가 입력을 보내기 전에 떼어졌는지 기억합니다.
     attack_latched: bool,
     /// 무기 전환 키를 누른 프레임이 있었는데 아직 입력에 싣지 않았는지 기억합니다. 입력에 한 번 실으면 지웁니다.
@@ -117,6 +151,8 @@ impl InputSender {
             confirmed_seq: 0,
             next_at: 0.0,
             last_sent_at: f64::NEG_INFINITY,
+            last_hold: Hold::default(),
+            changed_hold: None,
             attack_latched: false,
             switch_latched: false,
             interact_latched: false,
@@ -141,6 +177,7 @@ impl InputSender {
     ///
     /// 프레임은 입력보다 자주 돌므로, 두 입력 사이에 눌렸다가 떼어진 클릭도 다음 입력에 공격으로 실어서 잃지 않게 합니다.
     /// 무기 전환 키와 F와 R과 Enter와 E와 G를 누른 프레임도 같은 방식으로 기억해서 다음 입력에 한 번만 싣습니다.
+    /// 확인을 기다리는 동안에는 이동 방향과 눌러 둔 버튼이 마지막으로 보낸 입력과 달라진 적이 있는지도 기억해서, 달라졌다가 같아진 조작을 다음 입력에 한 번 싣습니다.
     pub fn poll(
         &mut self,
         now_secs: f64,
@@ -154,7 +191,14 @@ impl InputSender {
         self.confirm_latched |= controls.confirm;
         self.cycle_latched |= controls.cycle_tower;
         self.drop_latched |= controls.drop_weapon;
-        let due_at = if self.waiting_for_confirmation() {
+        let waiting = self.waiting_for_confirmation();
+        if waiting && self.changed_hold.is_none() {
+            let hold = Hold::of(&controls.to_input(self.next_seq, None));
+            if hold != self.last_hold {
+                self.changed_hold = Some(hold);
+            }
+        }
+        let due_at = if waiting {
             self.last_sent_at + f64::from(INPUT_PROBE_SECS)
         } else {
             self.next_at
@@ -179,7 +223,13 @@ impl InputSender {
             drop_weapon: self.drop_latched,
             ..*controls
         };
-        let input = held.to_input(self.next_seq, me);
+        let mut input = held.to_input(self.next_seq, me);
+        if let Some(changed) = self.changed_hold.take()
+            && Hold::of(&input) == self.last_hold
+        {
+            changed.put_in(&mut input);
+        }
+        self.last_hold = Hold::of(&input);
         self.next_seq += 1;
         self.attack_latched = false;
         self.switch_latched = false;
@@ -529,6 +579,24 @@ mod tests {
     /// 확인받지 못한 채로 보낼 수 있는 입력의 수입니다.
     const WINDOW: u32 = TICK_HZ * INPUT_WINDOW_SECS;
 
+    /// 60 fps의 프레임으로 `from`초부터 `to`초 전까지 프레임의 시각마다 `controls_at`이 정한 조작을 읽고, 나간 입력의 시각과 순서 번호를 차례로 돌려줍니다.
+    fn frames_by(
+        sender: &mut InputSender,
+        from: f64,
+        to: f64,
+        controls_at: impl Fn(f64) -> Controls,
+    ) -> Vec<(f64, u32)> {
+        let mut sent = Vec::new();
+        let mut now = from;
+        while now < to {
+            if let Some(input) = sender.poll(now, &controls_at(now), None) {
+                sent.push((now, input.seq));
+            }
+            now += FRAME_SECS;
+        }
+        sent
+    }
+
     /// 60 fps의 프레임으로 `from`초부터 `to`초 전까지 같은 조작을 읽고, 나간 입력의 시각과 순서 번호를 차례로 돌려줍니다.
     fn frames(
         sender: &mut InputSender,
@@ -536,15 +604,7 @@ mod tests {
         to: f64,
         controls: &Controls,
     ) -> Vec<(f64, u32)> {
-        let mut sent = Vec::new();
-        let mut now = from;
-        while now < to {
-            if let Some(input) = sender.poll(now, controls, None) {
-                sent.push((now, input.seq));
-            }
-            now += FRAME_SECS;
-        }
-        sent
+        frames_by(sender, from, to, |_| *controls)
     }
 
     #[test]
@@ -636,6 +696,146 @@ mod tests {
         );
         let next = sender.poll(2.99, &Controls::default(), None).unwrap();
         assert!(!next.confirm, "and it is sent only once");
+    }
+
+    /// 중립 입력으로 창을 채워서 확인을 기다리는 중인 보내는 쪽입니다. 마지막 입력은 1초가 되기 전에 나갔습니다.
+    fn waiting_sender() -> InputSender {
+        let mut sender = InputSender::new(TICK_HZ);
+        frames(&mut sender, 0.0, 1.0, &Controls::default());
+        sender
+    }
+
+    /// 서버가 두 입력 가운데 뒤의 것을 조작으로 받아들이는지입니다. 서버는 순서 번호를 뺀 내용이 앞서 받은 입력과 다르면 조작으로 봅니다.
+    fn is_an_operation_after(input: &InputMsg, previous: &InputMsg) -> bool {
+        InputMsg { seq: 0, ..*input }
+            != InputMsg {
+                seq: 0,
+                ..*previous
+            }
+    }
+
+    #[test]
+    fn a_move_key_pressed_and_released_while_the_sender_waits_is_sent_once_as_an_operation() {
+        let mut sender = waiting_sender();
+        let neutral = Controls::default().to_input(WINDOW, None);
+        let right = Controls {
+            right: true,
+            ..Controls::default()
+        };
+
+        assert_eq!(seq_of(sender.poll(1.2, &right, None)), None);
+        assert_eq!(seq_of(sender.poll(1.4, &Controls::default(), None)), None);
+        let probe = sender.poll(1.97, &Controls::default(), None).unwrap();
+
+        assert_eq!(probe.seq, WINDOW + 1);
+        assert!(
+            is_an_operation_after(&probe, &neutral),
+            "the key that already went up leaves a change in the input: {probe:?}"
+        );
+        assert_eq!(probe.move_dir, right.to_input(1, None).move_dir);
+        let next = sender.poll(2.99, &Controls::default(), None).unwrap();
+        assert_eq!(next.move_dir, WireVec2::ZERO, "and it is sent only once");
+    }
+
+    /// 확인을 기다리는 동안 `pressed`를 눌렀다가 뗐을 때, 다음 입력이 그 조작(`is_set`)을 한 번 싣고 조작으로 받아들여지는지 확인합니다.
+    fn assert_carried_once(pressed: Controls, is_set: impl Fn(&InputMsg) -> bool) {
+        let mut sender = waiting_sender();
+        let neutral = Controls::default().to_input(WINDOW, None);
+
+        sender.poll(1.2, &pressed, None);
+        sender.poll(1.4, &Controls::default(), None);
+        let probe = sender.poll(1.97, &Controls::default(), None).unwrap();
+
+        assert!(is_set(&probe), "{pressed:?} is carried");
+        assert!(is_an_operation_after(&probe, &neutral), "{pressed:?}");
+        let next = sender.poll(2.99, &Controls::default(), None).unwrap();
+        assert!(!is_set(&next), "{pressed:?} is sent only once");
+    }
+
+    #[test]
+    fn a_held_button_pressed_and_released_while_the_sender_waits_is_sent_once_as_an_operation() {
+        assert_carried_once(
+            Controls {
+                interact: true,
+                ..Controls::default()
+            },
+            |input| input.interact,
+        );
+        assert_carried_once(
+            Controls {
+                build: true,
+                ..Controls::default()
+            },
+            |input| input.build,
+        );
+        assert_carried_once(
+            Controls {
+                sprint: true,
+                ..Controls::default()
+            },
+            |input| input.sprint,
+        );
+    }
+
+    #[test]
+    fn a_probe_that_already_differs_from_the_last_input_carries_the_controls_of_that_moment() {
+        let mut sender = waiting_sender();
+        let up = Controls {
+            up: true,
+            ..Controls::default()
+        };
+        let right = Controls {
+            right: true,
+            ..Controls::default()
+        };
+
+        sender.poll(1.2, &right, None);
+        sender.poll(1.4, &Controls::default(), None);
+        let probe = sender.poll(1.97, &up, None).unwrap();
+
+        assert_eq!(
+            probe.move_dir,
+            up.to_input(1, None).move_dir,
+            "the key held now is not replaced by the one that went up"
+        );
+    }
+
+    #[test]
+    fn a_key_released_between_two_inputs_while_the_window_is_open_is_not_carried() {
+        let mut sender = InputSender::new(TICK_HZ);
+        let idle = Controls::default();
+        let right = Controls {
+            right: true,
+            ..Controls::default()
+        };
+        sender.poll(1.00, &idle, None);
+
+        assert_eq!(seq_of(sender.poll(1.01, &right, None)), None);
+        assert_eq!(seq_of(sender.poll(1.02, &idle, None)), None);
+        let next = sender.poll(1.06, &idle, None).unwrap();
+
+        assert_eq!(next.move_dir, WireVec2::ZERO);
+    }
+
+    #[test]
+    fn a_key_that_went_up_while_the_sender_waits_does_not_change_when_the_inputs_go_out() {
+        let right = Controls {
+            right: true,
+            ..Controls::default()
+        };
+        let tapped = |now: f64| {
+            if (1.2..1.4).contains(&now) {
+                right
+            } else {
+                Controls::default()
+            }
+        };
+
+        let with_tap = frames_by(&mut waiting_sender(), 1.0, 6.5, tapped);
+        let without_tap = frames(&mut waiting_sender(), 1.0, 6.5, &Controls::default());
+
+        assert_eq!(with_tap, without_tap);
+        assert_eq!(with_tap.len(), 5, "still one in each second");
     }
 
     #[test]

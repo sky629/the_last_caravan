@@ -254,6 +254,30 @@ fn a_paused_room_confirms_no_input_until_the_input_that_starts_it_again_arrives(
     assert_eq!(me.last_input_seq, seq, "the input that woke the room");
 }
 
+#[test]
+fn inputs_that_come_once_a_second_leave_a_paused_room_paused_until_one_of_them_differs() {
+    let mut rig = rig();
+    let (mut kang, welcome) = rig.join_welcomed("camp", "KANG", None);
+    let mut seq = run(&mut rig, &mut [(&mut kang, Behavior::Still)], 1, 62.0);
+    hear(&mut kang);
+
+    // 확인을 기다리는 클라이언트는 입력을 1초마다 하나씩 보냅니다. 앞선 입력과 내용이 같으면 조작이 아니므로 방은 멈춰 있습니다.
+    for _ in 0..4 {
+        kang.send(&behaving(Behavior::Still, seq));
+        seq += 1;
+        rig.run_ticks(rig.ticks(1.0));
+    }
+    assert!(hear(&mut kang).snapshots.is_empty());
+    assert_eq!(rig.server.stats().members, 1, "the seat stays");
+
+    kang.send(&input_with(seq, (1.0, 0.0), false));
+    rig.run_ticks(1);
+
+    let heard = hear(&mut kang);
+    assert_eq!(heard.snapshots.len(), 1, "the input that differs wakes it");
+    assert!(here_of_roster(&heard, welcome.you));
+}
+
 fn here_of_roster(heard: &common::Heard, id: u32) -> bool {
     heard
         .last_roster()
