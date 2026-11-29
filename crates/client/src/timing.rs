@@ -1,9 +1,9 @@
-//! 몬스터가 많은 밤의 한 프레임에서 도형(또는 그림)을 맞추는 시스템이 쓰는 시간을 잽니다.
+//! 몬스터가 많은 밤의 한 프레임에서 그림과 도형을 맞추는 시스템이 쓰는 시간과 그림판의 크기를 잽니다.
 //!
 //! 화면과 GPU 없이 시스템만 돌리므로, 재는 것은 개체를 만들고 갱신하는 CPU 쪽의 시간뿐입니다.
 //! 그리는 시간(모으기, 정렬, 그리기 호출, GPU)은 실제 창에서 `diagnostics`가 찍는 프레임 속도로 봐야 합니다.
-//! 이 시험은 `--ignored`로만 실행하고, 개체 수와 프레임당 평균 시간을 출력합니다.
-//! `cargo test -p caravan_client --locked --lib timing -- --ignored --nocapture`
+//! 이 시험은 `--ignored`로만 실행하고, 그림판의 크기와 개체 수와 프레임당 시간(가장 빠른 묶음과 가운데 묶음)을 출력합니다.
+//! `cargo test -p caravan_client --locked --bin caravan-client timing -- --ignored --nocapture`
 
 use std::time::Instant;
 
@@ -147,6 +147,13 @@ fn the_sync_systems_with_300_monsters_and_40_towers_take_this_long_per_frame() {
         })
         .collect();
     batches.sort_by(f64::total_cmp);
+    let atlas = app.world().resource::<crate::art::Art>().size();
+    println!(
+        "atlas {}x{} pixels, {} bytes",
+        atlas.x,
+        atlas.y,
+        atlas.x * atlas.y * 4
+    );
     println!(
         "entities {entities} | per frame: fastest batch {:.3} ms, median batch {:.3} ms",
         batches[0],

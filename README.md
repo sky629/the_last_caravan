@@ -408,6 +408,66 @@ trunk serve
 
 방 안의 화면의 글자 크기는 18, 27, 36, 45픽셀입니다. 갈무리는 9픽셀 도트 글꼴이어서 9의 배수 크기에서 도트가 고르게 그려집니다. 시작 화면은 16, 22, 26, 30, 64픽셀을 쓰므로 9의 배수가 아닌 크기가 있습니다. 조작 바의 칸의 폭은 그 칸에 들어갈 수 있는 가장 긴 글자(`SLOT_CELLS`, 두 언어의 모든 상황에서 재서 테스트가 정확히 같은지 확인합니다)로 고정되어 있으므로 글자가 바뀌어도 바가 움직이지 않습니다. 가장 넓은 바는 935픽셀이어서 폭 960의 창에 들어갑니다. `crates/client/src/layout.rs`의 테스트가 창의 크기 1280×720과 960×540에서 조작 바, 상태 줄, 무대가 서로 겹치지 않는지, 조작법 창, 결과 화면, 나가기 확인 창이 위쪽 줄과 조작 바 사이의 무대에 들어가는지, 무대가 위쪽 줄의 막대와 가장 넓은 오른쪽 덩어리 옆의 할 일 한 줄 아래에서 시작하는지, 위쪽 줄의 가운데가 쓸 만한 폭을 남기는지, 화면 밖의 마차와 보스를 가리키는 표시가 조작 바 위에 있는지를 셈으로 확인합니다.
 
+### 그림 파일의 규격
+
+플레이어, 몬스터, 마차, 포탑, 장애물, 채집 지점, 상자, 바닥의 무기, 야영지의 진열대, 땅에 떨어진 자원, 탄환은 `crates/client/assets/sprites/`의 PNG 파일 19개로 그립니다. 파일은 `include_bytes!`로 실행 파일에 들어가므로 실행할 때 폴더가 따로 필요하지 않고, 웹 빌드도 같은 파일을 씁니다. 시작할 때 모든 파일을 한 번 읽어서 아래의 규격과 맞는지 확인하고(`crates/client/src/sheets.rs`의 `SheetSpec::check`), 맞으면 한 장의 그림판(atlas)으로 묶습니다(`crates/client/src/art.rs`). 규격과 맞지 않는 파일이 있으면 어느 파일이 왜 틀렸는지 알리고 시작하지 않습니다. 그림판은 가장 가까운 픽셀을 골라서 그리고(`ImageSampler::nearest`), 스프라이트의 크기를 늘리지 않으며, 개체를 놓는 위치를 세계 좌표의 정수 픽셀로 맞춥니다(`convert::placement`). 그래서 그림의 한 픽셀이 세계 좌표의 한 픽셀입니다. 그리는 순서는 발 위치가 화면에서 아래쪽일수록 앞이고, 그림도 같은 규칙을 따릅니다. HP 막대, 이름, 내 캐릭터 위의 표시, 캐릭터의 그림자, 지면, 보스가 예고한 자리, 건설 미리 보기, 범위의 원, 공격과 사격의 선은 그림 파일이 아니라 도형과 글자로 그립니다.
+
+파일의 규격은 다음과 같습니다.
+
+- **격자:** 파일 하나는 PNG 하나이고, 칸이 가로세로의 격자로 놓입니다. 세로가 행이고 가로가 칸입니다. 행은 같은 개체가 가질 수 있는 모습 하나이고, 칸은 한 행 안의 그림 한 장입니다. 파일의 크기는 칸의 크기에 가장 긴 행의 칸 수와 행의 수를 곱한 값이고, 칸이 모자란 행의 오른쪽은 비워 둡니다.
+- **픽셀:** 빨강, 초록, 파랑, 투명도를 8비트씩 쓴 PNG입니다. 16비트 PNG는 거절합니다. 그림이 없는 점은 투명도를 0으로 둡니다.
+- **방향:** 그림은 오른쪽을 보고 그립니다. 화면에서 왼쪽을 보는 개체는 좌우로 뒤집어서 그립니다. 바라보는 방향의 화면 가로 성분(지면의 `x - y`)이 0.05 이하이면(곧장 위나 아래를 보면) 그 전에 그린 방향을 그대로 둡니다.
+- **걷는 칸:** 걷는 개체는 걷는 동안 0.18초마다 다음 칸으로 가고 마지막 칸 다음에는 첫 칸으로 돌아옵니다. 위치가 마지막으로 바뀐 뒤 0.12초가 지나면 선 것으로 보고 첫 칸을 그립니다. 같은 때에 걷는 개체가 한꺼번에 같은 칸을 보이지 않도록, 개체의 번호만큼 시작하는 칸이 어긋납니다. 칸이 하나인 행은 늘 그 칸입니다. 서버는 걷는지를 알려 주지 않으므로, 화면에 그리는 위치가 바뀌었는지로 알아냅니다(`caravan_client_core::Gait`).
+- **기준점:** 칸의 왼쪽 위 모서리에서 오른쪽으로 `x`, 아래로 `y` 픽셀 떨어진 점이고, 개체의 위치(발이 지면에 닿는 점)가 화면에 놓이는 곳입니다. 캐릭터는 칸의 아래쪽 가운데이고, 타일 하나 위에 서는 것(마차, 장애물, 포탑, 채집 지점, 상자, 진열대)은 바닥 마름모(너비 48, 높이 24)의 가운데이며, 바닥의 무기와 자원 더미와 탄환은 칸의 가운데입니다.
+- **색 입히기:** 파일마다 색을 입히는 방식이 다릅니다. 방식은 표의 마지막 열에 있습니다.
+  - *그림 그대로:* 그림에 그려진 색을 그대로 씁니다.
+  - *입힘:* 흰색과 회색으로만 그리고(투명한 점은 제외), 그릴 때 입힐 색을 곱합니다. 흰색인 점이 입힌 색 그대로이고 회색인 점은 그만큼 어두워집니다. 색이 있는 점이 하나라도 있으면 시작할 때 그 점의 자리와 함께 알리고 시작하지 않습니다. 산 플레이어는 자리의 색(노랑, 파랑, 보라, 분홍)을, 쓰러진 플레이어는 주황을, 죽은 플레이어는 회색을 입히고, 자리를 비운 플레이어는 자리의 색을 투명도 0.4로 입힙니다.
+  - *효과:* 평소에는 그림에 그려진 색을 그대로 씁니다. 몬스터가 효과에 걸리면, 시작할 때 읽은 그림에서 명암만 남긴 그림(`caravan_client_core::shaded`)에 효과의 색(기절 흰색, 감속 하늘색, 출혈 어두운 자주색)을 곱해서 그립니다. 그림에서 가장 많이 쓰인 불투명한 색이 몸통이고, 몸통이 흰색이 되며, 그보다 어두운 점(테두리)은 그만큼 어두운 회색이 됩니다. 이 그림은 파일에 없고 그림판에만 있으므로 그림 파일을 따로 그릴 필요가 없습니다.
+
+| 파일 | 개체 | 칸의 크기 | 기준점 | 행(칸의 수) | 파일의 크기 | 색 |
+|---|---|---|---|---|---|---|
+| `player.png` | 플레이어 | 14×30 | (7, 30) | 서 있는 모습(2칸, 걷기), 쓰러진 모습(1칸), 죽은 모습(1칸) | 28×90 | 입힘 |
+| `grunt.png` | 기본 몬스터 | 12×20 | (6, 20) | 서 있는 모습(2칸, 걷기) | 24×20 | 효과 |
+| `runner.png` | 돌격병 | 9×15 | (4, 15) | 서 있는 모습(2칸, 걷기) | 18×15 | 효과 |
+| `sapper.png` | 파괴병 | 17×26 | (8, 26) | 서 있는 모습(2칸, 걷기) | 34×26 | 효과 |
+| `scarecrow.png` | 허수아비 | 10×34 | (5, 34) | 서 있는 모습(1칸) | 10×34 | 효과 |
+| `boss.png` | 보스 | 40×56 | (20, 56) | 서 있는 모습(2칸, 걷기) | 80×56 | 효과 |
+| `wagon.png` | 마차의 타일 하나 | 48×44 | (24, 32) | 1행(1칸) | 48×44 | 그림 그대로 |
+| `obstacle.png` | 장애물의 타일 하나 | 48×52 | (24, 40) | 1행(1칸) | 48×52 | 그림 그대로 |
+| `tower_watch.png`, `tower_slow.png`, `tower_stun.png`, `tower_haste.png`, `tower_swift.png` | 감시탑, 감속 포탑, 기절 포탑, 공격 속도 포탑, 이동 속도 포탑 | 48×88 | (24, 76) | 서 있는 포탑(1칸), 짓는 중인 포탑(1칸) | 48×176 | 그림 그대로 |
+| `node.png` | 채집 지점 | 48×46 | (24, 34) | 자원이 남은 모습(1칸), 다 떨어진 모습(1칸) | 48×92 | 그림 그대로 |
+| `chest.png` | 무기 상자 | 48×40 | (24, 28) | 1행(1칸) | 48×40 | 그림 그대로 |
+| `rack.png` | 야영지의 진열대 | 48×50 | (24, 38) | 무기마다 1행(1칸) | 48×300 | 그림 그대로 |
+| `weapon.png` | 바닥의 무기 | 26×14 | (13, 7) | 무기마다 1행(1칸) | 26×84 | 그림 그대로 |
+| `pile.png` | 땅에 떨어진 자원 | 18×10 | (9, 5) | 1행(1칸) | 18×10 | 그림 그대로 |
+| `bullet.png` | 활과 석궁의 탄환 | 16×6 | (8, 3) | 1행(1칸) | 16×6 | 그림 그대로 |
+
+진열대와 바닥의 무기의 행은 무기 하나가 한 행이고, 위에서부터 검, 활, 대검, 창, 석궁, 소총의 순서입니다(`crates/client/src/sheets.rs`의 `weapon_row`). 탄환은 오른쪽을 향하게 그리고, 날아가는 방향이 화면에서 향하는 각도로 돌려서 그립니다. 캐릭터의 칸의 크기는 `crates/client/src/config.rs`의 몸통의 크기(`PLAYER_BODY`, `MONSTER_BODY` 등)이고, HP 막대와 이름이 놓이는 높이도 이 값에서 정해집니다. 상자 모양의 칸은 너비가 타일의 너비(48)이고 높이가 바닥 마름모의 높이(24)에 `config.rs`의 상자 높이(`TOWER_HEIGHT` 등)를 더한 값입니다. 칸의 크기를 바꾸려면 `config.rs`의 이 값과 위의 표를 함께 고칩니다.
+
+**같은 규격의 파일로 바꾸는 방법:**
+
+1. 같은 이름과 같은 크기의 PNG를 `crates/client/assets/sprites/`에 덮어씁니다.
+2. 다시 빌드합니다. PC는 `cargo build -p caravan_client`이고 웹은 `crates/client`에서 `trunk build`입니다. 코드는 고치지 않습니다.
+3. 크기나 색이 규격과 다르면 시작할 때 파일의 이름과 이유(`grunt.png: the picture is 3x3 pixels, the sheet spec says 24x20`)를 알리고 시작하지 않습니다. PC에서는 이 글이 터미널에 나옵니다. 웹에서 이 글이 어디에 나오는지는 확인하지 않았습니다.
+
+`crates/client/src/art.rs`의 테스트가 이 절차를 확인합니다. `a_file_drawn_to_the_same_spec_replaces_a_picture_and_nothing_else_moves`는 몬스터의 파일을 같은 크기의 다른 그림으로 바꾸면 그림판의 그 자리의 점이 새 그림의 점이 되고 다른 그림의 자리와 점은 그대로인 것을, `a_picture_of_another_size_than_the_spec_is_refused`와 `a_tinted_picture_with_a_coloured_pixel_is_refused_at_that_pixel`은 규격에 맞지 않는 파일이 파일의 이름과 함께 거절되는 것을 확인합니다. `every_cell_of_the_atlas_holds_the_pixels_of_the_file_it_comes_from`은 모든 칸이 파일의 칸과 점 하나하나 같은 것을 확인합니다.
+
+**임시 그림:** 지금 `crates/client/assets/sprites/`의 파일은 이 저장소에서 코드로 그린 임시 그림이고, 내려받은 그림이 아닙니다. 그리는 코드(`crates/client/src/placeholder_art/`)는 시험할 때만 컴파일되고, 크기는 규격(`sheets.rs`)에서 색은 `config.rs`와 `placeholder_art/colors.rs`에서 가져옵니다. 설치하는 것이 없고, 다음 명령이 파일을 다시 그립니다. 진짜 그림으로 모든 파일을 바꾸면 `placeholder_art/`와 `main.rs`의 `mod placeholder_art;`와 `png` 개발 의존(`crates/client/Cargo.toml`)을 지웁니다.
+
+```sh
+cargo test -p caravan_client --locked --bin caravan-client redraw_the_placeholder_sheets -- --ignored
+# 6배로 키운 미리 보기와 모든 그림을 지면 위에 놓은 scene.png를 폴더에 씁니다.
+SPRITE_PREVIEW_DIR=<폴더> cargo test -p caravan_client --locked --bin caravan-client preview_the_placeholder_sheets -- --ignored
+```
+
+**파일의 크기:** 19개의 합은 16,238바이트(`wc -c`)입니다. 파일마다 `gzip -9`로 압축한 크기의 합은 16,564바이트로 원래보다 큽니다. PNG가 이미 압축한 파일이어서 `gzip`이 더 줄이지 못하고 파일마다 머리가 붙기 때문입니다. 19개를 이어서 한 번에 `gzip -9`로 압축하면 15,191바이트입니다. 그림판은 252×622픽셀이고, 그래픽 메모리에서 626,976바이트(RGBA 8비트)입니다.
+
+```sh
+wc -c crates/client/assets/sprites/*.png
+for f in crates/client/assets/sprites/*.png; do gzip -9 -c "$f" | wc -c; done
+cat crates/client/assets/sprites/*.png | gzip -9 | wc -c
+```
+
 ## 검사하기
 
 CI(`.github/workflows/ci.yml`)는 `main`에 푸시할 때와 풀 리퀘스트마다 Ubuntu 24.04에서 다음 명령을 모두 실행합니다. 저장소 폴더에서 같은 명령을 실행해서 로컬에서도 확인할 수 있습니다.
@@ -520,7 +580,7 @@ caravan_ws_server                          |    caravan_ws_client   어댑터
 8. `Snapshot::from_sim`(`crates/protocol/src/snapshot.rs`)이 방 전체의 상태를 전송 형식으로 바꿉니다. `Room::tick`은 같은 스냅샷을 방의 모든 접속에 보내라는 `Out::Send`를 돌려주고, `GameServer::apply`가 `WsServer::send`를 불러서 `encode_server`로 바꾼 바이트를 보냅니다.
 9. B의 클라이언트에서 `pump_network`(`crates/client/src/net.rs`)가 `WsClient::poll`로 스냅샷을 받고(`decode_server`), `Session::on_event`가 스냅샷을 `SnapshotBuffer`(`crates/client_core/src/interp.rs`)에 넣습니다.
 10. `advance_playback`(`crates/client/src/net.rs`)이 재생 시각을 프레임 시간만큼 앞으로 보냅니다. `SnapshotBuffer`는 가장 최근 스냅샷보다 2 Tick(100ms) 이전 시점의 위치를 그 앞뒤 스냅샷 두 개 사이에서 선형으로 보간해서 `Frame`을 만듭니다.
-11. `sync_characters`(`crates/client/src/characters.rs`)가 `Frame`의 지면 위치를 `convert::placement`(`crates/client/src/convert.rs`)로 화면 위치와 z 값으로 바꿉니다. 이 변환은 `crates/client_core/src/iso.rs`의 `ground_to_screen`과 `depth`를 씁니다. Bevy가 바뀐 `Transform`대로 도형을 그리면 B의 화면에서 A의 캐릭터가 움직입니다.
+11. `sync_characters`(`crates/client/src/characters.rs`)가 `Frame`의 지면 위치를 `convert::placement`(`crates/client/src/convert.rs`)로 화면 위치와 z 값으로 바꿉니다. 이 변환은 `crates/client_core/src/iso.rs`의 `ground_to_screen`과 `depth`를 씁니다. Bevy가 바뀐 `Transform`대로 그림을 그리면 B의 화면에서 A의 캐릭터가 움직입니다.
 
 ## 코드를 읽는 순서
 
@@ -550,7 +610,8 @@ Rust와 게임 개발을 처음 공부한다면 다음 순서로 읽습니다. �
 22. `crates/client_core/src/input.rs`의 `InputSender`는 프레임보다 느린 주기로 입력을 보내면서, 두 입력 사이에 눌렀다 뗀 클릭과 `Q`와 `F`와 `R`과 `Enter`와 `E`와 `G`를 잃지 않도록 기억하고 입력에 한 번만 싣습니다.
 23. `crates/client/src/main.rs`에서는 Bevy의 `App`, 플러그인, `.chain()`으로 순서를 고정한 시스템 목록, 그리고 `#[cfg(target_arch = "wasm32")]`로 PC와 웹의 코드를 나누는 조건부 컴파일을 봅니다.
 24. `crates/client/src/net.rs`는 Bevy의 리소스와 시스템 매개변수(`Res`, `ResMut`, `NonSendMut`)의 예이고, 다른 스레드로 옮길 수 없는 웹의 WebSocket을 non-send 리소스로 보관합니다. `Flow`가 돌려준 `Command`를 실행하는 곳도 이 파일 하나입니다. `crates/client_core/src/flow.rs`는 시작 화면과 방 안 가운데 어느 쪽인지를 정하고, `crates/client/src/start.rs`는 키보드 이벤트와 입력기(`Ime`) 이벤트를 입력 칸의 키로 바꾸고 시작 화면을 그리며, `crates/client/src/web_ime.rs`는 웹에서 같은 일을 화면에 보이지 않는 `<input>`으로 합니다. `crates/client/src/storage.rs`는 웹의 `localStorage`와 PC의 설정 파일(`--profile`이 있으면 그 이름의 파일)에 이름과 마지막 방 코드와 자리의 표식과 고른 언어를 저장하고, `crates/client/src/locale.rs`는 처음의 언어를 운영체제나 브라우저에서 읽고, `crates/client/src/font.rs`는 실행 파일에 들어 있는 글꼴을 Bevy의 기본 글꼴로 놓습니다.
-25. `crates/client/src/loot.rs`는 상자와 바닥의 무기를 스냅샷의 번호 목록에 맞춰 도형으로 만들고 갱신하고, 야영지의 진열대를 입장 안내의 자리에 놓습니다. `crates/client/src/camp.rs`는 허수아비가 맞은 피해를 상태에서 숫자로 띄웁니다. `crates/client/src/effects.rs`는 부채꼴 공격과 탄환과 소총의 사격 선과 포탑의 사격과 보스가 예고한 원과 띠와 포효의 고리와 노려지는 플레이어의 표시를 상태에서 선으로 그리고, 서 있는 범위형 포탑(감속 포탑, 공격 속도 포탑, 이동 속도 포탑)의 범위와 건설 미리 보기의 범위(`caravan_client_core::range_preview`가 정하는 대로, 지을 종류를 바꾼 뒤 2초 동안과 내가 짓는 동안에만)를 `caravan_client_core::range_rings`가 정한 대로 지면 위의 타원으로 그리고, 부채꼴의 거리와 각도는 입장 안내의 무기 표에서 읽습니다. `crates/client/src/towers.rs`는 포탑의 색을 종류가 정하고(감시탑은 파랑, 감속 포탑은 하늘색, 기절 포탑은 흰색, 공격 속도 포탑은 장미색, 이동 속도 포탑은 연두색, 짓는 중인 포탑도 같은 색의 낮은 상자), HP 막대에 쓰는 최대 HP를 입장 안내의 종류표에서 읽습니다. `crates/client/src/view.rs`, `crates/client/src/towers.rs`, `crates/client/src/supplies.rs`, `crates/client/src/characters.rs`에서는 Bevy의 개체(entity)와 컴포넌트를 만들고 갱신하는 방법을 배우며, `characters.rs`는 명단에서 알게 된 이름을 캐릭터 위에 글자(`Text2d`)로 달고 효과에 걸린 몬스터의 몸통을 효과의 색(`Palette::effects`)으로 칠하며, 그 테스트는 `MinimalPlugins`로 창 없이 Bevy 시스템을 시험합니다.
+25. `crates/client/src/loot.rs`는 상자와 바닥의 무기를 스냅샷의 번호 목록에 맞춰 그림으로 만들고 갱신하고, 야영지의 진열대를 입장 안내의 자리에 놓습니다. `crates/client/src/camp.rs`는 허수아비가 맞은 피해를 상태에서 숫자로 띄웁니다. `crates/client/src/bullets.rs`는 활과 석궁의 탄환을 스냅샷의 번호 목록에 맞춰 날아가는 방향으로 돌린 그림으로 만들고 갱신합니다. `crates/client/src/effects.rs`는 부채꼴 공격과 소총의 사격 선과 포탑의 사격과 보스가 예고한 원과 띠와 포효의 고리와 노려지는 플레이어의 표시를 상태에서 선으로 그리고, 서 있는 범위형 포탑(감속 포탑, 공격 속도 포탑, 이동 속도 포탑)의 범위와 건설 미리 보기의 범위(`caravan_client_core::range_preview`가 정하는 대로, 지을 종류를 바꾼 뒤 2초 동안과 내가 짓는 동안에만)를 `caravan_client_core::range_rings`가 정한 대로 지면 위의 타원으로 그리고, 부채꼴의 거리와 각도는 입장 안내의 무기 표에서 읽습니다. `crates/client/src/towers.rs`는 포탑의 그림 파일을 종류가 정하고(감시탑은 파랑, 감속 포탑은 하늘색, 기절 포탑은 흰색, 공격 속도 포탑은 장미색, 이동 속도 포탑은 연두색이 임시 그림의 색이고, 짓는 중인 포탑은 같은 파일의 둘째 행의 낮은 그림), HP 막대에 쓰는 최대 HP를 입장 안내의 종류표에서 읽습니다. `crates/client/src/view.rs`, `crates/client/src/towers.rs`, `crates/client/src/supplies.rs`, `crates/client/src/characters.rs`에서는 Bevy의 개체(entity)와 컴포넌트를 만들고 갱신하는 방법을 배우며, `characters.rs`는 명단에서 알게 된 이름을 캐릭터 위에 글자(`Text2d`)로 달고 효과에 걸린 몬스터의 몸통을 효과의 색(`palette::tint_color`)으로 칠하며, 그 테스트는 `MinimalPlugins`로 창 없이 Bevy 시스템을 시험합니다.
+    그림 파일을 읽고 규격과 맞는지 확인해서 그림판으로 묶는 곳은 `crates/client/src/art.rs`이고, 파일마다의 규격은 `crates/client/src/sheets.rs`에 있습니다. 걷는 칸, 방향, 입힐 색을 상태에서 정하는 계산은 Bevy 없이 `crates/client_core/src/sprite.rs`가 합니다.
 26. `crates/client/src/hud.rs`는 `caravan_client_core::Hud`가 정한 내용(조작 바의 열 칸과 칸마다의 밝기, 내가 받은 버프의 이름, 상자를 여는 진행 막대, 야영지의 방 코드와 자리의 색으로 쓴 준비 목록, 막대 옆의 자리의 색의 띠, 결과 화면의 요약과 개인별 기록의 표와 확인 인원, 보스가 오기 전의 경고 문구, 보스의 HP 막대, 할 일 한 줄, 조작법 창, 나가기 확인 창)을 Bevy UI 노드에 옮기고, 크기와 자리의 수치는 `crates/client/src/layout.rs`에 있습니다. 표는 글꼴의 글자 너비가 같다는 점을 이용해서 `crates/client_core/src/hud.rs`가 칸마다 너비를 맞춘 글자 줄로 만들고(한글은 `crates/client_core/src/text/width.rs`가 두 칸으로 셉니다), 이 파일은 그 줄들을 노드 하나에 줄바꿈으로 이어서 보여 줍니다. `Hud::of`가 글자를 만들 때 쓰는 문구는 `crates/client_core/src/text/mod.rs`의 `Phrase`이고, 언어를 바꾸면 다음 프레임에 `Hud`가 다시 만들어져서 이 파일은 언어를 알 필요가 없습니다.
 
 ## 현재의 한계
@@ -712,7 +773,7 @@ Rust와 게임 개발을 처음 공부한다면 다음 순서로 읽습니다. �
 - 화면의 문구는 한국어와 영어뿐이고, 이름에 쓸 수 있는 글자는 한글 완성형과 영문자와 숫자와 공백과 `-`와 `_`뿐입니다. 한글 입력기의 입력(PC와 웹)과 글꼴의 선명함은 사람이 직접 입력하고 화면을 보아야 확인할 수 있고(절차는 「검사하기」에 있습니다), 이 저장소의 테스트는 입력기가 전한 이벤트가 이름 칸에 들어가는 데까지만 시험합니다. 웹의 입력은 화면에 보이지 않는 `<input>`을 거치므로, 브라우저와 입력기의 조합에 따라 조합 중인 글자가 다르게 보일 수 있습니다. 글꼴의 크기가 9의 배수가 아니면 도트의 모서리가 흐려 보일 수 있고, 이 점은 화면으로 확인하지 않았습니다.
 - 몬스터에게 걸린 효과는 몸통 색으로만 보이고 남은 시간은 화면에 나오지 않습니다. 효과가 함께 걸려 있어도 색은 하나만 보입니다.
 - 플레이어가 받은 버프는 내 화면에 이름으로만 보이고 남은 시간은 나오지 않으며, 다른 플레이어의 버프는 보이지 않습니다. 버프는 버프 포탑의 범위 안에서 받고, 범위를 나간 뒤 2초 동안 남습니다.
-- 탄환과 공격 효과와 소총의 사격 선은 선으로 그리고, 상자와 바닥의 무기는 단순한 도형으로 그립니다.
+- 공격 효과와 소총의 사격 선은 선으로 그립니다. 그림 파일의 그림은 이 저장소에서 코드로 그린 임시 그림이고, 화면에서 사람이 본 모습(색의 구분, 크기의 비율, 걷는 그림)은 확인하지 않았습니다(「그림 파일의 규격」). 탄환은 날아가는 방향으로 돌려서 그리므로, 비스듬한 방향에서는 그림의 픽셀이 세계의 픽셀 격자에서 벗어납니다. 카메라는 세로 800 세계 픽셀을 창의 높이에 맞추므로(`VIEW_HEIGHT_PX`), 창의 높이가 800의 배수가 아니면 그림의 한 픽셀이 화면에서 정수 픽셀이 아니고, 굵기가 고르지 않은 픽셀이 보일 수 있습니다. 이 점도 화면으로 확인하지 않았습니다.
 - `trunk serve`와 `trunk build`는 최적화하지 않은 디버그 빌드를 만들므로 wasm 파일이 `trunk build --release`가 만드는 파일보다 훨씬 큽니다. 어느 빌드든 글꼴이 4,525,140바이트를 차지합니다.
 
 ## 글꼴의 라이선스

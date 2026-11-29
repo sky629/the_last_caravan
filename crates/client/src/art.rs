@@ -225,6 +225,12 @@ impl Art {
         Rect::from_corners(origin.as_vec2(), (origin + spec.cell).as_vec2())
     }
 
+    /// 그림판의 크기(픽셀)입니다.
+    #[cfg(test)]
+    pub fn size(&self) -> UVec2 {
+        self.atlas.size
+    }
+
     /// 칸의 기준점이 스프라이트의 위치가 되게 하는 값입니다.
     pub fn anchor(sheet: Sheet) -> Anchor {
         let spec = sheet.spec();
