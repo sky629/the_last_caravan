@@ -105,7 +105,9 @@ pub fn monster_tint(monster: &MonsterView) -> Tint {
 /// 몸통보다 밝은 점은 흰색이 됩니다. 이 그림에 효과의 색을 곱하면 몸통은 효과의 색이고 테두리는 어두운 효과의 색입니다.
 pub fn shaded(rgba: &[u8]) -> Vec<u8> {
     let body = body_brightness(rgba);
-    rgba.chunks_exact(4)
+    let (pixels, _) = rgba.as_chunks::<4>();
+    pixels
+        .iter()
         .flat_map(|pixel| {
             let alpha = pixel[3];
             let gray = if alpha == 0 || body <= 0.0 {
@@ -126,7 +128,12 @@ fn brightness(pixel: &[u8]) -> f32 {
 /// 그림에서 가장 많이 쓰인 색의 밝기입니다. 개수가 같으면 색의 값이 큰 쪽입니다. 불투명한 점이 없으면 0입니다.
 fn body_brightness(rgba: &[u8]) -> f32 {
     let mut counts: std::collections::BTreeMap<[u8; 3], usize> = std::collections::BTreeMap::new();
-    for pixel in rgba.chunks_exact(4).filter(|pixel| pixel[3] >= 128) {
+    for pixel in rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|pixel| pixel[3] >= 128)
+    {
         *counts.entry([pixel[0], pixel[1], pixel[2]]).or_default() += 1;
     }
     counts
@@ -210,8 +217,9 @@ mod tests {
 
     #[test]
     fn a_thing_facing_straight_up_or_down_the_screen_keeps_the_side_it_had() {
-        let straight_down = at(-0.7071, -0.7071);
-        let straight_up = at(0.7071, 0.7071);
+        let diagonal = std::f32::consts::FRAC_1_SQRT_2;
+        let straight_down = at(-diagonal, -diagonal);
+        let straight_up = at(diagonal, diagonal);
         for facing in [straight_down, straight_up] {
             assert!(faces_left(facing, true));
             assert!(!faces_left(facing, false));
