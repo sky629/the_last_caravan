@@ -619,14 +619,14 @@ mod tests {
         assert!(shown(&mut app));
         assert_eq!(text_of(&mut app, |n| n.name_text), "KANG");
         assert_eq!(text_of(&mut app, |n| n.room_text), "k7m2q_");
-        assert_eq!(text_of(&mut app, |n| n.enter), "ENTER  JOIN");
+        assert_eq!(text_of(&mut app, |n| n.enter), "Enter  JOIN");
         assert_eq!(text_of(&mut app, |n| n.notice), "");
     }
 
     #[test]
     fn an_empty_room_field_says_that_enter_makes_a_new_room() {
         let mut app = drawn(start_flow(Some("KANG")));
-        assert_eq!(text_of(&mut app, |n| n.enter), "ENTER  CREATE A NEW ROOM");
+        assert_eq!(text_of(&mut app, |n| n.enter), "Enter  CREATE A NEW ROOM");
     }
 
     #[test]
@@ -1058,8 +1058,8 @@ mod tests {
                 "LANGUAGE",
                 "◀ English ▶",
                 "Leave ROOM blank to start a new room",
-                "ENTER  CREATE A NEW ROOM",
-                "TAB  NEXT FIELD      LEFT / RIGHT  LANGUAGE      CTRL+V / CMD+V  PASTE",
+                "Enter  CREATE A NEW ROOM",
+                "Tab  NEXT FIELD      ← / →  LANGUAGE      Ctrl+V / Cmd+V  PASTE",
             ]
         );
 

@@ -1,11 +1,11 @@
-//! 영어의 문구표입니다. 영문 대문자의 짧은 문구이고, 키의 이름 뒤에 그 키가 하는 일이 옵니다.
+//! 영어의 문구표입니다. 영문 대문자의 짧은 문구이고, 키의 이름 뒤에 그 키가 하는 일이 옵니다. 키의 이름은 대문자가 아니라 글쇠에 적힌 대로 쓰고(`mod.rs`의 상수), 한국어와 같은 글자입니다.
 
 use caravan_protocol::{
     NameError, PROTOCOL_VERSION, RejectReason, RoomCodeError, WireCannotBuild, WirePrompt,
     WireStructureKind, WireWeaponKind,
 };
 
-use super::{Control, NamedControl, Phrase, RecordColumn, clock};
+use super::{ARROWS, Control, ENTER, ESC, NamedControl, PASTE, Phrase, RecordColumn, TAB, clock};
 use crate::goal::Goal;
 use crate::hud::InviteKind;
 use crate::launch::{LaunchError, MAX_PROFILE_LEN};
@@ -27,10 +27,10 @@ pub(super) fn say(phrase: &Phrase) -> String {
         Phrase::RoomLabel => "ROOM".to_string(),
         Phrase::LanguageLabel => "LANGUAGE".to_string(),
         Phrase::RoomBlankHint => "Leave ROOM blank to start a new room".to_string(),
-        Phrase::EnterCreate => "ENTER  CREATE A NEW ROOM".to_string(),
-        Phrase::EnterJoin => "ENTER  JOIN".to_string(),
+        Phrase::EnterCreate => format!("{ENTER}  CREATE A NEW ROOM"),
+        Phrase::EnterJoin => format!("{ENTER}  JOIN"),
         Phrase::FormKeys => {
-            "TAB  NEXT FIELD      LEFT / RIGHT  LANGUAGE      CTRL+V / CMD+V  PASTE".to_string()
+            format!("{TAB}  NEXT FIELD      {ARROWS}  LANGUAGE      {PASTE}  PASTE")
         }
         Phrase::NameProblem(err) => name_problem(err),
         Phrase::RoomProblem(err) => room_problem(err),
@@ -136,12 +136,12 @@ pub(super) fn say(phrase: &Phrase) -> String {
             format!("WAITING FOR THE OTHERS  ({done} / {required})")
         }
         Phrase::BackToCamp { done, required } => {
-            format!("ENTER  BACK TO CAMP  ({done} / {required})")
+            format!("{ENTER}  BACK TO CAMP  ({done} / {required})")
         }
         Phrase::BackToCampIn(secs) => format!("BACK TO CAMP IN {secs}s"),
 
         Phrase::LeaveTitle => "LEAVE THE ROOM?".to_string(),
-        Phrase::LeaveKeys => "ENTER  LEAVE      ESC  STAY".to_string(),
+        Phrase::LeaveKeys => format!("{ENTER}  LEAVE      {ESC}  STAY"),
 
         Phrase::WagonAt(tiles) => format!("WAGON {tiles}"),
         Phrase::BossAt(tiles) => format!("BOSS {tiles}"),

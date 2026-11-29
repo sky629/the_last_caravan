@@ -1,12 +1,12 @@
 //! 한국어의 문구표입니다. 게임 화면의 짧은 말투로, 이름표와 숫자는 명사로 쓰고 안내와 거절 이유는 합니다체의 문장으로 씁니다.
-//! 키의 이름(`Enter`, `Esc`, `R`)은 글쇠에 적힌 대로 쓰고, 그 키가 하는 일을 한글로 덧붙입니다.
+//! 키의 이름(`Enter`, `Esc`, `R`)은 글쇠에 적힌 대로 쓰고(`mod.rs`의 상수), 그 키가 하는 일을 한글로 덧붙입니다.
 
 use caravan_protocol::{
     Disconnect, NameError, PROTOCOL_VERSION, RejectReason, RoomCodeError, WireCannotBuild,
     WirePrompt, WireStructureKind, WireWeaponKind,
 };
 
-use super::{Control, NamedControl, Phrase, RecordColumn, clock};
+use super::{ARROWS, Control, ENTER, ESC, NamedControl, PASTE, Phrase, RecordColumn, TAB, clock};
 use crate::goal::Goal;
 use crate::hud::InviteKind;
 use crate::launch::{LaunchError, MAX_PROFILE_LEN};
@@ -27,10 +27,10 @@ pub(super) fn say(phrase: &Phrase) -> String {
         Phrase::RoomLabel => "방".to_string(),
         Phrase::LanguageLabel => "언어".to_string(),
         Phrase::RoomBlankHint => "방 코드를 비우면 새 방을 만듭니다".to_string(),
-        Phrase::EnterCreate => "Enter  새 방 만들기".to_string(),
-        Phrase::EnterJoin => "Enter  입장".to_string(),
+        Phrase::EnterCreate => format!("{ENTER}  새 방 만들기"),
+        Phrase::EnterJoin => format!("{ENTER}  입장"),
         Phrase::FormKeys => {
-            "Tab  다음 칸      ← / →  언어 바꾸기      Ctrl+V / Cmd+V  붙여넣기".to_string()
+            format!("{TAB}  다음 칸      {ARROWS}  언어 바꾸기      {PASTE}  붙여넣기")
         }
         Phrase::NameProblem(err) => name_problem(err),
         Phrase::RoomProblem(err) => room_problem(err),
@@ -138,12 +138,12 @@ pub(super) fn say(phrase: &Phrase) -> String {
             format!("다른 사람을 기다리는 중  ({done} / {required})")
         }
         Phrase::BackToCamp { done, required } => {
-            format!("Enter  야영지로  ({done} / {required})")
+            format!("{ENTER}  야영지로  ({done} / {required})")
         }
         Phrase::BackToCampIn(secs) => format!("{secs}초 뒤 야영지로 돌아갑니다"),
 
         Phrase::LeaveTitle => "방을 나가시겠습니까?".to_string(),
-        Phrase::LeaveKeys => "Enter  나가기      Esc  머무르기".to_string(),
+        Phrase::LeaveKeys => format!("{ENTER}  나가기      {ESC}  머무르기"),
 
         Phrase::WagonAt(tiles) => format!("마차 {tiles}"),
         Phrase::BossAt(tiles) => format!("보스 {tiles}"),

@@ -1181,7 +1181,7 @@ mod tests {
         assert_eq!(text_of(&app, |nodes| nodes.leave_title), "LEAVE THE ROOM?");
         assert_eq!(
             text_of(&app, |nodes| nodes.leave_action),
-            "ENTER  LEAVE      ESC  STAY"
+            "Enter  LEAVE      Esc  STAY"
         );
 
         press(&mut app, RoomKey::Escape);

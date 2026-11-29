@@ -2181,7 +2181,7 @@ mod tests {
         );
         let panel = failed.debrief.expect("the result screen has its panel");
         assert_eq!(panel.title, "EXPEDITION FAILED");
-        assert_eq!(panel.action, "ENTER  BACK TO CAMP  (0 / 2)");
+        assert_eq!(panel.action, "Enter  BACK TO CAMP  (0 / 2)");
         assert_eq!(panel.countdown, "BACK TO CAMP IN 60s");
         assert_eq!(panel.tone, BannerTone::Bad);
         assert_eq!(failed.banner, None);
@@ -2195,7 +2195,7 @@ mod tests {
         .debrief
         .unwrap();
         assert_eq!(
-            other_confirmed.action, "ENTER  BACK TO CAMP  (1 / 2)",
+            other_confirmed.action, "Enter  BACK TO CAMP  (1 / 2)",
             "I still have to confirm"
         );
         assert_eq!(other_confirmed.countdown, "BACK TO CAMP IN 40s");
@@ -2247,7 +2247,7 @@ mod tests {
         .debrief
         .unwrap();
         assert_eq!(
-            waiting.action, "ENTER  BACK TO CAMP  (0 / 1)",
+            waiting.action, "Enter  BACK TO CAMP  (0 / 1)",
             "only the one who is here has to confirm"
         );
 
@@ -2260,7 +2260,7 @@ mod tests {
         .debrief
         .unwrap();
         assert_eq!(
-            away_confirmed.action, "ENTER  BACK TO CAMP  (0 / 1)",
+            away_confirmed.action, "Enter  BACK TO CAMP  (0 / 1)",
             "a confirmation of someone who went away is not counted"
         );
     }
@@ -2397,7 +2397,7 @@ mod tests {
         assert_eq!(missing.summary, None);
         assert!(missing.table.is_empty());
         assert_eq!(
-            missing.action, "ENTER  BACK TO CAMP  (0 / 2)",
+            missing.action, "Enter  BACK TO CAMP  (0 / 2)",
             "the confirmations do not wait for the result"
         );
 
@@ -2679,7 +2679,7 @@ mod tests {
             open.leave,
             Some(LeavePanel {
                 title: "LEAVE THE ROOM?".to_string(),
-                action: "ENTER  LEAVE      ESC  STAY".to_string(),
+                action: "Enter  LEAVE      Esc  STAY".to_string(),
             })
         );
     }

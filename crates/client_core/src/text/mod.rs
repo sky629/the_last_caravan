@@ -83,6 +83,13 @@ impl Lang {
     }
 }
 
+/// 글쇠에 적힌 이름입니다. 두 언어가 같은 글자를 쓰고, 키의 이름이 들어가는 모든 문구가 이 값을 씁니다.
+const ENTER: &str = "Enter";
+const ESC: &str = "Esc";
+const TAB: &str = "Tab";
+const ARROWS: &str = "← / →";
+const PASTE: &str = "Ctrl+V / Cmd+V";
+
 /// 키가 하는 일입니다. 조작 바의 칸과 조작법 창의 줄이 같은 목록을 씁니다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Control {
@@ -137,11 +144,11 @@ impl Control {
             Control::CycleTower => "E".to_string(),
             Control::Drop => "G".to_string(),
             Control::Ready => "R".to_string(),
-            Control::Confirm => "Enter".to_string(),
+            Control::Confirm => ENTER.to_string(),
             Control::Invite => "C".to_string(),
             Control::Language => "L".to_string(),
             Control::Help => "H".to_string(),
-            Control::Leave => "Esc".to_string(),
+            Control::Leave => ESC.to_string(),
         }
     }
 }
