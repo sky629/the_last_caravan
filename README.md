@@ -500,7 +500,7 @@ cd crates/client && trunk build
 ```
 
 - `cargo test --workspace`는 게임 규칙, 프로토콜, 서버, 클라이언트 로직을 시험합니다. 대부분의 테스트는 화면과 네트워크 없이 실행되고, `crates/dedicated/tests/real_socket.rs`, `crates/dedicated/tests/web_files.rs`, `crates/ws_server/tests/roundtrip.rs`, `crates/ws_server/tests/files.rs`, `crates/ws_client/tests/message_limit.rs`, 그리고 `crates/client/src/start.rs`의 입장 테스트(닫힌 포트 `127.0.0.1:1`로 접속을 시도합니다)만 `127.0.0.1`의 실제 소켓을 씁니다. `scripts/playtest.sh`는 위의 검사에 들지 않습니다. 이 스크립트는 `shellcheck scripts/playtest.sh`로 검사하고, 터널을 열지 않는 가짜 `cloudflared`(인자를 기록하고 주소를 출력한 뒤 기다리는 셸 스크립트)를 `PATH`의 앞에 두고 실행해서 확인했습니다.
-- `sh scripts/check-deps.sh`는 계층 사이의 금지된 의존이 없는지 검사하고, 통과하면 `dependency rules hold`를 출력합니다.
+- `sh scripts/check-deps.sh`는 계층 사이의 금지된 의존이 없는지 검사하고, 통과하면 `dependency rules hold`를 출력합니다. `cargo tree`가 실패하면(예를 들어 `PATH`에 `cargo`가 없으면) 의존을 알 수 없으므로 이유를 출력하고 종료 코드 1로 끝납니다.
 - `trunk build`는 웹 클라이언트를 `crates/client/dist`에 빌드합니다. 빌드한 `dist/index.html`에 `SIL OPEN FONT LICENSE`가 있는지 `grep`으로 확인합니다(아래의 「글꼴의 라이선스」).
 - 한글 입력기는 테스트가 입력기의 이벤트를 흉내 내므로 브라우저와 운영체제마다 다른 이벤트의 차례를 잡지 못합니다. 그래서 사람이 웹(Chrome과 Safari)과 PC(macOS, 가능하면 Windows)에서 시작 화면의 이름 칸에 한글 입력기를 켜고 다음을 확인합니다.
   1. `김기 태`를 치고 `Enter`를 눌러 입장하면 야영지의 이름표가 `김기 태`입니다. 조합을 끝내는 데 `Enter`를 썼다면 한 번 더 눌러 입장합니다.
