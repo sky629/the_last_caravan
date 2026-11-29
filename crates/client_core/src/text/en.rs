@@ -5,7 +5,8 @@ use caravan_protocol::{
     WireStructureKind, WireWeaponKind,
 };
 
-use super::{Phrase, RecordColumn, clock};
+use super::{Control, Phrase, RecordColumn, clock};
+use crate::goal::Goal;
 use crate::hud::InviteKind;
 use crate::launch::{LaunchError, MAX_PROFILE_LEN};
 use crate::session::{Problem, WelcomeFault};
@@ -61,18 +62,9 @@ pub(super) fn say(phrase: &Phrase) -> String {
             day_count,
             secs,
         } => format!("DAY {day} / {day_count} IN {secs}s"),
-        Phrase::Weapons { held, spare } => format!(
-            "WEAPON  [{}]  {}  [Q]",
-            weapon_name(*held),
-            spare.map_or("-", weapon_name)
-        ),
-        Phrase::DropWeapon => "G  DROP".to_string(),
+        Phrase::EmptySlot => "EMPTY".to_string(),
         Phrase::Haste => "HASTE".to_string(),
         Phrase::Swift => "SWIFT".to_string(),
-        Phrase::Build { kind, cost } => match cost {
-            Some(cost) => format!("BUILD  {}  {cost}", structure_name(*kind)),
-            None => format!("BUILD  {}", structure_name(*kind)),
-        },
         Phrase::WeaponName(kind) => weapon_name(*kind).to_string(),
 
         Phrase::You { hp, max_hp } => format!("YOU  {hp} / {max_hp}"),
@@ -102,14 +94,24 @@ pub(super) fn say(phrase: &Phrase) -> String {
         Phrase::DownedBleeding { secs } => format!("DOWNED  BLEEDING OUT IN {secs}s"),
         Phrase::BossComing { secs } => format!("THE BOSS IS COMING  {secs}"),
 
+        Phrase::LeftClick => "LEFT CLICK".to_string(),
+        Phrase::ControlName(control) => control_name(*control).to_string(),
+        Phrase::HelpWhat(control) => help_what(*control).to_string(),
+        Phrase::HelpTitle => "CONTROLS".to_string(),
+        Phrase::BuildLabel { kind, cost } => match cost {
+            Some(cost) => format!("{} {cost} [E]", structure_name(*kind)),
+            None => format!("{} [E]", structure_name(*kind)),
+        },
+        Phrase::ReadyLabel { ready: false } => "READY".to_string(),
+        Phrase::ReadyLabel { ready: true } => "CANCEL".to_string(),
+        Phrase::Goal(goal) => goal_text(*goal).to_string(),
+
         Phrase::RoomCopy { room, kind } => format!("ROOM {room}   C  COPY {}", invite(*kind)),
         Phrase::RoomCopied { room, kind } => format!("ROOM {room}   {} COPIED", invite(*kind)),
         Phrase::PlayerNumber(id) => format!("PLAYER {id}"),
         Phrase::YouMark => "(YOU)".to_string(),
         Phrase::Away => "AWAY".to_string(),
         Phrase::Ready => "READY".to_string(),
-        Phrase::ReadyHint { ready: false } => "R  READY".to_string(),
-        Phrase::ReadyHint { ready: true } => "R  CANCEL READY".to_string(),
         Phrase::StartingIn(secs) => format!("STARTING IN {secs}"),
 
         Phrase::ExpeditionSuccess => "EXPEDITION SUCCESS".to_string(),
@@ -144,6 +146,53 @@ pub(super) fn say(phrase: &Phrase) -> String {
 
         Phrase::WagonAt(tiles) => format!("WAGON {tiles}"),
         Phrase::BossAt(tiles) => format!("BOSS {tiles}"),
+    }
+}
+
+fn control_name(control: Control) -> &'static str {
+    match control {
+        Control::Move => "MOVE",
+        Control::Attack => "ATTACK",
+        Control::Sprint => "SPRINT",
+        Control::Swap => "SWAP",
+        Control::Act => "INTERACT",
+        Control::Build => "BUILD",
+        Control::CycleTower => "TOWER",
+        Control::Drop => "DROP",
+        Control::Ready => "READY",
+        Control::Confirm => "TO CAMP",
+        Control::Invite => "INVITE",
+        Control::Language => "LANGUAGE",
+        Control::Help => "CONTROLS",
+        Control::Leave => "LEAVE",
+    }
+}
+
+fn help_what(control: Control) -> &'static str {
+    match control {
+        Control::Move => "MOVE",
+        Control::Attack => "ATTACK, AIMED WITH THE MOUSE",
+        Control::Sprint => "SPRINT",
+        Control::Swap => "SWAP THE WEAPON",
+        Control::Act => "REVIVE, REPAIR, GATHER, OPEN A CHEST, TAKE A WEAPON",
+        Control::Build => "BUILD THE TOWER (HOLD)",
+        Control::CycleTower => "CHANGE THE TOWER TO BUILD",
+        Control::Drop => "DROP THE HELD WEAPON",
+        Control::Ready => "READY OR CANCEL (CAMP)",
+        Control::Confirm => "BACK TO CAMP (RESULT SCREEN)",
+        Control::Invite => "COPY THE INVITE (CAMP)",
+        Control::Language => "CHANGE THE LANGUAGE",
+        Control::Help => "OPEN OR CLOSE THIS WINDOW",
+        Control::Leave => "LEAVE THE ROOM",
+    }
+}
+
+fn goal_text(goal: Goal) -> &'static str {
+    match goal {
+        Goal::Camp => "PRESS R WHEN YOU ARE READY",
+        Goal::Day => "GATHER RESOURCES AND BUILD WATCHTOWERS",
+        Goal::Night => "PROTECT THE WAGON",
+        Goal::Boss => "DEFEAT THE BOSS",
     }
 }
 

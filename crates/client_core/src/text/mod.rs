@@ -13,6 +13,7 @@ use caravan_protocol::{
     WireWeaponKind,
 };
 
+use crate::goal::Goal;
 use crate::hud::InviteKind;
 use crate::launch::LaunchError;
 use crate::session::Problem;
@@ -78,6 +79,69 @@ impl Lang {
         match self {
             Lang::Ko => ko::say(phrase),
             Lang::En => en::say(phrase),
+        }
+    }
+}
+
+/// 키가 하는 일입니다. 조작 바의 칸과 조작법 창의 줄이 같은 목록을 씁니다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Control {
+    Move,
+    Attack,
+    Sprint,
+    /// 든 무기와 다른 칸의 무기를 바꿉니다.
+    Swap,
+    /// 부활, 수리, 채집, 상자 열기, 줍기입니다. 그때그때 하는 일은 서버가 정합니다.
+    Act,
+    Build,
+    /// 건설할 포탑의 종류를 바꿉니다.
+    CycleTower,
+    Drop,
+    Ready,
+    /// 결과 화면에서 확인하고 야영지로 돌아갑니다.
+    Confirm,
+    Invite,
+    Language,
+    Help,
+    Leave,
+}
+
+impl Control {
+    /// 조작법 창에 위에서 아래로 적는 순서의 모든 키입니다.
+    pub const ALL: [Control; 14] = [
+        Control::Move,
+        Control::Attack,
+        Control::Sprint,
+        Control::Swap,
+        Control::Act,
+        Control::Build,
+        Control::CycleTower,
+        Control::Drop,
+        Control::Ready,
+        Control::Confirm,
+        Control::Invite,
+        Control::Language,
+        Control::Help,
+        Control::Leave,
+    ];
+
+    /// 키의 이름입니다. 글쇠에 적힌 이름은 언어와 관계없이 같고, 마우스의 버튼만 언어마다 다릅니다.
+    pub fn key(self, lang: Lang) -> String {
+        match self {
+            Control::Move => "WASD".to_string(),
+            Control::Attack => lang.say(&Phrase::LeftClick),
+            Control::Sprint => "Shift".to_string(),
+            Control::Swap => "Q".to_string(),
+            Control::Act => "F".to_string(),
+            Control::Build => "B".to_string(),
+            Control::CycleTower => "E".to_string(),
+            Control::Drop => "G".to_string(),
+            Control::Ready => "R".to_string(),
+            Control::Confirm => "Enter".to_string(),
+            Control::Invite => "C".to_string(),
+            Control::Language => "L".to_string(),
+            Control::Help => "H".to_string(),
+            Control::Leave => "Esc".to_string(),
         }
     }
 }
@@ -167,20 +231,13 @@ pub enum Phrase {
         day_count: u32,
         secs: u32,
     },
-    Weapons {
-        held: WireWeaponKind,
-        spare: Option<WireWeaponKind>,
-    },
-    DropWeapon,
     /// 공격 속도 버프의 이름입니다.
     Haste,
     /// 이동 속도 버프의 이름입니다.
     Swift,
-    Build {
-        kind: WireStructureKind,
-        cost: Option<u32>,
-    },
     WeaponName(WireWeaponKind),
+    /// 두 칸의 무기 가운데 비어 있는 칸입니다.
+    EmptySlot,
 
     // 막대
     You {
@@ -248,6 +305,25 @@ pub enum Phrase {
         secs: u32,
     },
 
+    // 조작 바와 조작법 창과 할 일 한 줄
+    /// 마우스의 왼쪽 버튼입니다.
+    LeftClick,
+    /// 키가 하는 일의 짧은 이름입니다. 조작 바의 칸에 적습니다.
+    ControlName(Control),
+    /// 키가 하는 일의 설명입니다. 조작법 창의 줄에 적습니다.
+    HelpWhat(Control),
+    HelpTitle,
+    /// 건설 키가 지을 포탑의 이름과 비용이고, 바꾸는 키가 E라는 것입니다.
+    BuildLabel {
+        kind: WireStructureKind,
+        cost: Option<u32>,
+    },
+    ReadyLabel {
+        ready: bool,
+    },
+    /// 새 단계가 시작될 때 화면 위쪽에 4초 동안 보이는 할 일 한 줄입니다.
+    Goal(Goal),
+
     // 야영지
     /// `C`로 하게 되는 일입니다.
     RoomCopy {
@@ -264,9 +340,6 @@ pub enum Phrase {
     YouMark,
     Away,
     Ready,
-    ReadyHint {
-        ready: bool,
-    },
     StartingIn(u32),
 
     // 결과 화면

@@ -6,7 +6,8 @@ use caravan_protocol::{
     WirePrompt, WireStructureKind, WireWeaponKind,
 };
 
-use super::{Phrase, RecordColumn, clock};
+use super::{Control, Phrase, RecordColumn, clock};
+use crate::goal::Goal;
 use crate::hud::InviteKind;
 use crate::launch::{LaunchError, MAX_PROFILE_LEN};
 use crate::session::{Problem, WelcomeFault};
@@ -61,18 +62,9 @@ pub(super) fn say(phrase: &Phrase) -> String {
             day_count,
             secs,
         } => format!("낮 {day} / {day_count}  {secs}초 뒤"),
-        Phrase::Weapons { held, spare } => format!(
-            "무기  [{}]  {}  [Q]",
-            weapon_name(*held),
-            spare.map_or("-", weapon_name)
-        ),
-        Phrase::DropWeapon => "G  버리기".to_string(),
+        Phrase::EmptySlot => "빈 칸".to_string(),
         Phrase::Haste => "공속".to_string(),
         Phrase::Swift => "이속".to_string(),
-        Phrase::Build { kind, cost } => match cost {
-            Some(cost) => format!("건설  {}  {cost}", structure_name(*kind)),
-            None => format!("건설  {}", structure_name(*kind)),
-        },
         Phrase::WeaponName(kind) => weapon_name(*kind).to_string(),
 
         Phrase::You { hp, max_hp } => format!("나  {hp} / {max_hp}"),
@@ -102,6 +94,18 @@ pub(super) fn say(phrase: &Phrase) -> String {
         Phrase::DownedBleeding { secs } => format!("쓰러짐  {secs}초 뒤 사망"),
         Phrase::BossComing { secs } => format!("보스가 다가옵니다  {secs}"),
 
+        Phrase::LeftClick => "좌클릭".to_string(),
+        Phrase::ControlName(control) => control_name(*control).to_string(),
+        Phrase::HelpWhat(control) => help_what(*control).to_string(),
+        Phrase::HelpTitle => "조작법".to_string(),
+        Phrase::BuildLabel { kind, cost } => match cost {
+            Some(cost) => format!("{} {cost} [E]", structure_name(*kind)),
+            None => format!("{} [E]", structure_name(*kind)),
+        },
+        Phrase::ReadyLabel { ready: false } => "준비".to_string(),
+        Phrase::ReadyLabel { ready: true } => "준비 취소".to_string(),
+        Phrase::Goal(goal) => goal_text(*goal).to_string(),
+
         Phrase::RoomCopy { room, kind } => format!("방 {room}   C  {} 복사", invite(*kind)),
         Phrase::RoomCopied { room, kind } => {
             format!("방 {room}   {}를 복사했습니다", invite(*kind))
@@ -110,8 +114,6 @@ pub(super) fn say(phrase: &Phrase) -> String {
         Phrase::YouMark => "(나)".to_string(),
         Phrase::Away => "자리 비움".to_string(),
         Phrase::Ready => "준비 완료".to_string(),
-        Phrase::ReadyHint { ready: false } => "R  준비".to_string(),
-        Phrase::ReadyHint { ready: true } => "R  준비 취소".to_string(),
         Phrase::StartingIn(secs) => format!("{secs}초 뒤 출발"),
 
         Phrase::ExpeditionSuccess => "원정 성공".to_string(),
@@ -146,6 +148,53 @@ pub(super) fn say(phrase: &Phrase) -> String {
 
         Phrase::WagonAt(tiles) => format!("마차 {tiles}"),
         Phrase::BossAt(tiles) => format!("보스 {tiles}"),
+    }
+}
+
+fn control_name(control: Control) -> &'static str {
+    match control {
+        Control::Move => "이동",
+        Control::Attack => "공격",
+        Control::Sprint => "달리기",
+        Control::Swap => "교체",
+        Control::Act => "상호작용",
+        Control::Build => "건설",
+        Control::CycleTower => "포탑 바꾸기",
+        Control::Drop => "버리기",
+        Control::Ready => "준비",
+        Control::Confirm => "야영지로",
+        Control::Invite => "초대 복사",
+        Control::Language => "언어",
+        Control::Help => "조작법",
+        Control::Leave => "나가기",
+    }
+}
+
+fn help_what(control: Control) -> &'static str {
+    match control {
+        Control::Move => "이동",
+        Control::Attack => "공격 (마우스로 조준)",
+        Control::Sprint => "달리기",
+        Control::Swap => "무기 교체",
+        Control::Act => "부활, 수리, 채집, 상자 열기, 무기 줍기",
+        Control::Build => "포탑 건설 (누르고 있기)",
+        Control::CycleTower => "건설할 포탑 바꾸기",
+        Control::Drop => "든 무기 버리기",
+        Control::Ready => "준비와 준비 취소 (야영지)",
+        Control::Confirm => "야영지로 돌아가기 (결과 화면)",
+        Control::Invite => "초대 복사 (야영지)",
+        Control::Language => "언어 바꾸기",
+        Control::Help => "이 창 열기와 닫기",
+        Control::Leave => "방 나가기",
+    }
+}
+
+fn goal_text(goal: Goal) -> &'static str {
+    match goal {
+        Goal::Camp => "준비가 되면 R을 누르십시오",
+        Goal::Day => "자원을 모아 감시탑을 지으십시오",
+        Goal::Night => "마차를 지키십시오",
+        Goal::Boss => "보스를 쓰러뜨리십시오",
     }
 }
 

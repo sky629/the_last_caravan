@@ -10,7 +10,7 @@ use caravan_client_core as core;
 use caravan_protocol::{
     MonsterKindInfo, NodeInfo, RackInfo, WeaponInfo, WireDelivery, WireMonsterKind, WireWeaponKind,
 };
-use caravan_rules::{Team, Vec2 as Ground};
+use caravan_rules::Vec2 as Ground;
 
 use crate::camera::{EdgeMarkerNode, FollowedSetting};
 use crate::camp::StrikeRegistry;
@@ -29,8 +29,6 @@ use crate::towers::TowerRegistry;
 #[derive(Resource)]
 pub struct Scene {
     pub you: u32,
-    /// 내 진영입니다. 같은 진영의 플레이어만 같은 편으로 그립니다.
-    pub team: Team,
     pub player: Footprint,
     /// 마차의 중심입니다. 마차가 화면 밖에 있을 때 방향을 알려 주는 표시가 이 위치를 향합니다.
     pub wagon_center: Ground,
@@ -180,7 +178,6 @@ pub fn spawn_world(
         .collect();
     commands.insert_resource(Scene {
         you: welcome.you,
-        team: Team(welcome.team),
         player: footprint(&mut meshes, world.player_radius),
         wagon_center: world.wagon.to_rect().center(),
         map_size: (map_size.x as u16, map_size.y as u16),

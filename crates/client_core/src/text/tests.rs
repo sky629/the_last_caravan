@@ -4,6 +4,7 @@ use caravan_protocol::{
 };
 
 use super::*;
+use crate::goal::Goal;
 use crate::session::WelcomeFault;
 
 const WEAPONS: [WireWeaponKind; 6] = [
@@ -114,22 +115,10 @@ phrases! {
     Phrase::BossIn(_) => [Phrase::BossIn(5)],
     Phrase::Boss => [Phrase::Boss],
     Phrase::DayIn { .. } => [Phrase::DayIn { day: 2, day_count: 3, secs: 1 }],
-    Phrase::Weapons { .. } => WEAPONS.into_iter().flat_map(|kind| {
-        [
-            Phrase::Weapons { held: kind, spare: None },
-            Phrase::Weapons { held: kind, spare: Some(WireWeaponKind::Sword) },
-        ]
-    }),
-    Phrase::DropWeapon => [Phrase::DropWeapon],
     Phrase::Haste => [Phrase::Haste],
     Phrase::Swift => [Phrase::Swift],
-    Phrase::Build { .. } => STRUCTURES.into_iter().flat_map(|kind| {
-        [
-            Phrase::Build { kind, cost: Some(15) },
-            Phrase::Build { kind, cost: None },
-        ]
-    }),
     Phrase::WeaponName(_) => WEAPONS.map(Phrase::WeaponName),
+    Phrase::EmptySlot => [Phrase::EmptySlot],
     Phrase::You { .. } => [Phrase::You { hp: 72, max_hp: 100 }],
     Phrase::YouDowned => [Phrase::YouDowned],
     Phrase::YouDead => [Phrase::YouDead],
@@ -153,6 +142,21 @@ phrases! {
     Phrase::DownedBeingRevived { .. } => [Phrase::DownedBeingRevived { secs: 23 }],
     Phrase::DownedBleeding { .. } => [Phrase::DownedBleeding { secs: 23 }],
     Phrase::BossComing { .. } => [Phrase::BossComing { secs: 5 }],
+    Phrase::LeftClick => [Phrase::LeftClick],
+    Phrase::ControlName(_) => Control::ALL.map(Phrase::ControlName),
+    Phrase::HelpWhat(_) => Control::ALL.map(Phrase::HelpWhat),
+    Phrase::HelpTitle => [Phrase::HelpTitle],
+    Phrase::BuildLabel { .. } => STRUCTURES.into_iter().flat_map(|kind| {
+        [
+            Phrase::BuildLabel { kind, cost: Some(15) },
+            Phrase::BuildLabel { kind, cost: None },
+        ]
+    }),
+    Phrase::ReadyLabel { .. } => [
+        Phrase::ReadyLabel { ready: false },
+        Phrase::ReadyLabel { ready: true },
+    ],
+    Phrase::Goal(_) => [Goal::Camp, Goal::Day, Goal::Night, Goal::Boss].map(Phrase::Goal),
     Phrase::RoomCopy { .. } => [InviteKind::Link, InviteKind::Code]
         .map(|kind| Phrase::RoomCopy { room: "123".to_string(), kind }),
     Phrase::RoomCopied { .. } => [InviteKind::Link, InviteKind::Code]
@@ -161,10 +165,6 @@ phrases! {
     Phrase::YouMark => [Phrase::YouMark],
     Phrase::Away => [Phrase::Away],
     Phrase::Ready => [Phrase::Ready],
-    Phrase::ReadyHint { .. } => [
-        Phrase::ReadyHint { ready: false },
-        Phrase::ReadyHint { ready: true },
-    ],
     Phrase::StartingIn(_) => [Phrase::StartingIn(3)],
     Phrase::ExpeditionSuccess => [Phrase::ExpeditionSuccess],
     Phrase::ExpeditionFailed => [Phrase::ExpeditionFailed],
@@ -256,9 +256,9 @@ fn every_phrase() -> Vec<Phrase> {
 }
 
 /// 키의 이름이나 실행 인자의 이름이어서 한국어의 문구에도 그대로 쓰는 영문자의 낱말입니다.
-const KEYS_AND_FLAGS: [&str; 17] = [
-    "Enter", "Esc", "Tab", "Ctrl", "Cmd", "V", "C", "R", "Q", "F", "G", "P", "ws", "wss", "a", "z",
-    "room",
+const KEYS_AND_FLAGS: [&str; 23] = [
+    "Enter", "Esc", "Tab", "Ctrl", "Cmd", "V", "C", "R", "Q", "F", "G", "P", "H", "L", "B", "E",
+    "WASD", "Shift", "ws", "wss", "a", "z", "room",
 ];
 
 /// 문구에 들어 있는 영문자의 낱말입니다. 키의 이름과 실행 인자의 이름은 뺍니다.
@@ -354,7 +354,7 @@ fn the_names_of_what_the_player_holds_and_builds_are_different_for_every_kind_in
         assert_eq!(weapons.len(), WEAPONS.len(), "{lang:?}");
         let structures: std::collections::BTreeSet<String> = STRUCTURES
             .into_iter()
-            .map(|kind| lang.say(&Phrase::Build { kind, cost: None }))
+            .map(|kind| lang.say(&Phrase::BuildLabel { kind, cost: None }))
             .collect();
         assert_eq!(structures.len(), STRUCTURES.len(), "{lang:?}");
         let refusals: std::collections::BTreeSet<String> = REFUSALS
@@ -408,7 +408,8 @@ fn korean_names_for_the_screen_use_the_words_of_the_game() {
         }),
         "마차  500 / 500"
     );
-    assert_eq!(say(Phrase::ReadyHint { ready: false }), "R  준비");
+    assert_eq!(say(Phrase::ReadyLabel { ready: false }), "준비");
+    assert_eq!(say(Phrase::ReadyLabel { ready: true }), "준비 취소");
     assert_eq!(say(Phrase::Ready), "준비 완료");
 }
 
@@ -498,27 +499,32 @@ fn every_tower_kind_has_its_own_name_on_the_screen() {
     let names = |lang: Lang| -> Vec<String> {
         STRUCTURES
             .into_iter()
-            .map(|kind| lang.say(&Phrase::Build { kind, cost: None }))
+            .map(|kind| {
+                lang.say(&Phrase::BuildLabel {
+                    kind,
+                    cost: Some(15),
+                })
+            })
             .collect()
     };
     assert_eq!(
         names(Lang::En),
         [
-            "BUILD  WATCHTOWER",
-            "BUILD  SLOW TOWER",
-            "BUILD  STUN TOWER",
-            "BUILD  HASTE TOWER",
-            "BUILD  SWIFT TOWER"
+            "WATCHTOWER 15 [E]",
+            "SLOW TOWER 15 [E]",
+            "STUN TOWER 15 [E]",
+            "HASTE TOWER 15 [E]",
+            "SWIFT TOWER 15 [E]"
         ]
     );
     assert_eq!(
         names(Lang::Ko),
         [
-            "건설  감시탑",
-            "건설  감속탑",
-            "건설  기절탑",
-            "건설  공속탑",
-            "건설  이속탑"
+            "감시탑 15 [E]",
+            "감속탑 15 [E]",
+            "기절탑 15 [E]",
+            "공속탑 15 [E]",
+            "이속탑 15 [E]"
         ]
     );
 }

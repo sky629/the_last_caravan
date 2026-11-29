@@ -192,7 +192,7 @@ pub fn advance_playback(
 
 /// 방 안의 키입니다. Esc는 나가기 확인 창을 열고 닫고, 창이 떠 있을 때의 Enter는 시작 화면으로 돌아갑니다(입장하는 중의 Esc는 확인 없이 돌아갑니다).
 /// 창이 떠 있는 프레임의 Enter는 창의 것이므로 `read_controls`가 읽은 결과 화면의 확인에서 지웁니다(`Flow::on_room_frame`). 이 시스템은 `read_controls`와 `send_input` 사이에 있습니다.
-/// 야영지에서 C는 링크나 방 코드를 복사합니다. L은 화면의 언어를 바꾸고 기억합니다. 서버가 쓰지 않는 키이므로 게임은 그대로 진행됩니다.
+/// 야영지에서 C는 링크나 방 코드를 복사합니다. L은 화면의 언어를 바꾸고 기억하며, H는 조작법 창을 열고 닫습니다. 서버가 쓰지 않는 키이므로 게임은 그대로 진행됩니다.
 pub fn read_room_keys(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time<Real>>,
@@ -208,6 +208,9 @@ pub fn read_room_keys(
     if keys.just_pressed(KeyCode::KeyL) {
         let commands = flow.0.switch_lang();
         run_commands(commands, &mut flow.0, &mut net, &mut clipboard);
+    }
+    if keys.just_pressed(KeyCode::KeyH) {
+        flow.0.toggle_help();
     }
     if invite_requested(&keys, frame.0.as_ref())
         && let Some(command) = flow.0.copy_invite()
@@ -612,6 +615,59 @@ mod tests {
             Lang::En,
             "a saved choice comes before the language of the device"
         );
+    }
+
+    /// 방에 들어가 있고 조작법 창이 떠 있는지 봅니다. 방에 없으면 `None`입니다.
+    fn help_shown(app: &App) -> Option<bool> {
+        let session = app.world().resource::<ClientFlow>().0.session()?;
+        session.joined()?;
+        let invite = caravan_client_core::Invite {
+            kind: caravan_client_core::InviteKind::Code,
+            copied: false,
+        };
+        Some(
+            caravan_client_core::Hud::of(session, None, invite, Lang::En)
+                .help
+                .is_some(),
+        )
+    }
+
+    #[test]
+    fn h_in_the_room_opens_and_closes_the_help_window_and_changes_nothing_else() {
+        let store = MemoryStore::default();
+        let mut app = room_app(&store);
+        assert_eq!(help_shown(&app), Some(false));
+
+        tap(&mut app, KeyCode::KeyH);
+        assert_eq!(help_shown(&app), Some(true));
+        assert_eq!(lang_of(&app), Lang::En, "H is not the language key");
+        assert_eq!(store.saves().len(), 0, "opening the window saves nothing");
+        assert!(
+            app.world().resource::<ClientFlow>().joined().is_some(),
+            "still in the room"
+        );
+
+        tap(&mut app, KeyCode::KeyH);
+        assert_eq!(help_shown(&app), Some(false));
+    }
+
+    #[test]
+    fn h_does_nothing_while_the_leave_prompt_asks_and_works_again_after_it_closes() {
+        let store = MemoryStore::default();
+        let mut app = room_app(&store);
+
+        tap(&mut app, KeyCode::Escape);
+        assert_eq!(prompt_shown(&app), Some(true));
+        tap(&mut app, KeyCode::KeyH);
+        assert_eq!(
+            help_shown(&app),
+            Some(false),
+            "the two windows never show together"
+        );
+
+        tap(&mut app, KeyCode::Escape);
+        tap(&mut app, KeyCode::KeyH);
+        assert_eq!(help_shown(&app), Some(true));
     }
 
     #[test]

@@ -6,7 +6,7 @@
 use std::collections::HashSet;
 
 use bevy::prelude::*;
-use caravan_client_core::{Lang, MonsterView, Phrase, PlayerView, bar_fraction};
+use caravan_client_core::{Lang, MonsterView, Phrase, PlayerView, Seat, bar_fraction};
 use caravan_protocol::{WireLife, WireMonsterKind};
 use caravan_rules::Vec2 as Ground;
 
@@ -39,6 +39,8 @@ struct Look {
     body_size: Vec2,
     /// HP 막대의 채움 비율입니다. 없으면 막대를 숨깁니다.
     bar: Option<f32>,
+    /// 내 캐릭터이면 머리 위에 표시를 답니다.
+    marked: bool,
 }
 
 /// 캐릭터를 처음 만들 때 한 번 정하는 값입니다.
@@ -52,6 +54,8 @@ struct Kit<'a> {
 struct Layout {
     body: Transform,
     nose: Transform,
+    /// 내 캐릭터 머리 위의 표시입니다. 이름의 윗면 바로 위에 끝이 아래를 향해 놓입니다.
+    mark: Transform,
 }
 
 impl Look {
@@ -66,7 +70,16 @@ impl Look {
         ));
         let nose = Transform::from_xyz(toward.x, toward.y + self.body_size.y * 0.55, 2.0 * step)
             .with_scale(Vec3::new(config::NOSE_RADIUS, config::NOSE_RADIUS, 1.0));
-        Layout { body, nose }
+        let mark = Transform::from_xyz(
+            0.0,
+            self.name_y()
+                + config::NAME_SIZE * 0.6
+                + config::ME_MARK_GAP
+                + config::ME_MARK_SIZE.y / 2.0,
+            config::NAME_Z_LIFT,
+        )
+        .with_scale(config::ME_MARK_SIZE.extend(1.0));
+        Layout { body, nose, mark }
     }
 
     fn bar_y(&self) -> f32 {
@@ -97,15 +110,33 @@ fn spawn_character(commands: &mut Commands, palette: &Palette, kit: &Kit, look: 
         .id();
     let bar = parts::spawn_bar(commands, palette, kit.bar_fill, look.bar_y(), look.bar);
     let [bar_back, bar_fill] = bar.entities();
-    commands
+    let mark = look.marked.then(|| {
+        commands
+            .spawn((
+                Mesh2d(palette.triangle.clone()),
+                MeshMaterial2d(palette.me_mark.clone()),
+                layout.mark,
+            ))
+            .id()
+    });
+    let root = commands
         .spawn((
             Mesh2d(kit.shadow.clone()),
             MeshMaterial2d(palette.shadow.clone()),
             Transform::from_translation(convert::placement(look.foot)),
-            Parts { body, nose, bar },
+            Parts {
+                body,
+                nose,
+                bar,
+                mark,
+            },
         ))
         .add_children(&[body, nose, bar_back, bar_fill])
-        .id()
+        .id();
+    if let Some(mark) = mark {
+        commands.entity(root).add_child(mark);
+    }
+    root
 }
 
 /// 이미 있는 캐릭터를 이번 프레임의 모습에 맞춥니다.
@@ -121,6 +152,9 @@ fn update_character(
     parts::set_part(part_query, parts.body, layout.body, true);
     parts::set_part(part_query, parts.nose, layout.nose, true);
     parts.bar.place(part_query, look.bar_y(), look.bar);
+    if let Some(mark) = parts.mark {
+        parts::set_part(part_query, mark, layout.mark, true);
+    }
     if let Ok(mut material) = materials.get_mut(parts.body)
         && material.0 != look.body
     {
@@ -128,19 +162,14 @@ fn update_character(
     }
 }
 
-/// 플레이어의 몸통입니다. `away`이면 산 플레이어는 투명하게 그립니다. 쓰러졌거나 죽은 플레이어는 그 상태의 색이 먼저입니다.
+/// 플레이어의 몸통입니다. 산 플레이어는 자리의 색이고, `away`이면 그 색을 투명하게 그립니다. 쓰러졌거나 죽은 플레이어는 그 상태의 색이 먼저입니다.
+/// 내 캐릭터는 몸통이 아니라 머리 위의 표시로 구분합니다.
 fn player_look(player: &PlayerView, scene: &Scene, palette: &Palette, away: bool) -> Look {
-    let alive_color = match (
-        player.id == scene.you,
-        player.team.is_allied_with(scene.team),
-        away,
-    ) {
-        (true, _, false) => &palette.you,
-        (true, _, true) => &palette.you_away,
-        (false, true, false) => &palette.ally,
-        (false, true, true) => &palette.ally_away,
-        (false, false, false) => &palette.hostile_player,
-        (false, false, true) => &palette.hostile_player_away,
+    let seat = Seat::of(player.id).index();
+    let alive_color = if away {
+        &palette.seats_away[seat]
+    } else {
+        &palette.seats[seat]
     };
     let (body, height, bar) = match player.life {
         WireLife::Alive { hp, max_hp, .. } => (
@@ -158,6 +187,7 @@ fn player_look(player: &PlayerView, scene: &Scene, palette: &Palette, away: bool
         body: body.clone(),
         body_size: Vec2::new(config::PLAYER_BODY.x, height),
         bar,
+        marked: player.id == scene.you,
     }
 }
 
@@ -190,6 +220,7 @@ fn monster_look(
         body: body.clone(),
         body_size,
         bar,
+        marked: false,
     }
 }
 
@@ -366,6 +397,8 @@ mod tests {
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<Mesh>()
             .init_asset::<ColorMaterial>()
+            // 화면이 있는 앱에서는 `VisibilityPlugin`이 모든 도형에 보임 상태를 붙입니다. 같은 일을 해야 도형의 위치가 갱신됩니다.
+            .register_required_components::<Mesh2d, Visibility>()
             .insert_resource(joined_flow())
             .init_resource::<CurrentFrame>()
             .init_resource::<Spawned>()
@@ -852,8 +885,25 @@ mod tests {
         assert!(near.translation.z > far.translation.z, "and drawn in front");
     }
 
+    /// 플레이어 몸통의 재질을 자리의 순서와 상태로 비교하는 도구입니다.
+    fn body_of(app: &App, id: u32) -> Handle<ColorMaterial> {
+        let root = app
+            .world()
+            .resource::<Spawned>()
+            .players
+            .entity_of(id)
+            .unwrap();
+        let parts = app.world().get::<Parts>(root).unwrap();
+        app.world()
+            .get::<MeshMaterial2d<ColorMaterial>>(parts.body)
+            .unwrap()
+            .0
+            .clone()
+    }
+
     #[test]
-    fn you_an_ally_a_downed_and_a_dead_player_look_different() {
+    fn an_alive_player_wears_the_colour_of_the_seat_and_a_downed_or_dead_player_the_colour_of_the_state()
+     {
         let mut app = app();
         let downed = WireLife::Downed {
             bleed_secs_left: 20.0,
@@ -874,25 +924,128 @@ mod tests {
 
         let palette = app.world().resource::<Palette>();
         let expected = [
-            (YOU, palette.you.clone()),
-            (2, palette.ally.clone()),
+            (YOU, palette.seats[Seat::of(YOU).index()].clone()),
+            (2, palette.seats[Seat::of(2).index()].clone()),
             (3, palette.downed.clone()),
             (4, palette.dead.clone()),
         ];
         for (id, material) in expected {
-            let root = app
-                .world()
-                .resource::<Spawned>()
-                .players
-                .entity_of(id)
-                .unwrap();
-            let parts = app.world().get::<Parts>(root).unwrap();
-            let body = app
-                .world()
-                .get::<MeshMaterial2d<ColorMaterial>>(parts.body)
-                .unwrap();
-            assert_eq!(body.0, material, "player {id}");
+            assert_eq!(body_of(&app, id), material, "player {id}");
         }
+    }
+
+    #[test]
+    fn the_four_seats_wear_four_different_colours_taken_from_the_seat_table_and_stay_the_same_in_every_frame()
+     {
+        let mut app = app();
+        let players = || {
+            (1..=4)
+                .map(|id| player(id, 8.0 + id as f32, 12.0, alive(100)))
+                .collect::<Vec<_>>()
+        };
+        show(&mut app, frame(players(), vec![]));
+        let first: Vec<Handle<ColorMaterial>> = (1..=4).map(|id| body_of(&app, id)).collect();
+        assert_eq!(
+            first.iter().collect::<HashSet<_>>().len(),
+            4,
+            "four seats, four colours"
+        );
+        let materials = app.world().resource::<Assets<ColorMaterial>>();
+        for (index, handle) in first.iter().enumerate() {
+            assert_eq!(
+                materials.get(handle).unwrap().color,
+                config::SEATS[index],
+                "seat {index}"
+            );
+        }
+
+        show(&mut app, frame(players(), vec![]));
+        let second: Vec<Handle<ColorMaterial>> = (1..=4).map(|id| body_of(&app, id)).collect();
+        assert_eq!(
+            first, second,
+            "a player keeps the colour from frame to frame"
+        );
+    }
+
+    /// 몸통 위의 표시가 있으면 그 개체와 재질과 높이입니다.
+    fn mark_of(app: &App, id: u32) -> Option<(Handle<ColorMaterial>, f32)> {
+        let root = app
+            .world()
+            .resource::<Spawned>()
+            .players
+            .entity_of(id)
+            .unwrap();
+        let mark = app.world().get::<Parts>(root).unwrap().mark?;
+        Some((
+            app.world()
+                .get::<MeshMaterial2d<ColorMaterial>>(mark)
+                .unwrap()
+                .0
+                .clone(),
+            app.world().get::<Transform>(mark).unwrap().translation.y,
+        ))
+    }
+
+    #[test]
+    fn only_my_character_has_a_mark_above_the_name_and_the_mark_is_below_the_boss_aim_mark() {
+        let mut app = app();
+        show(
+            &mut app,
+            frame(
+                vec![
+                    player(YOU, 12.0, 9.0, alive(100)),
+                    player(2, 14.0, 9.0, alive(100)),
+                ],
+                vec![monster(1, 3.0, 3.0, 60)],
+            ),
+        );
+
+        assert_eq!(mark_of(&app, 2), None, "an ally has no mark");
+        let palette = app.world().resource::<Palette>();
+        let (material, y) = mark_of(&app, YOU).expect("my character has the mark");
+        assert_eq!(material, palette.me_mark);
+        let name_top = config::PLAYER_BODY.y
+            + config::BAR_GAP
+            + config::BAR_SIZE.y
+            + config::NAME_GAP
+            + config::NAME_SIZE * 0.6;
+        let tip = y - config::ME_MARK_SIZE.y / 2.0;
+        let top = y + config::ME_MARK_SIZE.y / 2.0;
+        assert!(
+            (tip - name_top - config::ME_MARK_GAP).abs() < 1e-3,
+            "the tip is {} above the name, and the name ends at {name_top}",
+            tip - name_top
+        );
+        assert!(top < config::BOSS_TARGET_LIFT_PX);
+        assert_eq!(top, config::ME_MARK_TOP_PX);
+        let monsters = app.world().resource::<Spawned>().monsters.entity_of(1);
+        let monster_parts = *app.world().get::<Parts>(monsters.unwrap()).unwrap();
+        assert_eq!(monster_parts.mark, None, "a monster has no mark");
+    }
+
+    #[test]
+    fn the_mark_goes_down_with_the_name_when_my_character_goes_down() {
+        let mut app = app();
+        show(
+            &mut app,
+            frame(vec![player(YOU, 12.0, 9.0, alive(100))], vec![]),
+        );
+        let standing = mark_of(&app, YOU).unwrap().1;
+
+        let downed = WireLife::Downed {
+            bleed_secs_left: 20.0,
+            revive_progress: None,
+        };
+        show(
+            &mut app,
+            frame(vec![player(YOU, 12.0, 9.0, downed)], vec![]),
+        );
+        let lying = mark_of(&app, YOU).unwrap().1;
+
+        assert_eq!(
+            standing - lying,
+            config::PLAYER_BODY.y - config::DOWNED_BODY_HEIGHT
+        );
     }
 
     #[test]
@@ -1134,9 +1287,10 @@ mod tests {
             config::RUNNER,
             config::SAPPER,
             config::SCARECROW,
-            config::YOU,
-            config::ALLY,
-            config::HOSTILE_PLAYER,
+            config::SEATS[0],
+            config::SEATS[1],
+            config::SEATS[2],
+            config::SEATS[3],
             config::DOWNED,
             config::DEAD,
         ];
@@ -1183,7 +1337,7 @@ mod tests {
     }
 
     #[test]
-    fn a_player_on_another_team_is_drawn_differently_from_an_ally() {
+    fn a_player_of_another_team_wears_the_colour_of_the_seat_like_everyone_else() {
         let mut app = app();
         let rival = PlayerView {
             team: Team(2),
@@ -1202,24 +1356,12 @@ mod tests {
         );
 
         let palette = app.world().resource::<Palette>();
-        assert_ne!(palette.hostile_player, palette.ally);
-        let expected = [
-            (2, palette.ally.clone()),
-            (3, palette.hostile_player.clone()),
-        ];
-        for (id, material) in expected {
-            let root = app
-                .world()
-                .resource::<Spawned>()
-                .players
-                .entity_of(id)
-                .unwrap();
-            let parts = app.world().get::<Parts>(root).unwrap();
-            let body = app
-                .world()
-                .get::<MeshMaterial2d<ColorMaterial>>(parts.body)
-                .unwrap();
-            assert_eq!(body.0, material, "player {id}");
+        for id in [2, 3] {
+            assert_eq!(
+                body_of(&app, id),
+                palette.seats[Seat::of(id).index()],
+                "player {id}"
+            );
         }
     }
 }

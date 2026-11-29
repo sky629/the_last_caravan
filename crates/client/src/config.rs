@@ -2,6 +2,7 @@
 //! 길이의 단위는 화면 픽셀이고, 지면의 길이(타일)에서 정해지는 크기는 `Welcome`의 값에서 계산합니다.
 
 use bevy::prelude::*;
+use caravan_client_core::SEAT_COUNT;
 
 /// 게임의 이름입니다. 이름이므로 번역하지 않고, 창의 제목과 시작 화면의 제목에 같은 글자를 씁니다.
 pub const GAME_TITLE: &str = "THE LAST CARAVAN";
@@ -9,9 +10,9 @@ pub const GAME_TITLE: &str = "THE LAST CARAVAN";
 // 카메라. 세로로 보이는 범위(월드 픽셀)입니다. 가로는 창의 비율에 따라 달라집니다.
 pub const VIEW_HEIGHT_PX: f32 = 800.0;
 
-// 마차 표시. 화면 가장자리에서 이만큼(월드 픽셀) 안쪽에 놓입니다.
-pub const WAGON_MARKER_INSET_PX: f32 = 90.0;
-pub const WAGON_MARKER_SIZE: f32 = 20.0;
+// 마차 표시. 화면 가장자리에서 이만큼(월드 픽셀) 안쪽에 놓입니다. 아래 가장자리의 표시가 조작 바 위에 오도록 조작 바보다 높게 띄웁니다(`layout`의 테스트가 확인합니다).
+pub const WAGON_MARKER_INSET_PX: f32 = 160.0;
+pub const WAGON_MARKER_SIZE: f32 = 18.0;
 pub const WAGON_MARKER_WIDTH: f32 = 140.0;
 
 // 깊이. 지면 타일은 맨 뒤에 있고, 그 위의 모든 것은 발 위치로 순서를 정합니다.
@@ -134,10 +135,28 @@ pub const WEAPON_SPEAR: Color = Color::srgb(0.95, 0.80, 0.35);
 pub const WEAPON_CROSSBOW: Color = Color::srgb(0.30, 0.78, 0.85);
 pub const WEAPON_RIFLE: Color = Color::srgb(0.88, 0.45, 0.82);
 pub const SHADOW: Color = Color::srgb(0.07, 0.09, 0.07);
-pub const YOU: Color = Color::srgb(1.00, 0.84, 0.25);
-pub const ALLY: Color = Color::srgb(0.35, 0.65, 1.00);
-/// 다른 편 플레이어의 몸통 색입니다. 같은 편(파랑)과 몬스터(빨강) 어느 쪽과도 구분됩니다.
-pub const HOSTILE_PLAYER: Color = Color::srgb(0.72, 0.38, 0.92);
+/// 자리마다의 색입니다. 칸의 순서는 `Seat::index`이고, 플레이어의 몸통, 동료의 HP 막대 옆의 띠, 야영지의 준비 목록의 줄이 같은 색을 씁니다.
+/// 네 색은 서로, 그리고 몬스터(빨강), 쓰러진 플레이어(주황), 효과에 걸린 몸통과 구분됩니다(테스트가 확인합니다).
+pub const SEATS: [Color; SEAT_COUNT] = [
+    Color::srgb(1.00, 0.84, 0.25),
+    Color::srgb(0.35, 0.65, 1.00),
+    Color::srgb(0.72, 0.38, 0.92),
+    Color::srgb(1.00, 0.60, 0.80),
+];
+/// 내 캐릭터 머리 위의 표시입니다. 이름 위에서 아래를 가리키는 삼각형이고, 자리의 색과 상관없이 흰색이어서 어느 자리에서도 같게 보입니다.
+pub const ME_MARK: Color = Color::srgb(1.00, 1.00, 1.00);
+/// 표시의 크기(너비와 높이)와 이름의 윗면에서 표시의 끝까지의 간격(픽셀)입니다.
+pub const ME_MARK_SIZE: Vec2 = Vec2::new(10.0, 8.0);
+pub const ME_MARK_GAP: f32 = 3.0;
+/// 서 있는 내 캐릭터의 발에서 표시의 윗끝까지의 높이(픽셀)입니다. 이름의 글자 높이는 글자 크기의 1.2배입니다.
+pub const ME_MARK_TOP_PX: f32 = PLAYER_BODY.y
+    + BAR_GAP
+    + BAR_SIZE.y
+    + NAME_GAP
+    + NAME_SIZE * 0.6
+    + ME_MARK_GAP
+    + ME_MARK_SIZE.y;
+const _: () = assert!(ME_MARK_TOP_PX < BOSS_TARGET_LIFT_PX);
 /// 자리를 비운 플레이어(접속이 끊겼거나 조작이 없음)의 몸통이 비치는 정도입니다. 색은 그대로이고 투명도만 낮춥니다.
 pub const AWAY_ALPHA: f32 = 0.4;
 pub const DOWNED: Color = Color::srgb(0.95, 0.45, 0.15);
@@ -161,8 +180,8 @@ pub const ROAR_RING_TILES: f32 = 4.0;
 pub const ROAR_RING_MIN_FILL: f32 = 0.1;
 /// 보스가 노리는 플레이어의 머리 위에 그리는 표시입니다.
 pub const BOSS_TARGET: Color = Color::srgb(1.00, 0.25, 0.25);
-/// 보스가 노리는 플레이어의 발에서 위로 표시를 띄우는 높이(픽셀)와 표시의 크기입니다. 표시의 끝이 이름 위에 있어야 이름과 겹치지 않습니다.
-pub const BOSS_TARGET_LIFT_PX: f32 = 72.0;
+/// 보스가 노리는 플레이어의 발에서 위로 표시를 띄우는 높이(픽셀)와 표시의 크기입니다. 표시의 끝이 이름과 내 캐릭터의 표시(`ME_MARK_SIZE`) 위에 있어야 겹치지 않습니다.
+pub const BOSS_TARGET_LIFT_PX: f32 = 84.0;
 pub const BOSS_TARGET_SIZE_PX: f32 = 13.0;
 /// 몬스터와 허수아비의 몸통이 효과에 걸렸을 때의 색입니다. 여러 효과가 함께 걸리면 기절, 감속, 출혈의 순서로 앞선 하나만 보입니다.
 /// 몬스터(빨강), 허수아비(밀짚), 내 캐릭터(노랑), 동료(파랑), 다른 편 플레이어(연보라)와 어느 쪽과도 구분됩니다.
@@ -225,9 +244,6 @@ mod tests {
             EFFECT_STUN,
             EFFECT_SLOW,
             EFFECT_BLEED,
-            YOU,
-            ALLY,
-            HOSTILE_PLAYER,
             DOWNED,
             DEAD,
             SHADOW,
@@ -235,7 +251,7 @@ mod tests {
             GROUND_A,
             GROUND_B,
         ];
-        for other in others {
+        for other in others.into_iter().chain(SEATS) {
             assert!(apart(BOSS, other) >= 0.25, "{other:?}");
         }
     }
@@ -251,9 +267,6 @@ mod tests {
             EFFECT_STUN,
             EFFECT_SLOW,
             EFFECT_BLEED,
-            YOU,
-            ALLY,
-            HOSTILE_PLAYER,
             DOWNED,
             DEAD,
             SHADOW,
@@ -261,7 +274,7 @@ mod tests {
             GROUND_A,
             GROUND_B,
         ];
-        for other in others {
+        for other in others.into_iter().chain(SEATS) {
             assert!(apart(RUNNER, other) >= 0.25, "{other:?}");
         }
     }
@@ -277,9 +290,6 @@ mod tests {
             EFFECT_STUN,
             EFFECT_SLOW,
             EFFECT_BLEED,
-            YOU,
-            ALLY,
-            HOSTILE_PLAYER,
             DOWNED,
             DEAD,
             SHADOW,
@@ -296,7 +306,7 @@ mod tests {
             GROUND_A,
             GROUND_B,
         ];
-        for other in others {
+        for other in others.into_iter().chain(SEATS) {
             assert!(apart(SAPPER, other) >= 0.25, "{other:?}");
         }
     }
@@ -305,22 +315,48 @@ mod tests {
     fn the_colours_of_the_kinds_other_than_the_watchtower_stand_apart_from_the_bodies_that_stand_beside_them()
      {
         let other_kinds = [SLOW_TOWER, STUN_TOWER, HASTE_TOWER, SWIFT_TOWER];
-        // 같은 편 플레이어(파랑)는 몸통이 작고 서 있는 모양이 달라서 포탑의 파랑 계열과 같은 계열이어도 헷갈리지 않으므로 뺍니다.
+        // 두 번째 자리(파랑)는 몸통이 작고 서 있는 모양이 달라서 포탑의 파랑 계열과 같은 계열이어도 헷갈리지 않으므로 뺍니다.
         let bodies = [
-            YOU,
-            HOSTILE_PLAYER,
-            DOWNED,
-            DEAD,
-            MONSTER,
-            RUNNER,
-            SAPPER,
-            SCARECROW,
-            BOSS,
+            SEATS[0], SEATS[2], SEATS[3], DOWNED, DEAD, MONSTER, RUNNER, SAPPER, SCARECROW, BOSS,
         ];
         for tower in other_kinds {
             for body in bodies {
                 assert!(apart(tower, body) >= 0.25, "{tower:?} and {body:?}");
             }
+        }
+    }
+
+    #[test]
+    fn the_four_seat_colours_stand_apart_from_each_other_and_from_everything_else_that_walks() {
+        for (i, seat) in SEATS.iter().enumerate() {
+            for other in SEATS.iter().skip(i + 1) {
+                assert!(apart(*seat, *other) >= 0.25, "{seat:?} and {other:?}");
+            }
+            let others = [
+                MONSTER,
+                RUNNER,
+                SAPPER,
+                SCARECROW,
+                BOSS,
+                DOWNED,
+                DEAD,
+                SHADOW,
+                GROUND_A,
+                GROUND_B,
+                WAGON,
+                EFFECT_BLEED,
+            ];
+            for other in others {
+                assert!(apart(*seat, other) >= 0.25, "{seat:?} and {other:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_mark_over_my_head_is_white_and_stands_apart_from_every_seat() {
+        assert_eq!(ME_MARK.to_srgba().red, 1.0);
+        for seat in SEATS {
+            assert!(apart(ME_MARK, seat) >= 0.25, "{seat:?}");
         }
     }
 }

@@ -21,6 +21,8 @@ use caravan_protocol::{
 };
 use caravan_rules::Vec2;
 
+use crate::goal::GoalLine;
+use crate::help::HelpWindow;
 use crate::input::{Controls, InputSender};
 use crate::interp::{Frame, SnapshotBuffer};
 use crate::leave::LeavePrompt;
@@ -83,6 +85,10 @@ pub struct Joined {
     pub report: Option<WireReport>,
     /// 방을 나가기 전에 묻는 확인 창입니다. 방에 들어간 뒤의 상태에만 있으므로, 방을 나가거나 접속이 끊겨서 `Joined`가 사라지면 창도 사라집니다.
     pub(crate) leave_prompt: LeavePrompt,
+    /// 조작법 창입니다. 나가기 확인 창과 같이 방에 들어간 뒤의 상태에만 있고, 두 창은 함께 떠 있지 않습니다(`Flow`).
+    pub(crate) help_window: HelpWindow,
+    /// 새 단계가 시작될 때 화면 위쪽에 잠시 보이는 할 일 한 줄입니다.
+    pub(crate) goal: GoalLine,
     /// 받아들인 명단의 번호입니다. 아직 받아들인 명단이 없으면 0입니다.
     roster_revision: u32,
     snapshots: SnapshotBuffer,
@@ -97,6 +103,8 @@ impl Joined {
             roster: Vec::new(),
             report: None,
             leave_prompt: LeavePrompt::default(),
+            help_window: HelpWindow::default(),
+            goal: GoalLine::default(),
             roster_revision: 0,
             snapshots: SnapshotBuffer::new(welcome.tick_hz),
             inputs: InputSender::new(welcome.tick_hz),
@@ -266,10 +274,15 @@ impl Session {
         }
     }
 
-    /// 프레임마다 부릅니다. 재생 시각을 프레임 시간만큼 앞으로 보냅니다.
+    /// 프레임마다 부릅니다. 재생 시각을 프레임 시간만큼 앞으로 보내고, 할 일 한 줄의 남은 시간을 줄입니다.
+    /// 할 일 한 줄은 서버가 가장 최근에 알려 준 단계로 정하므로, 화면에 그리는 모습보다 100ms 앞섭니다.
     pub fn advance(&mut self, dt_secs: f64) {
         if let Session::InRoom(joined) = self {
             joined.snapshots.advance(dt_secs);
+            joined.goal.advance(
+                dt_secs,
+                joined.snapshots.newest().map(|snapshot| &snapshot.phase),
+            );
         }
     }
 
