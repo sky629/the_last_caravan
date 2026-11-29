@@ -4,6 +4,7 @@
 
 use caravan_protocol::{PlayerName, RoomCode};
 
+use crate::hangul::join_jamo;
 use crate::text::Phrase;
 
 /// 글자를 넣는 입력 칸입니다. 칸마다 받는 문자와 길이의 상한이 다릅니다.
@@ -90,6 +91,15 @@ impl TextField {
         }
         if let Some(c) = self.field.accept(c) {
             self.text.push(c);
+        }
+    }
+
+    /// 붙여 넣은 글자와 입력기가 확정한 글자를 한 글자씩 넣은 것과 같게 넣습니다.
+    /// 이름 칸은 자모로 풀어 쓴 한글을 완성형으로 먼저 합칩니다. 이름의 규칙은 완성형만 받으므로, 합치지 않으면 글자가 모두 버려집니다.
+    pub fn push_str(&mut self, text: &str) {
+        match self.field {
+            Field::Name => join_jamo(text).chars().for_each(|c| self.push(c)),
+            Field::Room => text.chars().for_each(|c| self.push(c)),
         }
     }
 
@@ -200,7 +210,7 @@ impl StartForm {
                 self.notice = None;
                 self.preedit.clear();
                 if let Some(field) = self.focused() {
-                    text.chars().for_each(|c| field.push(c));
+                    field.push_str(&text);
                 }
             }
             FormKey::Compose(text) => {
@@ -214,7 +224,7 @@ impl StartForm {
             FormKey::Paste(text) => {
                 self.notice = None;
                 match self.focus {
-                    Focus::Name => text.chars().for_each(|c| self.name.push(c)),
+                    Focus::Name => self.name.push_str(&text),
                     Focus::Room => self.paste_room(&text),
                     Focus::Language => {}
                 }
@@ -545,6 +555,21 @@ mod tests {
         assert_eq!(form.name.text(), "기");
         form_paste(&mut form, "ㄴㅏ漢😀태");
         assert_eq!(form.name.text(), "기태");
+    }
+
+    #[test]
+    fn hangul_that_arrives_as_separate_jamo_is_joined_into_syllables_in_the_name() {
+        // macOS가 파일 이름에서 복사하는 「기태」는 초성, 중성, 종성이 따로 떨어진 글자입니다.
+        let mut form = StartForm::new("", "", None);
+        form.press(FormKey::Paste(
+            "\u{1100}\u{1175}\u{1110}\u{1162}".to_string(),
+        ));
+        assert_eq!(form.name.text(), "기태");
+
+        form.press(FormKey::Commit("\u{1112}\u{1161}\u{11AB}".to_string()));
+        assert_eq!(form.name.text(), "기태한");
+        let request = form.press(FormKey::Enter).expect("the name is complete");
+        assert_eq!(request.name.as_str(), "기태한");
     }
 
     #[test]
