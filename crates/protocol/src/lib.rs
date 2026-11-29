@@ -33,7 +33,7 @@ mod welcome;
 mod welcome_check;
 
 pub use codec::{DecodeError, decode_client, decode_server, encode_client, encode_server};
-pub use limits::ServerLimits;
+pub use limits::{INPUT_PROBE_SECS, INPUT_WINDOW_SECS, ServerLimits, max_messages_after_stall};
 pub use loopback::{LoopbackClient, LoopbackConnector, LoopbackServer, loopback};
 pub use messages::{ClientMsg, InputMsg, PROTOCOL_VERSION, RejectReason, ServerMsg, WireVec2};
 pub use monster_status::{WireMonsterEffects, WireMonsterStatus};

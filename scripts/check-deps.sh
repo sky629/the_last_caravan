@@ -21,16 +21,22 @@ failed=0
 
 # 크레이트 자신과, 그 크레이트가 직접 또는 간접으로 의존하는 패키지의 이름을 한 줄에 하나씩 출력합니다.
 # cargo tree는 플랫폼마다 트리를 하나씩 출력하고 사이에 빈 줄을 넣으므로, 빈 줄을 빼고 중복을 없앱니다.
+# sh에는 pipefail이 없어서 cargo tree를 파이프의 앞에 두면 실패가 가려지고 빈 목록이 통과로 읽힙니다.
+# 그래서 cargo tree의 출력을 먼저 변수에 받아서 종료 코드를 확인합니다. 실패하면 이유를 출력하고 1을 돌려줍니다.
 deps_of() {
     # shellcheck disable=SC2086
-    cargo tree -p "$1" $TARGETS -e normal,build,dev --prefix none --format '{p}' | awk 'NF { print $1 }' | sort -u
+    tree=$(cargo tree -p "$1" $TARGETS -e normal,build,dev --prefix none --format '{p}') || {
+        echo "FAIL: cargo tree -p $1 did not succeed, so its dependencies are unknown" >&2
+        return 1
+    }
+    printf '%s\n' "$tree" | awk 'NF { print $1 }' | sort -u
 }
 
 # 사용법: forbid <크레이트> <금지된 패키지>...
 forbid() {
     crate=$1
     shift
-    deps=$(deps_of "$crate")
+    deps=$(deps_of "$crate") || exit 1
     for banned in "$@"; do
         if printf '%s\n' "$deps" | grep -qx "$banned"; then
             echo "FAIL: $crate depends on $banned" >&2
@@ -53,7 +59,8 @@ forbid() {
 }
 
 # 게임 규칙은 외부 크레이트에 전혀 의존하지 않습니다.
-rules_deps=$(deps_of caravan_rules | grep -vx caravan_rules || true)
+rules_all=$(deps_of caravan_rules) || exit 1
+rules_deps=$(printf '%s\n' "$rules_all" | grep -vx caravan_rules || true)
 if [ -n "$rules_deps" ]; then
     echo "FAIL: caravan_rules must have no dependencies, found:" >&2
     echo "$rules_deps" >&2

@@ -5,6 +5,27 @@
 
 use std::time::Duration;
 
+/// 클라이언트가 서버의 확인(스냅샷의 `last_input_seq`)을 받지 못한 채 보내 둘 수 있는 입력의 양을 Tick 수로 센 시간(초)입니다.
+/// 확인받지 못한 입력이 `tick_hz` × 이 값만큼 쌓이면 클라이언트는 입력을 몰아서 보내지 않고 `INPUT_PROBE_SECS`마다 하나씩만 보냅니다.
+/// 그래서 네트워크가 얼마나 오래 멈췄다가 풀려도 한꺼번에 도착하는 입력의 수에 끝이 있고, 접속 하나의 1초 메시지 수 한도(`ServerLimits::max_messages_per_sec`)에 닿지 않습니다.
+pub const INPUT_WINDOW_SECS: u32 = 1;
+
+/// 확인이 밀려서 기다리는 동안 클라이언트가 입력을 하나씩 보내는 간격(초)입니다.
+/// 입력은 접속이 살아 있다는 표시이고, 자리에 있는 사람이 없어서 멈춘 방(확인을 실은 스냅샷이 오지 않는 방)을 깨우는 조작이기도 하므로, 확인이 오지 않아도 끊지 않고 보냅니다.
+pub const INPUT_PROBE_SECS: u32 = 1;
+
+/// 서버가 메시지 없는 접속을 닫는 시간(`idle_timeout`)까지 멈췄다가 풀린 접속이, 풀린 때부터 1초 구간에 보낼 수 있는 메시지의 가장 큰 수입니다.
+/// 멈춘 동안 클라이언트는 확인받지 못한 입력을 `tick_hz` × `INPUT_WINDOW_SECS`개까지 보내 두고 그 뒤로 `INPUT_PROBE_SECS`마다 하나씩 보내며,
+/// 이 입력은 멈춤이 풀릴 때 한꺼번에 도착합니다. 같은 1초 구간에는 풀린 뒤 Tick마다 보내는 입력이 `tick_hz`개 더 들어옵니다.
+/// 20 Hz와 30초에서는 20 + 30 + 20 = 70입니다. 서버는 시작할 때 `ServerLimits::max_messages_per_sec`가 이 값 이상인지 확인하고,
+/// 클라이언트의 테스트는 실제로 보내는 입력의 수가 이 값을 넘지 않는지 확인합니다.
+pub fn max_messages_after_stall(tick_hz: u32, idle_timeout: Duration) -> u32 {
+    let probes = (idle_timeout.as_secs_f64() / f64::from(INPUT_PROBE_SECS)).ceil() as u32;
+    tick_hz
+        .saturating_mul(INPUT_WINDOW_SECS + 1)
+        .saturating_add(probes)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ServerLimits {
     /// WebSocket 연결 절차(handshake)를 끝내야 하는 시간입니다.
@@ -15,7 +36,7 @@ pub struct ServerLimits {
     pub max_links: usize,
     /// IP 주소 하나가 동시에 열어 둘 수 있는 접속의 수입니다.
     /// 상대 하나가 `max_links`의 자리를 모두 차지하지 못하게 합니다. 한 집이나 한 장소에서 여러 명이 같은 IP 주소로 접속해도 닿지 않게 넉넉하게 정했습니다.
-    /// 리버스 프록시 뒤에 서버를 두면 모든 접속이 프록시의 IP 주소 하나로 보이므로, 이 값을 올리거나 프록시가 전달한 주소로 세도록 바꿔야 합니다.
+    /// 리버스 프록시 뒤에 서버를 두면 모든 접속이 프록시의 IP 주소 하나로 보이므로, 이 값을 올리거나 프록시가 요청의 머리에 적어 준 주소로 세게 해야 합니다(전용 서버의 `--client-ip-header`).
     /// 같은 열쇠(IPv6는 같은 /64 대역을 하나로 본 주소)로 끊긴 자리의 수(`max_held_seats_per_ip`)도 셉니다.
     pub max_links_per_ip: usize,
     /// 웹 클라이언트의 파일을 동시에 보낼 수 있는 응답의 수입니다. 파일을 내주는 서버(`caravan_ws_server`의 `bind_with_files`)만 읽습니다.
@@ -31,7 +52,7 @@ pub struct ServerLimits {
     /// 끊긴 자리는 접속 수의 한도에 들지 않으므로, 입장과 끊기를 되풀이해서 접속자가 없는 방을 쌓는 상대를 이 값으로 묶습니다.
     /// 한 집에서 방 하나의 사람들이 함께 끊기는 경우를 받도록 방의 정원 이상이어야 하고, 서버가 시작할 때 확인합니다.
     /// 한 상대에게서 이 수보다 많은 자리가 동시에 끊기면 넘친 자리는 유지하지 않고 곧바로 내놓습니다.
-    /// 리버스 프록시 뒤에서는 모든 접속이 주소 하나로 보이므로 `max_links_per_ip`처럼 이 값도 올려야 합니다.
+    /// 리버스 프록시 뒤에서는 모든 접속이 주소 하나로 보이므로 `max_links_per_ip`처럼 이 값도 올리거나, 프록시가 요청의 머리에 적어 준 주소로 세게 해야 합니다(전용 서버의 `--client-ip-header`).
     pub max_held_seats_per_ip: usize,
     /// 서버 전체에서 한꺼번에 유지할 수 있는 끊긴 자리의 수입니다. 여러 주소를 쓰는 상대가 주소마다의 한도(`max_held_seats_per_ip`)를 하나씩 채워도,
     /// 접속자가 없는 방이 이 수를 넘어 쌓이지 않습니다. 이 한도에 닿아 있는 동안 새로 끊기는 자리는 유지하지 않고 곧바로 내놓고, 이미 유지 중인 자리는 그대로 둡니다.
@@ -46,8 +67,8 @@ pub struct ServerLimits {
     /// 가득 차면 읽기 작업이 기다리고, 그동안 소켓을 읽지 않으므로 보내는 쪽이 느려집니다. 메모리가 끝없이 늘지 않습니다.
     pub inbound_capacity: usize,
     /// 접속 하나가 1초에 보낼 수 있는 메시지의 수입니다. 넘으면 접속을 닫습니다.
-    /// 기본값은 Tick 속도(20 Hz)로 입력을 보내는 클라이언트가 몇 초 멈췄다가 밀린 입력을 몰아서 보내도 닿지 않는 값입니다.
-    /// 서버는 시작할 때 이 값이 Tick 속도에 비해 충분한지 확인하며, 얼마나 긴 정체를 견디는지는 `caravan_server`의 `LINK_RATE_HEADROOM`에 적혀 있습니다.
+    /// 기본값은 네트워크가 멈췄다가 풀려서 밀린 입력이 몰려와도 닿지 않는 값입니다. 클라이언트가 확인받지 못한 입력을 보내 두는 양에 끝이 있기 때문입니다(`INPUT_WINDOW_SECS`).
+    /// 서버는 시작할 때 이 값이 `max_messages_after_stall`이 셈한 수(Tick 속도와 `idle_timeout`으로 정해집니다) 이상인지 확인합니다.
     pub max_messages_per_sec: u32,
     /// 클라이언트가 보내는 메시지 하나의 최대 크기(바이트)입니다. 클라이언트의 메시지는 작으므로, 큰 메시지로 메모리를 쓰게 하지 못하게 합니다.
     pub max_message_bytes: usize,
@@ -62,7 +83,7 @@ pub struct ServerLimits {
     /// 접속한 뒤 `Join`을 보내야 하는 시간입니다. 입장하지 않고 접속 자리만 차지하는 상대를 닫습니다.
     pub join_deadline: Duration,
     /// 입장한 접속이 아무 메시지도 보내지 않고 지날 수 있는 시간입니다. 넘으면 접속을 닫습니다. 플레이어는 방에서 빼지 않고 자리를 유지합니다.
-    /// 클라이언트는 Tick마다 입력을 보내므로 살아 있는 클라이언트는 닿지 않습니다. 소켓은 열려 있지만 멈춘 클라이언트가 접속 자리를 차지하지 못하게 합니다.
+    /// 클라이언트는 Tick마다(확인이 밀리면 `INPUT_PROBE_SECS`마다) 입력을 보내므로 살아 있는 클라이언트는 닿지 않습니다. 소켓은 열려 있지만 멈춘 클라이언트가 접속 자리를 차지하지 못하게 합니다.
     /// 자리를 유지하는 시간(`seat_hold`)이 마지막 메시지부터 세므로, 이 값은 `seat_hold` 이하여야 합니다. 서버가 시작할 때 확인합니다.
     pub idle_timeout: Duration,
     /// 자리의 입력이 이 시간 동안 오지 않으면, 접속이 열려 있어도 자리를 비운 것으로 봅니다. 캐릭터는 그때부터 보호를 받습니다.
@@ -106,5 +127,35 @@ impl Default for ServerLimits {
             seat_hold: Duration::from_secs(60),
             input_stale_ticks: 10,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_of_inputs_a_probe_per_second_and_a_second_of_ticks_arrive_in_one_second() {
+        let limits = ServerLimits::default();
+        assert_eq!(
+            max_messages_after_stall(20, limits.idle_timeout),
+            20 + 30 + 20
+        );
+    }
+
+    #[test]
+    fn a_probe_that_fits_only_in_part_of_the_last_second_still_counts() {
+        assert_eq!(
+            max_messages_after_stall(20, Duration::from_millis(30_500)),
+            71
+        );
+    }
+
+    #[test]
+    fn a_tick_rate_too_large_to_count_saturates_instead_of_wrapping() {
+        assert_eq!(
+            max_messages_after_stall(1 << 31, Duration::from_secs(30)),
+            u32::MAX
+        );
     }
 }

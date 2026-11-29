@@ -226,6 +226,27 @@ fn a_lone_player_who_gets_ready_starts_the_expedition_after_the_countdown() {
 }
 
 #[test]
+fn the_input_of_the_tick_that_starts_the_expedition_is_recorded() {
+    let mut s = Scenario::camp(|_| {});
+    let a = s.player_at(10.0, 10.0);
+    s.tap_ready(a);
+    s.run_ticks(countdown_ticks(&s) - 1);
+    assert!(in_camp(&s.sim));
+    s.hold(
+        a,
+        PlayerInput {
+            seq: 6,
+            ..PlayerInput::default()
+        },
+    );
+
+    s.run_ticks(1);
+
+    assert_eq!(s.sim.expedition_number(), 1);
+    assert_eq!(s.player(a).last_input_seq, 6);
+}
+
+#[test]
 fn a_camp_where_nobody_is_ready_waits_however_long_it_takes() {
     let mut s = Scenario::camp(|_| {});
     s.player_at(10.0, 10.0);

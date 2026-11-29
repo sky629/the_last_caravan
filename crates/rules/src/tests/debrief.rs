@@ -6,6 +6,7 @@
 use super::support::{Scenario, camp_of, in_camp, outcome};
 use crate::expedition::Outcome;
 use crate::ids::PlayerId;
+use crate::input::PlayerInput;
 
 /// 플레이어 `count`명이 있는 방에서 원정이 곧바로 실패해서 결과 화면이 열린 상태입니다.
 fn result_for(count: usize) -> (Scenario, Vec<PlayerId>) {
@@ -141,4 +142,21 @@ fn nobody_is_ready_when_the_room_returns_to_the_camp() {
 
     assert_eq!(camp.ready().count(), 0);
     assert_eq!(camp.countdown(), None);
+}
+
+#[test]
+fn the_sequence_number_of_the_last_input_is_recorded_while_the_result_is_shown() {
+    let (mut s, ids) = result_for(1);
+    s.hold(
+        ids[0],
+        PlayerInput {
+            seq: 9,
+            ..PlayerInput::default()
+        },
+    );
+
+    s.run_ticks(1);
+
+    assert_eq!(outcome(&s.sim), Some(Outcome::Defeat));
+    assert_eq!(s.player(ids[0]).last_input_seq, 9);
 }

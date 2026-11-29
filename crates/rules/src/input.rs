@@ -16,7 +16,7 @@ pub type PlayerInputs = BTreeMap<PlayerId, PlayerInput>;
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PlayerInput {
     /// 클라이언트가 붙인 순서 번호입니다. 규칙은 이 입력을 처리한 Tick에 `Player::last_input_seq`에 복사합니다.
-    /// 클라이언트 예측을 추가하면 서버가 어디까지 처리했는지 알려 주는 용도로 씁니다.
+    /// 클라이언트는 서버가 어디까지 처리했는지 알려 주는 이 번호로 확인받지 못한 입력의 수를 셉니다.
     pub seq: u32,
     pub move_dir: MoveDir,
     pub aim: AimDir,

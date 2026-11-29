@@ -285,7 +285,8 @@ pub struct WirePlayer {
     pub pos: WirePos,
     pub facing: WireAngle,
     pub life: WireLife,
-    /// 서버가 마지막으로 처리한 입력의 순서 번호입니다. 클라이언트 예측이 어디까지 확인되었는지 알려 줍니다.
+    /// 서버가 마지막으로 처리한 입력의 순서 번호입니다. 야영지와 원정과 결과 화면의 스냅샷이 모두 싣습니다.
+    /// 클라이언트는 이 번호가 따라오지 않는 동안 입력을 몰아서 보내지 않습니다(`INPUT_WINDOW_SECS`).
     pub last_input_seq: u32,
     /// 마지막으로 한 공격입니다. 클라이언트는 공격한 Tick을 스냅샷의 `tick`과 비교해서, 공격한 무기의 효과를 그립니다.
     pub last_attack: Option<WireAttack>,

@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use caravan_protocol::{
     ClientMsg, InputMsg, PROTOCOL_VERSION, SeatToken, ServerLimits, ServerMsg, Snapshot, Welcome,
-    WireMember, WireVec2, decode_server, encode_client, loopback,
+    WireMember, WireVec2, decode_server, encode_client, loopback, max_messages_after_stall,
 };
 use caravan_rules::{Seed, Tuning};
 use caravan_server::{GameServer, Notice, PredictableRandom, RandomSource, RoomSeeds};
@@ -323,9 +323,11 @@ fn fastest_tick_hz_the_default_limits_carry() -> u32 {
 }
 
 #[test]
-fn a_client_whose_inputs_arrive_in_a_burst_after_a_three_second_stall_stays_connected() {
+fn a_client_that_keeps_to_its_window_of_unconfirmed_inputs_stays_connected_after_the_longest_stall()
+{
     // 서버가 시작을 허락하는 가장 빠른 Tick 속도가 접속 한도에 가장 가깝습니다.
     let tick_hz = fastest_tick_hz_the_default_limits_carry();
+    let limits = ServerLimits::default();
     let server = RunningServer::start(Tuning {
         tick_hz,
         ..Tuning::default()
@@ -333,6 +335,17 @@ fn a_client_whose_inputs_arrive_in_a_burst_after_a_three_second_stall_stays_conn
     let mut client = TestClient::connect(server.addr);
     client.join("burst");
 
+    // 서버가 접속을 닫지 않는 가장 긴 멈춤 동안 클라이언트는 확인받지 못한 입력을 한 창만큼 보내 두고, 그 뒤로 확인을 기다리며 1초마다 하나씩 보냅니다.
+    // 멈춤이 풀리면 이 입력이 한꺼번에 도착하고, 같은 1초 구간에 Tick마다 하나씩 입력이 이어집니다.
+    let most = max_messages_after_stall(tick_hz, limits.idle_timeout);
+    assert!(
+        most <= limits.max_messages_per_sec,
+        "{most} messages in a second would break the limit of {} per second",
+        limits.max_messages_per_sec
+    );
+    let waiting = most - tick_hz;
+    // 서버는 1초 구간마다 메시지를 세므로, 입장 메시지가 이 입력들과 같은 구간에 들지 않도록 구간이 지나기를 기다립니다. 실제 멈춤은 입장보다 한참 뒤에 일어납니다.
+    thread::sleep(Duration::from_millis(1100));
     let mut seq = 0;
     let mut send_input = |client: &mut TestClient| {
         seq += 1;
@@ -342,8 +355,7 @@ fn a_client_whose_inputs_arrive_in_a_burst_after_a_three_second_stall_stays_conn
         }));
         seq
     };
-    // 3초 동안 멈춰 있던 클라이언트의 입력이 한꺼번에 도착하고, 그 뒤로 Tick마다 하나씩 도착합니다.
-    for _ in 0..3 * tick_hz {
+    for _ in 0..waiting {
         send_input(&mut client);
     }
     let mut last = 0;

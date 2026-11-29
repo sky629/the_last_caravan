@@ -7,6 +7,7 @@ use crate::build::{self, BuildRefusal};
 use crate::collision::{Body, move_circle};
 use crate::effect::PlayerBuffs;
 use crate::ids::{ChestId, NodeId, PlayerId, Team, TowerId};
+use crate::input::PlayerInputs;
 use crate::kind::{StructureKind, WeaponKind};
 use crate::loadout::Loadout;
 use crate::loot::{self, Pickup};
@@ -938,6 +939,16 @@ pub(crate) fn slide_knocked(world: &mut World, ctx: &Ctx) {
     }
 }
 
+/// 이번 Tick에 처리하는 입력의 순서 번호를 플레이어에게 적습니다. 단계와 관계없이 모든 Tick에서 부르므로,
+/// 그 Tick의 스냅샷은 야영지와 원정과 결과 화면 어디에서나 서버가 어디까지 처리했는지를 알립니다.
+pub(crate) fn acknowledge_inputs(world: &mut World, inputs: &PlayerInputs) {
+    for (id, input) in inputs {
+        if let Some(player) = world.players.get_mut(id) {
+            player.last_input_seq = input.seq;
+        }
+    }
+}
+
 /// 입력대로 플레이어를 움직입니다. 살아 있는 플레이어는 걷거나 달리고, 쓰러진 플레이어는 기어갑니다.
 ///
 /// 충돌 처리(`collision`)는 한 번의 이동이 몸의 반지름보다 짧아야 하므로, 한 Tick의 이동이 반지름 이상이면 반지름보다 짧은 같은 길이의 걸음으로 나누어 옮깁니다.
@@ -949,7 +960,6 @@ pub(crate) fn move_players(world: &mut World, ctx: &Ctx) {
         let Some(input) = ctx.inputs.get(&player.id) else {
             continue;
         };
-        player.last_input_seq = input.seq;
         if let Some(aim) = input.aim.get() {
             player.facing = aim;
         }
