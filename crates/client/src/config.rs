@@ -30,7 +30,7 @@ pub const TOWER_HEIGHT: f32 = 64.0;
 pub const NODE_HEIGHT: f32 = 22.0;
 /// 무기 상자입니다. 채집 지점보다 낮고 작은 상자처럼 보입니다.
 pub const CHEST_HEIGHT: f32 = 16.0;
-/// 짓는 중인 포탑(공사터)입니다. 서 있는 포탑보다 낮은 상자이고, 색은 같은 종류의 포탑과 같습니다.
+/// 짓는 중인 포탑(공사터)의 진행 막대를 놓을 높이(픽셀)입니다. 공사터의 모양은 그림이 정하고, 그림의 칸은 서 있는 포탑과 같은 크기입니다(`TOWER_HEIGHT`).
 pub const SITE_HEIGHT: f32 = 24.0;
 /// 야영지의 무기 진열대입니다. 무기 상자보다 높아서 서 있는 선반처럼 보입니다.
 pub const RACK_HEIGHT: f32 = 26.0;
@@ -53,7 +53,7 @@ const _: () = assert!(
 pub const SCARECROW_BODY: Vec2 = Vec2::new(10.0, 34.0);
 /// 보스는 플레이어보다 두 배쯤 크게 그립니다. 그림자는 맞는 몸의 원이므로 몸통도 그 폭에 가깝습니다.
 pub const BOSS_BODY: Vec2 = Vec2::new(40.0, 56.0);
-/// 쓰러진 플레이어는 누워 있는 것처럼 낮게 그립니다.
+/// 쓰러진 플레이어(`DOWNED_BODY_HEIGHT`)와 죽은 플레이어(`DEAD_BODY_HEIGHT`)의 이름과 내 캐릭터의 표시를 놓을 높이(픽셀)입니다. 눕는 모양은 그림이 정하고, 그림의 칸은 서 있는 모습과 같은 크기입니다(`PLAYER_BODY`).
 pub const DOWNED_BODY_HEIGHT: f32 = 10.0;
 pub const DEAD_BODY_HEIGHT: f32 = 5.0;
 /// 진열대 위에 진열된 무기의 이름이 떠 있는 높이(픽셀)입니다. 글자 크기와 색은 바닥의 무기와 같습니다.
@@ -70,7 +70,7 @@ pub const STRIKE_SIZE: f32 = 22.0;
 /// 숫자를 허수아비의 발 위치보다 앞에 그리려고 더하는 z입니다. 발 위치가 타일 둘 앞에 있는 개체까지 숫자 뒤로 갑니다.
 pub const STRIKE_Z_LIFT: f32 = 2.0;
 pub const STRIKE: Color = Color::srgb(1.00, 0.92, 0.45);
-/// 바닥에 놓인 무기의 이름이 원 위에 떠 있는 높이(픽셀)와 글자 크기입니다.
+/// 바닥에 놓인 무기의 이름이 무기 그림의 가운데(무기의 위치)에서 위로 떠 있는 높이(픽셀)와 글자 크기입니다.
 pub const GROUND_WEAPON_LABEL_LIFT: f32 = 16.0;
 pub const GROUND_WEAPON_LABEL_SIZE: f32 = 13.0;
 pub const GROUND_WEAPON_LABEL: Color = Color::srgb(0.95, 0.95, 0.95);
@@ -108,7 +108,7 @@ pub const GROUND_B: Color = Color::srgb(0.23, 0.31, 0.21);
 pub const WATCHTOWER: Color = Color::srgb(0.38, 0.58, 0.90);
 pub const SLOW_TOWER: Color = Color::srgb(0.50, 0.88, 1.00);
 pub const STUN_TOWER: Color = Color::srgb(0.92, 0.93, 0.98);
-/// 버프 포탑의 색입니다. 공격 속도 포탑은 장미색이고 이동 속도 포탑은 연두색이며, 다른 포탑과 플레이어와 몬스터의 몸통 색과도 구분됩니다(테스트가 확인합니다).
+/// 버프 포탑의 색입니다. 공격 속도 포탑은 장미색이고 이동 속도 포탑은 연두색이며, 다른 포탑, 플레이어의 몸통 색, 임시 그림의 몬스터의 몸통 색과 구분됩니다(`placeholder_art/colors.rs`의 테스트가 확인합니다).
 pub const HASTE_TOWER: Color = Color::srgb(0.90, 0.35, 0.55);
 pub const SWIFT_TOWER: Color = Color::srgb(0.65, 0.92, 0.30);
 /// 범위형 포탑의 범위를 그리는 원의 불투명도입니다. 건설 미리 보기의 원은 조금 더 진합니다.
@@ -116,7 +116,7 @@ pub const RANGE_ALPHA: f32 = 0.30;
 pub const PREVIEW_RANGE_ALPHA: f32 = 0.65;
 pub const SHADOW: Color = Color::srgb(0.07, 0.09, 0.07);
 /// 자리마다의 색입니다. 칸의 순서는 `Seat::index`이고, 플레이어의 몸통, 동료의 HP 막대 옆의 띠, 야영지의 준비 목록의 줄이 같은 색을 씁니다.
-/// 네 색은 서로, 그리고 몬스터(빨강), 쓰러진 플레이어(주황), 효과에 걸린 몸통과 구분됩니다(테스트가 확인합니다).
+/// 네 색은 서로, 그리고 쓰러진 플레이어(주황), 죽은 플레이어(회색), 효과의 색과 구분됩니다(이 파일의 테스트가 확인합니다). 임시 그림의 몬스터(빨강)와 마차의 색과도 구분됩니다(`placeholder_art/colors.rs`의 테스트가 확인합니다).
 pub const SEATS: [Color; SEAT_COUNT] = [
     Color::srgb(1.00, 0.84, 0.25),
     Color::srgb(0.35, 0.65, 1.00),
@@ -153,7 +153,7 @@ pub const BOSS_TARGET: Color = Color::srgb(1.00, 0.25, 0.25);
 pub const BOSS_TARGET_LIFT_PX: f32 = 84.0;
 pub const BOSS_TARGET_SIZE_PX: f32 = 13.0;
 /// 몬스터와 허수아비의 몸통이 효과에 걸렸을 때의 색입니다. 여러 효과가 함께 걸리면 기절, 감속, 출혈의 순서로 앞선 하나만 보입니다.
-/// 몬스터(빨강), 허수아비(밀짚), 자리의 색 네 가지(노랑, 파랑, 보라, 분홍)와 어느 쪽과도 구분됩니다.
+/// 자리의 색 네 가지(노랑, 파랑, 보라, 분홍)와 구분됩니다(이 파일의 테스트가 확인합니다). 임시 그림의 몬스터(빨강)와 허수아비(밀짚)의 색과도 구분됩니다(`placeholder_art/colors.rs`의 테스트가 확인합니다).
 pub const EFFECT_STUN: Color = Color::srgb(0.97, 0.97, 1.00);
 pub const EFFECT_SLOW: Color = Color::srgb(0.45, 0.88, 0.98);
 pub const EFFECT_BLEED: Color = Color::srgb(0.42, 0.10, 0.42);
