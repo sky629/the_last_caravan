@@ -332,6 +332,37 @@ fn the_korean_text_has_hangul_and_no_english_word_besides_key_names() {
     }
 }
 
+/// 글쇠에 적힌 이름입니다. 어느 문구든 이 이름을 글쇠에 적힌 대로 씁니다.
+const KEY_NAMES: [&str; 6] = ["Enter", "Esc", "Tab", "Ctrl", "Cmd", "Shift"];
+
+#[test]
+fn every_phrase_in_both_languages_spells_a_key_name_the_way_the_keycap_does() {
+    for lang in Lang::ALL {
+        for phrase in every_phrase() {
+            let text = lang.say(&phrase);
+            let words = text
+                .split(|c: char| !c.is_ascii_alphabetic())
+                .filter(|word| !word.is_empty());
+            for word in words {
+                if let Some(name) = KEY_NAMES
+                    .iter()
+                    .find(|name| name.eq_ignore_ascii_case(word))
+                {
+                    assert_eq!(word, *name, "{lang:?} {phrase:?}: {text}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_form_keys_name_the_arrow_keys_with_the_same_symbols_in_both_languages() {
+    for lang in Lang::ALL {
+        let text = lang.say(&Phrase::FormKeys);
+        assert!(text.contains("← / →"), "{lang:?}: {text}");
+    }
+}
+
 #[test]
 fn the_english_text_has_no_hangul() {
     for phrase in every_phrase() {
