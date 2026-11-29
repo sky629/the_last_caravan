@@ -22,8 +22,6 @@ pub struct Palette {
     pub triangle: Handle<Mesh>,
     pub obstacle_block: Handle<Mesh>,
     pub wagon_block: Handle<Mesh>,
-    pub tower_block: Handle<Mesh>,
-    pub site_block: Handle<Mesh>,
     pub node_block: Handle<Mesh>,
     pub chest_block: Handle<Mesh>,
     pub rack_block: Handle<Mesh>,
@@ -32,8 +30,6 @@ pub struct Palette {
     pub ground: Handle<ColorMaterial>,
     pub obstacle: Handle<ColorMaterial>,
     pub wagon: Handle<ColorMaterial>,
-    /// 포탑의 재질입니다. 종류마다 색이 다르고, 서 있는 포탑과 짓는 중인 포탑(낮은 상자)이 같은 색을 씁니다.
-    pub towers: TowerPaints,
     pub node: Handle<ColorMaterial>,
     pub node_empty: Handle<ColorMaterial>,
     pub chest: Handle<ColorMaterial>,
@@ -74,29 +70,7 @@ impl WeaponPaints {
     }
 }
 
-/// 포탑의 재질입니다. 종류마다 색이 다릅니다.
-pub struct TowerPaints {
-    watchtower: Handle<ColorMaterial>,
-    slow_tower: Handle<ColorMaterial>,
-    stun_tower: Handle<ColorMaterial>,
-    haste_tower: Handle<ColorMaterial>,
-    swift_tower: Handle<ColorMaterial>,
-}
-
-impl TowerPaints {
-    /// `match`가 모든 종류를 다루므로, 포탑의 종류를 추가하면 여기서 컴파일 오류가 납니다.
-    pub fn of(&self, kind: WireStructureKind) -> &Handle<ColorMaterial> {
-        match kind {
-            WireStructureKind::Watchtower => &self.watchtower,
-            WireStructureKind::SlowTower => &self.slow_tower,
-            WireStructureKind::StunTower => &self.stun_tower,
-            WireStructureKind::HasteTower => &self.haste_tower,
-            WireStructureKind::SwiftTower => &self.swift_tower,
-        }
-    }
-}
-
-/// 포탑의 색입니다. 범위의 원도 이 색을 옅게 해서 그립니다. `match`가 모든 종류를 다룹니다.
+/// 포탑의 색입니다. 범위의 원은 이 색을 옅게 해서 그리고, 임시 그림(`placeholder_art`)의 포탑도 이 색입니다. `match`가 모든 종류를 다룹니다.
 pub fn tower_color(kind: WireStructureKind) -> Color {
     match kind {
         WireStructureKind::Watchtower => config::WATCHTOWER,
@@ -133,13 +107,6 @@ pub fn setup_palette(
         ground: paint(Color::WHITE),
         obstacle: paint(config::OBSTACLE),
         wagon: paint(config::WAGON),
-        towers: TowerPaints {
-            watchtower: paint(tower_color(WireStructureKind::Watchtower)),
-            slow_tower: paint(tower_color(WireStructureKind::SlowTower)),
-            stun_tower: paint(tower_color(WireStructureKind::StunTower)),
-            haste_tower: paint(tower_color(WireStructureKind::HasteTower)),
-            swift_tower: paint(tower_color(WireStructureKind::SwiftTower)),
-        },
         node: paint(config::NODE),
         node_empty: paint(config::NODE_EMPTY),
         chest: paint(config::CHEST),
@@ -170,8 +137,6 @@ pub fn setup_palette(
         )),
         obstacle_block: meshes.add(block_mesh(config::OBSTACLE_HEIGHT)),
         wagon_block: meshes.add(block_mesh(config::WAGON_HEIGHT)),
-        tower_block: meshes.add(block_mesh(config::TOWER_HEIGHT)),
-        site_block: meshes.add(block_mesh(config::SITE_HEIGHT)),
         node_block: meshes.add(block_mesh(config::NODE_HEIGHT)),
         chest_block: meshes.add(block_mesh(config::CHEST_HEIGHT)),
         rack_block: meshes.add(block_mesh(config::RACK_HEIGHT)),

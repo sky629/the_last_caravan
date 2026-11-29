@@ -1,19 +1,21 @@
-//! 포탑을 화면의 상자로 만들고 갱신합니다.
+//! 포탑을 화면의 그림으로 만들고 갱신합니다.
 //!
 //! 포탑은 건설과 파괴로 늘고 줄므로 스냅샷의 번호 목록과 Bevy 개체를 맞춥니다(캐릭터와 같은 방식입니다).
-//! 짓는 중인 포탑은 낮은 공사터로 그리고 막대가 건설의 진행을, 서 있는 포탑은 막대가 HP를 나타냅니다.
+//! 짓는 중인 포탑은 낮은 공사터의 그림이고 막대가 건설의 진행을, 서 있는 포탑은 막대가 HP를 나타냅니다. 그림은 종류마다 한 파일이고 서 있는 모습과 짓는 중인 모습이 두 행입니다.
 //! 서 있는 포탑의 HP 막대는 최대 HP를 입장 안내의 종류표에서 읽습니다.
 
 use bevy::prelude::*;
 use caravan_client_core::bar_fraction;
 use caravan_protocol::{WireTower, WireTowerState, WorldInfo};
 
+use crate::art::Art;
 use crate::config;
 use crate::convert;
 use crate::net::{ClientFlow, CurrentFrame};
 use crate::palette::Palette;
 use crate::parts::{self, Bar, PartQuery};
 use crate::registry::Registry;
+use crate::sheets::{Sheet, TOWER_SITE_ROW, TOWER_STANDING_ROW};
 
 #[derive(Resource, Default)]
 pub struct TowerRegistry(Registry);
@@ -25,28 +27,29 @@ pub struct TowerView {
 
 /// 포탑이 이번 프레임에 어떻게 보이는지입니다.
 struct Look {
-    block: Handle<Mesh>,
-    paint: Handle<ColorMaterial>,
+    sheet: Sheet,
+    /// 그림 파일의 행입니다. 서 있으면 `TOWER_STANDING_ROW`이고 짓는 중이면 `TOWER_SITE_ROW`입니다.
+    row: usize,
     bar_fill: Handle<ColorMaterial>,
     /// 짓는 중이면 건설의 진행이고, 서 있으면 HP의 비율입니다.
     bar: f32,
     height: f32,
 }
 
-/// 색은 종류가 정하고, 모양과 막대는 짓는 중인지가 정합니다. 종류표에 없는 종류의 최대 HP는 알 수 없으므로 0으로 보고, 막대를 비워 둡니다.
+/// 그림은 종류가 정하고, 행과 막대는 짓는 중인지가 정합니다. 종류표에 없는 종류의 최대 HP는 알 수 없으므로 0으로 보고, 막대를 비워 둡니다.
 fn look_of(tower: &WireTower, palette: &Palette, world: &WorldInfo) -> Look {
-    let paint = palette.towers.of(tower.kind).clone();
+    let sheet = Sheet::of_tower(tower.kind);
     match tower.state {
         WireTowerState::Building { progress } => Look {
-            block: palette.site_block.clone(),
-            paint,
+            sheet,
+            row: TOWER_SITE_ROW,
             bar_fill: palette.bar_site.clone(),
             bar: progress,
             height: config::SITE_HEIGHT,
         },
         WireTowerState::Standing { hp, .. } => Look {
-            block: palette.tower_block.clone(),
-            paint,
+            sheet,
+            row: TOWER_STANDING_ROW,
             bar_fill: palette.bar_tower.clone(),
             bar: bar_fraction(
                 hp,
@@ -62,10 +65,11 @@ pub fn sync_towers(
     frame: Res<CurrentFrame>,
     flow: Res<ClientFlow>,
     palette: Res<Palette>,
+    art: Res<Art>,
     mut registry: ResMut<TowerRegistry>,
     mut commands: Commands,
     views: Query<&TowerView>,
-    mut meshes: Query<&mut Mesh2d>,
+    mut sprites: Query<&mut Sprite>,
     mut materials: Query<&mut MeshMaterial2d<ColorMaterial>>,
     mut part_query: PartQuery,
 ) {
@@ -81,15 +85,11 @@ pub fn sync_towers(
                 let Ok(view) = views.get(entity) else {
                     continue;
                 };
-                if let Ok(mut mesh) = meshes.get_mut(entity)
-                    && mesh.0 != look.block
-                {
-                    mesh.0 = look.block;
-                }
-                if let Ok(mut material) = materials.get_mut(entity)
-                    && material.0 != look.paint
-                {
-                    material.0 = look.paint;
+                if let Ok(mut sprite) = sprites.get_mut(entity) {
+                    let rect = art.rect(look.sheet, look.row, 0, false);
+                    if sprite.rect != Some(rect) {
+                        sprite.rect = Some(rect);
+                    }
                 }
                 view.bar.paint(&mut materials, &look.bar_fill);
                 view.bar.place(&mut part_query, bar_y, Some(look.bar));
@@ -102,10 +102,11 @@ pub fn sync_towers(
                     bar_y,
                     Some(look.bar),
                 );
+                let (sprite, anchor) = art.sprite(look.sheet, look.row, 0, false, Color::WHITE);
                 let entity = commands
                     .spawn((
-                        Mesh2d(look.block),
-                        MeshMaterial2d(look.paint),
+                        sprite,
+                        anchor,
                         Transform::from_translation(convert::placement(
                             tower.tile.to_tile().center(),
                         )),
@@ -123,6 +124,8 @@ pub fn sync_towers(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::art::Located;
+    use crate::sheets::{Sheet, TOWER_SITE_ROW, TOWER_STANDING_ROW};
     use crate::testing::{joined_flow, joined_flow_with};
     use caravan_client_core::Frame;
     use caravan_protocol::{WirePhase, WireStructureKind, WireTile, WireWagon};
@@ -136,10 +139,14 @@ mod tests {
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<Mesh>()
             .init_asset::<ColorMaterial>()
+            .init_asset::<Image>()
             .insert_resource(flow)
             .init_resource::<CurrentFrame>()
             .init_resource::<TowerRegistry>()
-            .add_systems(Startup, crate::palette::setup_palette)
+            .add_systems(
+                Startup,
+                (crate::palette::setup_palette, crate::art::setup_art),
+            )
             .add_systems(Update, sync_towers);
         app
     }
@@ -193,14 +200,13 @@ mod tests {
             .expect("the tower has an entity")
     }
 
-    fn look(app: &App, id: u32) -> (Handle<Mesh>, Handle<ColorMaterial>) {
-        let entity = entity_of(app, id);
-        let mesh = app.world().get::<Mesh2d>(entity).unwrap();
-        let material = app
-            .world()
-            .get::<MeshMaterial2d<ColorMaterial>>(entity)
-            .unwrap();
-        (mesh.0.clone(), material.0.clone())
+    /// 포탑 `id`의 그림이 그림판의 어느 그림의 어느 행과 칸을 보이는지입니다.
+    fn shown(app: &App, id: u32) -> Located {
+        let sprite = app.world().get::<Sprite>(entity_of(app, id)).unwrap();
+        app.world()
+            .resource::<Art>()
+            .locate(sprite)
+            .expect("the tower shows a cell of the atlas")
     }
 
     fn count(app: &mut App) -> usize {
@@ -231,26 +237,44 @@ mod tests {
     }
 
     #[test]
-    fn a_site_looks_different_from_a_tower_and_becomes_one_when_finished() {
+    fn a_site_is_drawn_from_the_second_row_and_becomes_the_standing_tower_when_finished() {
         let mut app = app();
         show(
             &mut app,
             vec![tower(1, 15, 11, WireTowerState::Building { progress: 0.5 })],
         );
-        let site = look(&app, 1);
-        let palette = app.world().resource::<Palette>();
-        assert_eq!(site.0, palette.site_block);
-        assert_eq!(site.1, *palette.towers.of(WireStructureKind::Watchtower));
+        let site = shown(&app, 1);
+        assert_eq!((site.sheet, site.row), (Sheet::Watchtower, TOWER_SITE_ROW));
 
         show(&mut app, vec![tower(1, 15, 11, standing(300))]);
-        let finished = look(&app, 1);
-        let palette = app.world().resource::<Palette>();
-        assert_eq!(finished.0, palette.tower_block);
+        let finished = shown(&app, 1);
         assert_eq!(
-            finished.1,
-            *palette.towers.of(WireStructureKind::Watchtower)
+            (finished.sheet, finished.row),
+            (Sheet::Watchtower, TOWER_STANDING_ROW)
         );
-        assert_ne!(site.0, finished.0);
+        assert_ne!(site.row, finished.row);
+    }
+
+    #[test]
+    fn a_tower_is_drawn_unscaled_in_the_colours_of_its_picture_with_its_foot_on_the_tile() {
+        let mut app = app();
+        show(&mut app, vec![tower(1, 15, 11, standing(300))]);
+
+        let sprite = app.world().get::<Sprite>(entity_of(&app, 1)).unwrap();
+        assert_eq!(sprite.color, Color::WHITE, "the colours are in the picture");
+        assert_eq!(
+            sprite.custom_size, None,
+            "one picture pixel is one world pixel"
+        );
+        let anchor = app
+            .world()
+            .get::<bevy::sprite::Anchor>(entity_of(&app, 1))
+            .unwrap();
+        assert_eq!(*anchor, Art::anchor(Sheet::Watchtower));
+        assert!(
+            app.world().get::<Mesh2d>(entity_of(&app, 1)).is_none(),
+            "no shape for the tower"
+        );
     }
 
     #[test]
@@ -326,19 +350,19 @@ mod tests {
     }
 
     #[test]
-    fn every_kind_has_its_own_colour_while_standing_and_while_being_built() {
+    fn every_kind_is_drawn_from_its_own_sheet_while_standing_and_while_being_built() {
         let mut app = app();
         let kinds = [
-            WireStructureKind::Watchtower,
-            WireStructureKind::SlowTower,
-            WireStructureKind::StunTower,
-            WireStructureKind::HasteTower,
-            WireStructureKind::SwiftTower,
+            (WireStructureKind::Watchtower, Sheet::Watchtower),
+            (WireStructureKind::SlowTower, Sheet::SlowTower),
+            (WireStructureKind::StunTower, Sheet::StunTower),
+            (WireStructureKind::HasteTower, Sheet::HasteTower),
+            (WireStructureKind::SwiftTower, Sheet::SwiftTower),
         ];
         let towers = kinds
             .iter()
             .enumerate()
-            .flat_map(|(i, kind)| {
+            .flat_map(|(i, (kind, _))| {
                 let x = 2 * i as u8;
                 let id = 2 * i as u32;
                 [
@@ -355,22 +379,18 @@ mod tests {
             .collect();
         show(&mut app, towers);
 
-        let colour_of = |app: &App, id: u32| {
-            let paint = look(app, id).1;
-            let materials = app.world().resource::<Assets<ColorMaterial>>();
-            materials.get(&paint).expect("the paint exists").color
-        };
-        let count = kinds.len() as u32;
-        let standing: Vec<Color> = (0..count).map(|i| colour_of(&app, 1 + 2 * i)).collect();
-        let building: Vec<Color> = (0..count).map(|i| colour_of(&app, 2 + 2 * i)).collect();
-        assert_eq!(standing, building, "a site has the colour of its kind");
-        let expected = kinds.map(crate::palette::tower_color);
-        assert_eq!(standing, expected, "the colour is the one of its kind");
-        for (i, colour) in standing.iter().enumerate() {
-            assert!(
-                standing[i + 1..].iter().all(|other| other != colour),
-                "each kind has its own colour"
-            );
+        for (i, (_, sheet)) in kinds.iter().enumerate() {
+            let id = 2 * i as u32;
+            let standing = shown(&app, 1 + id);
+            let building = shown(&app, 2 + id);
+            assert_eq!((standing.sheet, standing.row), (*sheet, TOWER_STANDING_ROW));
+            assert_eq!((building.sheet, building.row), (*sheet, TOWER_SITE_ROW));
+            for (other, (_, other_sheet)) in kinds.iter().enumerate() {
+                assert!(
+                    other == i || sheet != other_sheet,
+                    "each kind has its own sheet"
+                );
+            }
         }
     }
 }

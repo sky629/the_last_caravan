@@ -184,6 +184,8 @@ impl SheetSpec {
 
 /// 포탑 그림의 행입니다. 서 있는 모습과 짓는 중인 모습입니다.
 pub const TOWER_ROWS: &[u32] = &[1, 1];
+pub const TOWER_STANDING_ROW: usize = 0;
+pub const TOWER_SITE_ROW: usize = 1;
 /// 무기 그림의 행입니다. 무기 종류마다 한 행이고 순서는 `WEAPON_ORDER`입니다.
 pub const WEAPON_ROWS: &[u32] = &[1; 6];
 
@@ -355,6 +357,18 @@ impl Sheet {
             Sheet::Weapon => &WEAPON,
             Sheet::Pile => &PILE,
             Sheet::Bullet => &BULLET,
+        }
+    }
+
+    /// 포탑 종류의 그림입니다. `match`가 모든 종류를 다루므로, 포탑을 추가하면 여기서 컴파일 오류가 납니다.
+    pub fn of_tower(kind: caravan_protocol::WireStructureKind) -> Sheet {
+        use caravan_protocol::WireStructureKind as Kind;
+        match kind {
+            Kind::Watchtower => Sheet::Watchtower,
+            Kind::SlowTower => Sheet::SlowTower,
+            Kind::StunTower => Sheet::StunTower,
+            Kind::HasteTower => Sheet::HasteTower,
+            Kind::SwiftTower => Sheet::SwiftTower,
         }
     }
 

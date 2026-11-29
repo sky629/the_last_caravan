@@ -8,7 +8,7 @@ use caravan_protocol::WireWeaponKind;
 use super::canvas::{Canvas, Rgba};
 use super::colors;
 use crate::config;
-use crate::sheets::{Sheet, WEAPON_ORDER};
+use crate::sheets::{Sheet, TOWER_SITE_ROW, WEAPON_ORDER};
 
 /// 기준점(바닥 마름모의 가운데)이 (`foot_x`, `foot_y`)에 있고 바닥 마름모의 반폭이 `half_width`, 높이가 `height`인 상자의 위치입니다.
 #[derive(Clone, Copy)]
@@ -643,7 +643,13 @@ pub fn bullet() -> Canvas {
 /// 그림 `sheet`의 `row`행 `cell`칸을 그립니다. 세계 개체의 그림이 아니면 없습니다.
 pub fn object(sheet: Sheet, row: usize, _cell: u32) -> Option<Canvas> {
     use caravan_protocol::WireStructureKind as Tower;
-    let tower_kind = |kind: Tower| tower(sheet, crate::palette::tower_color(kind), row == 1);
+    let tower_kind = |kind: Tower| {
+        tower(
+            sheet,
+            crate::palette::tower_color(kind),
+            row == TOWER_SITE_ROW,
+        )
+    };
     Some(match sheet {
         Sheet::Obstacle => obstacle(),
         Sheet::Wagon => wagon(),
