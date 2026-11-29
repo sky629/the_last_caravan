@@ -1,14 +1,15 @@
-//! 짧게 보이는 효과입니다. 플레이어의 부채꼴 공격, 소총의 사격 선, 활과 석궁의 탄환, 포탑의 사격, 범위형 포탑의 범위, 포탑이 놓일 타일과 건설이 거절된 타일을 선으로 그립니다.
+//! 짧게 보이는 효과입니다. 플레이어의 부채꼴 공격, 소총의 사격 선, 포탑의 사격, 범위형 포탑의 범위, 포탑이 놓일 타일과 건설이 거절된 타일을 선으로 그립니다.
+//! 활과 석궁의 탄환은 그림이므로 `bullets`가 그립니다.
 //! 보스가 예고한 자리(내려찍기의 원, 돌진의 띠, 포효의 고리)와 보스가 노리는 플레이어의 표시도 선으로 그립니다.
 //!
 //! 효과는 이벤트가 아니라 상태에서 그립니다. 스냅샷에 마지막 공격 Tick(소총이면 사격 선이 끝난 자리도)과 마지막 사격이 들어 있으므로,
-//! 화면에 그리는 Tick이 그 직후이면 효과를 그립니다. 탄환은 스냅샷의 탄환 목록에서 그립니다.
+//! 화면에 그리는 Tick이 그 직후이면 효과를 그립니다.
 //! 보스의 예고는 스냅샷에 든 자리와 진행도를 그대로 그립니다.
 //! 그래서 모든 클라이언트가 같은 효과를 같은 때에 봅니다.
 
 use bevy::prelude::*;
 use caravan_client_core::{
-    BossView, Danger, Frame, PlayerView, ProjectileView, RangeRing, boss_view, build_preview,
+    BossView, Danger, Frame, PlayerView, RangeRing, boss_view, build_preview,
     circle_to_screen_radii, effect_progress, lane_corners, range_preview, range_rings,
 };
 use caravan_protocol::{
@@ -28,7 +29,7 @@ pub fn configure_gizmos(mut store: ResMut<GizmoConfigStore>) {
     config.line.width = config::EFFECT_LINE_WIDTH;
 }
 
-/// 공격과 사격 선과 탄환과 사격 효과, 보스의 예고, 포탑의 범위, 포탑이 놓일 타일, 내 건설이 거절된 타일을 그립니다.
+/// 공격과 사격 선과 사격 효과, 보스의 예고, 포탑의 범위, 포탑이 놓일 타일, 내 건설이 거절된 타일을 그립니다.
 pub fn draw_effects(
     frame: Res<CurrentFrame>,
     flow: Res<ClientFlow>,
@@ -53,9 +54,6 @@ pub fn draw_effects(
         if let (Some(progress), Some(end)) = (trace_progress, attack.trace_end) {
             draw_trace(&mut gizmos, player, end.to_tiles(), progress);
         }
-    }
-    for projectile in &frame.projectiles {
-        draw_projectile(&mut gizmos, projectile);
     }
     draw_tower_shots(&mut gizmos, frame);
     if let Some(boss) = boss_view(frame) {
@@ -278,30 +276,11 @@ fn trace_side(from: Vec2, to: Vec2) -> Vec2 {
 
 /// 사격 선의 화면 좌표(시작, 끝)입니다. 둘 다 가슴 높이입니다. 선의 시작은 서버가 보내지 않고 쏜 플레이어의 위치에서 긋습니다.
 fn trace_line(player: &PlayerView, end: Ground) -> (Vec2, Vec2) {
-    let lift = Vec2::new(0.0, config::PLAYER_BODY.y * 0.4);
+    let lift = Vec2::new(0.0, config::CHEST_LEVEL_PX);
     (
         convert::screen_pos(player.pos) + lift,
         convert::screen_pos(end) + lift,
     )
-}
-
-/// 탄환의 선입니다. 머리는 탄환의 위치이고 꼬리는 날아온 쪽으로 `BULLET_TAIL_TILES`만큼 늘어납니다. 둘 다 가슴 높이입니다.
-/// 반환하는 값은 화면 좌표의 (꼬리, 머리)입니다.
-fn tracer(projectile: &ProjectileView) -> (Vec2, Vec2) {
-    let lift = Vec2::new(0.0, config::PLAYER_BODY.y * 0.4);
-    let tail_on_ground = Ground::new(
-        projectile.pos.x - projectile.facing.x * config::BULLET_TAIL_TILES,
-        projectile.pos.y - projectile.facing.y * config::BULLET_TAIL_TILES,
-    );
-    (
-        convert::screen_pos(tail_on_ground) + lift,
-        convert::screen_pos(projectile.pos) + lift,
-    )
-}
-
-fn draw_projectile(gizmos: &mut Gizmos, projectile: &ProjectileView) {
-    let (tail, head) = tracer(projectile);
-    gizmos.line_2d(tail, head, config::BULLET);
 }
 
 /// 서 있는 포탑이 마지막으로 쏜 몬스터까지 선을 긋습니다. 그 몬스터가 이미 사라졌으면 그리지 않습니다.
@@ -335,14 +314,6 @@ fn draw_tower_shots(gizmos: &mut Gizmos, frame: &Frame) {
 mod tests {
     use super::*;
 
-    fn arrow(x: f32, y: f32, facing_x: f32, facing_y: f32) -> ProjectileView {
-        ProjectileView {
-            id: 1,
-            pos: Ground::new(x, y),
-            facing: Ground::new(facing_x, facing_y),
-        }
-    }
-
     fn rifleman_at(x: f32, y: f32) -> PlayerView {
         PlayerView {
             id: 1,
@@ -362,34 +333,7 @@ mod tests {
 
     /// 화면 좌표에서 가슴 높이를 빼고 지면 위치로 되돌립니다.
     fn on_ground(screen: Vec2) -> Ground {
-        convert::ground_pos(screen - Vec2::new(0.0, config::PLAYER_BODY.y * 0.4))
-    }
-
-    #[test]
-    fn the_head_of_the_line_is_at_the_projectile_and_the_tail_is_behind_it_along_its_direction() {
-        let (tail, head) = tracer(&arrow(10.0, 8.0, 0.0, 1.0));
-
-        let head_on_ground = on_ground(head);
-        let tail_on_ground = on_ground(tail);
-        assert!((head_on_ground.x - 10.0).abs() < 1e-3 && (head_on_ground.y - 8.0).abs() < 1e-3);
-        assert!((tail_on_ground.x - 10.0).abs() < 1e-3, "{tail_on_ground:?}");
-        assert!(
-            (tail_on_ground.y - (8.0 - config::BULLET_TAIL_TILES)).abs() < 1e-3,
-            "{tail_on_ground:?}"
-        );
-    }
-
-    #[test]
-    fn a_diagonal_projectile_has_a_tail_of_the_same_length_on_the_ground() {
-        let diagonal = std::f32::consts::FRAC_1_SQRT_2;
-        let (tail, head) = tracer(&arrow(10.0, 8.0, diagonal, diagonal));
-
-        let length = (on_ground(head) - on_ground(tail)).length();
-
-        assert!(
-            (length - config::BULLET_TAIL_TILES).abs() < 1e-3,
-            "{length}"
-        );
+        convert::ground_pos(screen - Vec2::new(0.0, config::CHEST_LEVEL_PX))
     }
 
     #[test]

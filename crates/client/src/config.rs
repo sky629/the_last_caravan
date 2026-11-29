@@ -95,8 +95,10 @@ pub const SHOT_TICKS: f64 = 3.0;
 /// 소총의 사격 선이 보이는 시간입니다. 쿨다운(1.5초)이 길어서 선이 사라진 뒤에 다음 사격이 오므로, 부채꼴보다 오래 남겨서 쏜 자리를 알아볼 수 있게 합니다.
 pub const TRACE_TICKS: f64 = 6.0;
 pub const SWING_ARC_STEPS: usize = 10;
-/// 탄환의 선에서 꼬리의 길이(타일)입니다. 머리는 탄환의 위치이고, 꼬리는 날아온 쪽으로 이만큼 늘어납니다.
-pub const BULLET_TAIL_TILES: f32 = 0.6;
+/// 플레이어의 발에서 가슴까지의 높이(픽셀)입니다. 소총의 사격 선과 탄환이 이 높이에 있습니다.
+pub const CHEST_LEVEL_PX: f32 = PLAYER_BODY.y * 0.4;
+/// 탄환을 같은 자리의 개체의 부품(몸통, 막대)보다 앞에 그리려고 더하는 z입니다. 한 칸의 1/128만큼 달라도 개체 사이의 순서는 바뀌지 않습니다.
+pub const BULLET_Z_LIFT: f32 = 5.0 * PART_Z_STEP;
 
 pub const BACKGROUND: Color = Color::srgb(0.07, 0.06, 0.06);
 pub const GROUND_A: Color = Color::srgb(0.20, 0.27, 0.18);
@@ -165,8 +167,6 @@ pub const SWING: Color = Color::srgb(1.00, 1.00, 0.80);
 pub const WAGON_MARKER: Color = Color::srgb(1.00, 0.72, 0.38);
 pub const BOSS_MARKER: Color = Color::srgb(1.00, 0.35, 0.35);
 pub const SHOT: Color = Color::srgb(1.00, 0.90, 0.30);
-/// 활과 석궁의 탄환입니다.
-pub const BULLET: Color = Color::srgb(1.00, 0.97, 0.75);
 /// 소총의 사격 선을 굵게 보이게 하려고 겹쳐 그리는 선 둘이 중심선에서 양옆으로(선의 방향에 수직으로) 벗어난 픽셀 수입니다.
 pub const TRACE_SPREAD_PX: f32 = 2.0;
 /// 소총의 사격 선입니다. 활의 탄환(연한 노랑)과 구분되는 밝은 흰색입니다.

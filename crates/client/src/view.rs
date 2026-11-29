@@ -13,6 +13,7 @@ use caravan_protocol::{
 use caravan_rules::Vec2 as Ground;
 
 use crate::art::Art;
+use crate::bullets::BulletRegistry;
 use crate::camera::{EdgeMarkerNode, FollowedSetting};
 use crate::camp::StrikeRegistry;
 use crate::characters::Spawned;
@@ -204,6 +205,7 @@ pub fn clear_world(
     commands.insert_resource(TowerRegistry::default());
     commands.insert_resource(SupplyRegistry::default());
     commands.insert_resource(LootRegistry::default());
+    commands.insert_resource(BulletRegistry::default());
     commands.insert_resource(StrikeRegistry::default());
     commands.insert_resource(ChosenKind::default());
 }
@@ -211,6 +213,7 @@ pub fn clear_world(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bullets;
     use crate::camera::Marked;
     use crate::camp;
     use crate::characters;
@@ -228,7 +231,7 @@ mod tests {
     };
 
     /// 모든 종류의 개체가 한 장면에 있는 야영지의 모습입니다.
-    /// 플레이어 둘, 허수아비 하나(맞은 기록이 있음), 포탑, 채집 지점, 자원 더미, 상자, 바닥의 무기가 있고, 야영지이므로 진열대도 그려집니다.
+    /// 플레이어 둘, 허수아비 하나(맞은 기록이 있음), 포탑, 채집 지점, 자원 더미, 상자, 바닥의 무기, 날아가는 탄환이 있고, 야영지이므로 진열대도 그려집니다.
     fn crowded_frame() -> Frame {
         let player = |id| PlayerView {
             id,
@@ -302,7 +305,11 @@ mod tests {
                 facing: Ground::new(1.0, 0.0),
                 hp: 60,
             }],
-            projectiles: Vec::new(),
+            projectiles: vec![caravan_client_core::ProjectileView {
+                id: 1,
+                pos: Ground::new(12.0, 12.0),
+                facing: Ground::new(1.0, 0.0),
+            }],
         }
     }
 
@@ -319,6 +326,7 @@ mod tests {
             .init_resource::<towers::TowerRegistry>()
             .init_resource::<supplies::SupplyRegistry>()
             .init_resource::<loot::LootRegistry>()
+            .init_resource::<bullets::BulletRegistry>()
             .init_resource::<camp::StrikeRegistry>()
             .add_systems(
                 Startup,
@@ -337,6 +345,7 @@ mod tests {
                     loot::sync_chests.run_if(resource_exists::<Scene>),
                     loot::sync_ground_weapons.run_if(resource_exists::<Scene>),
                     loot::sync_racks.run_if(resource_exists::<Scene>),
+                    bullets::sync_bullets.run_if(resource_exists::<Scene>),
                     camp::sync_strikes.run_if(resource_exists::<Scene>),
                     characters::sync_characters.run_if(resource_exists::<Scene>),
                 )

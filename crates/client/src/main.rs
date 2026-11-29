@@ -12,6 +12,7 @@
 #![allow(clippy::too_many_arguments, clippy::type_complexity)]
 
 mod art;
+mod bullets;
 mod camera;
 mod camp;
 mod characters;
@@ -81,6 +82,7 @@ fn main() {
         .init_resource::<towers::TowerRegistry>()
         .init_resource::<supplies::SupplyRegistry>()
         .init_resource::<loot::LootRegistry>()
+        .init_resource::<bullets::BulletRegistry>()
         .init_resource::<camp::StrikeRegistry>()
         .init_resource::<effects::ChosenKind>()
         .init_resource::<camera::FollowedSetting>()
@@ -123,6 +125,7 @@ fn main() {
                     loot::name_weapons.run_if(resource_exists::<view::Scene>),
                     camp::sync_strikes.run_if(resource_exists::<view::Scene>),
                     characters::sync_characters.run_if(resource_exists::<view::Scene>),
+                    bullets::sync_bullets.run_if(resource_exists::<view::Scene>),
                     characters::sync_name_labels.run_if(resource_exists::<view::Scene>),
                     effects::draw_effects.run_if(resource_exists::<view::Scene>),
                     hud::build_roster,
