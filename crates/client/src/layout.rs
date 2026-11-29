@@ -214,15 +214,82 @@ mod tests {
         }
     }
 
+    /// 막대에 쓰는 문구의 가장 큰 값입니다. HP와 수는 네 자리이고 플레이어 번호는 두 자리입니다.
+    const BIGGEST: u32 = 9999;
+    const BIGGEST_PLAYER: u32 = 99;
+
+    /// 폭이 `METER_WIDTH`인 막대의 문구입니다. 내 막대, 기력, 마차, 동료의 막대에 쓰는 모든 종류이고, 값은 가장 큰 쪽입니다.
+    fn phrases_of_the_narrow_meters() -> Vec<Phrase> {
+        let id = BIGGEST_PLAYER;
+        vec![
+            Phrase::You {
+                hp: BIGGEST,
+                max_hp: BIGGEST,
+            },
+            Phrase::YouDowned,
+            Phrase::YouDead,
+            Phrase::Stamina,
+            Phrase::Wagon {
+                hp: BIGGEST,
+                max_hp: BIGGEST,
+            },
+            Phrase::AllyHp {
+                id,
+                hp: BIGGEST,
+                max_hp: BIGGEST,
+            },
+            Phrase::AllyReviving { id, percent: 100 },
+            Phrase::AllyDowned { id, secs: 99 },
+            Phrase::AllyDead { id },
+        ]
+    }
+
+    /// 폭이 `ACTION_WIDTH`와 `BOSS_WIDTH`인 막대의 문구입니다. 하고 있는 일의 진행 막대와 보스의 막대에 쓰는 모든 종류이고, 값은 가장 큰 쪽입니다.
+    fn phrases_of_the_wide_meters() -> Vec<Phrase> {
+        vec![
+            Phrase::BossHp {
+                hp: BIGGEST,
+                max_hp: BIGGEST,
+            },
+            Phrase::Reviving {
+                target: BIGGEST_PLAYER,
+            },
+            Phrase::RepairingWagon {
+                hp: BIGGEST,
+                max_hp: BIGGEST,
+            },
+            Phrase::RepairingTower {
+                hp: BIGGEST,
+                max_hp: BIGGEST,
+            },
+            Phrase::Gathering {
+                amount: BIGGEST,
+                total: BIGGEST,
+            },
+            Phrase::BuildingTower,
+            Phrase::OpeningChest,
+            Phrase::BeingRevived,
+        ]
+    }
+
     #[test]
-    fn a_meter_holds_its_label_between_the_seat_stripe_and_the_other_end() {
+    fn a_meter_holds_its_widest_label_between_the_seat_stripes_in_both_languages() {
         assert!(METER_HEIGHT >= line(SMALL), "the label fits in the meter");
-        let longest_label = "REPAIRING WAGON  500 / 500".len();
-        assert!(
-            text_width(&"x".repeat(longest_label), SMALL) + 2.0 * SEAT_CHIP_WIDTH <= ACTION_WIDTH
-        );
-        let ally_label = "P3  REVIVING 100%".len();
-        assert!(text_width(&"x".repeat(ally_label), SMALL) + 2.0 * SEAT_CHIP_WIDTH <= METER_WIDTH);
+        for lang in LANGS {
+            for (phrases, meter) in [
+                (phrases_of_the_narrow_meters(), METER_WIDTH),
+                (phrases_of_the_wide_meters(), ACTION_WIDTH.min(BOSS_WIDTH)),
+            ] {
+                for phrase in phrases {
+                    let label = lang.say(&phrase);
+                    let width = text_width(&label, SMALL) + 2.0 * SEAT_CHIP_WIDTH;
+                    assert!(
+                        width <= meter,
+                        "{lang:?} {label:?} is {width} wide in a meter {meter} wide"
+                    );
+                }
+            }
+        }
     }
 
     /// 입장을 마친 방에 이름 `names`의 플레이어가 야영지에서 모두 자리에 있을 때의 HUD입니다.
