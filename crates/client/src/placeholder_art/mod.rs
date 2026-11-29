@@ -3,7 +3,7 @@
 //!
 //! - 다시 그리기: `cargo test -p caravan_client --locked --bin caravan-client redraw_the_placeholder_sheets -- --ignored`
 //! - 미리 보기: `SPRITE_PREVIEW_DIR=<폴더> cargo test -p caravan_client --locked --bin caravan-client preview_the_placeholder_sheets -- --ignored`
-//!   폴더에 그림마다 6배로 키운 PNG와, 모든 그림을 지면 위에 놓은 `scene.png`를 씁니다.
+//!   폴더에 그림마다 6배로 키운 PNG(`<그림 파일의 이름>.x6.png`)를 씁니다.
 
 mod blocks;
 mod canvas;
