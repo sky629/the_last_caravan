@@ -101,10 +101,8 @@ pub const BULLET_TAIL_TILES: f32 = 0.6;
 pub const BACKGROUND: Color = Color::srgb(0.07, 0.06, 0.06);
 pub const GROUND_A: Color = Color::srgb(0.20, 0.27, 0.18);
 pub const GROUND_B: Color = Color::srgb(0.23, 0.31, 0.21);
-pub const OBSTACLE: Color = Color::srgb(0.58, 0.58, 0.62);
-pub const WAGON: Color = Color::srgb(0.68, 0.44, 0.22);
-/// 포탑의 색입니다. 종류마다 다르고, 짓는 중인 포탑도 종류의 색을 씁니다. 감속 포탑과 기절 포탑은 그 포탑이 몬스터에게 거는 효과의 색(`EFFECT_SLOW`, `EFFECT_STUN`)과 같은 계열입니다.
-/// 같은 상자 모양으로 그리는 장애물, 마차, 채집 지점, 무기 상자와도 색으로 구분됩니다(테스트가 확인합니다).
+/// 포탑의 색입니다. 종류마다 다르고, 범위의 원과 임시 그림(`placeholder_art`)의 포탑이 이 색을 씁니다. 감속 포탑과 기절 포탑은 그 포탑이 몬스터에게 거는 효과의 색(`EFFECT_SLOW`, `EFFECT_STUN`)과 같은 계열입니다.
+/// 임시 그림에서 같은 상자 모양인 장애물, 마차, 채집 지점, 무기 상자와도 색으로 구분됩니다(테스트가 확인합니다).
 pub const WATCHTOWER: Color = Color::srgb(0.38, 0.58, 0.90);
 pub const SLOW_TOWER: Color = Color::srgb(0.50, 0.88, 1.00);
 pub const STUN_TOWER: Color = Color::srgb(0.92, 0.93, 0.98);

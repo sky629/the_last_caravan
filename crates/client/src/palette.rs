@@ -5,10 +5,8 @@
 //! 앞뒤는 깊이 버퍼(개체의 z)로 가립니다. 그래서 개체의 수가 늘어도 그리기 호출은 모양과 색의 가짓수만큼입니다.
 //! 캐릭터는 그림(스프라이트)이어서 이 곳의 모양과 재질을 쓰지 않고, 그림에 입히는 색만 `tint_color`가 정합니다.
 
-use bevy::asset::RenderAssetUsages;
-use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
-use caravan_client_core::{ShownEffect, TILE_HEIGHT_PX, TILE_WIDTH_PX, Tint};
+use caravan_client_core::{ShownEffect, Tint};
 use caravan_protocol::WireStructureKind;
 
 use crate::config;
@@ -19,13 +17,9 @@ pub struct Palette {
     pub square: Handle<Mesh>,
     /// 너비와 높이가 1이고 끝이 아래를 향한 삼각형입니다. 가운데가 원점입니다.
     pub triangle: Handle<Mesh>,
-    pub obstacle_block: Handle<Mesh>,
-    pub wagon_block: Handle<Mesh>,
 
     /// 지면 메시의 꼭짓점 색이 그대로 보이게 하는 흰색 재질입니다.
     pub ground: Handle<ColorMaterial>,
-    pub obstacle: Handle<ColorMaterial>,
-    pub wagon: Handle<ColorMaterial>,
     pub shadow: Handle<ColorMaterial>,
     /// 내 캐릭터 머리 위의 표시입니다.
     pub me_mark: Handle<ColorMaterial>,
@@ -72,8 +66,6 @@ pub fn setup_palette(
     let mut paint = |color: Color| materials.add(color);
     let palette = Palette {
         ground: paint(Color::WHITE),
-        obstacle: paint(config::OBSTACLE),
-        wagon: paint(config::WAGON),
         shadow: paint(config::SHADOW),
         me_mark: paint(config::ME_MARK),
         bar_back: paint(config::BAR_BACK),
@@ -89,47 +81,6 @@ pub fn setup_palette(
             Vec2::new(0.0, -0.5),
             Vec2::new(0.5, 0.5),
         )),
-        obstacle_block: meshes.add(block_mesh(config::OBSTACLE_HEIGHT)),
-        wagon_block: meshes.add(block_mesh(config::WAGON_HEIGHT)),
     };
     commands.insert_resource(palette);
-}
-
-/// 타일 하나 위에 서 있는 높이 `height`의 상자입니다. 원점은 바닥 마름모의 중심입니다.
-///
-/// 보이는 세 면(윗면, 왼쪽 앞면, 오른쪽 앞면)을 한 메시에 담고, 면마다 꼭짓점 색의 밝기를 달리해서 입체로 보이게 합니다.
-/// 재질의 색이 꼭짓점 색에 곱해지므로, 같은 메시로 장애물, 마차, 포탑, 공사터, 채집 지점, 무기 상자, 무기 진열대의 색을 모두 냅니다.
-fn block_mesh(height: f32) -> Mesh {
-    let half_w = TILE_WIDTH_PX / 2.0;
-    let half_h = TILE_HEIGHT_PX / 2.0;
-    let left = Vec2::new(-half_w, 0.0);
-    let bottom = Vec2::new(0.0, -half_h);
-    let right = Vec2::new(half_w, 0.0);
-    let top = Vec2::new(0.0, half_h);
-    let lift = Vec2::new(0.0, height);
-    // 꼭짓점은 반시계 방향이고, 두 번째 값은 면의 밝기입니다.
-    let faces = [
-        ([left + lift, bottom + lift, right + lift, top + lift], 1.0),
-        ([left, bottom, bottom + lift, left + lift], 0.78),
-        ([bottom, right, right + lift, bottom + lift], 0.58),
-    ];
-
-    let mut positions: Vec<[f32; 3]> = Vec::new();
-    let mut colors: Vec<[f32; 4]> = Vec::new();
-    let mut indices: Vec<u32> = Vec::new();
-    for (corners, brightness) in faces {
-        let first = positions.len() as u32;
-        for corner in corners {
-            positions.push([corner.x, corner.y, 0.0]);
-            colors.push([brightness, brightness, brightness, 1.0]);
-        }
-        indices.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
-    }
-    Mesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::default(),
-    )
-    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
-    .with_inserted_indices(Indices::U32(indices))
 }

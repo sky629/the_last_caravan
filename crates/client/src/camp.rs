@@ -99,10 +99,14 @@ mod tests {
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<Mesh>()
             .init_asset::<ColorMaterial>()
+            .init_asset::<Image>()
             .insert_resource(joined_flow())
             .init_resource::<CurrentFrame>()
             .init_resource::<StrikeRegistry>()
-            .add_systems(Startup, crate::palette::setup_palette)
+            .add_systems(
+                Startup,
+                (crate::palette::setup_palette, crate::art::setup_art),
+            )
             .add_systems(
                 Update,
                 (

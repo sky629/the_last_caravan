@@ -1,4 +1,4 @@
-//! 고정된 세계(지면, 장애물, 마차)를 한 번 만듭니다. 포탑은 건설과 파괴로 바뀌므로 `towers`가, 채집 지점과 떨어진 자원은 `supplies`가 프레임마다 맞추고, 카메라는 `camera`가 맡습니다.
+//! 고정된 세계(지면, 장애물, 마차)를 한 번 만듭니다. 장애물과 마차는 그림 파일의 그림이고 지면은 메시입니다. 포탑은 건설과 파괴로 바뀌므로 `towers`가, 채집 지점과 떨어진 자원은 `supplies`가 프레임마다 맞추고, 카메라는 `camera`가 맡습니다.
 //!
 //! 세계의 모양은 입장할 때 받은 `Welcome`에서 오므로, 서버가 다른 맵으로 실행되어도 클라이언트를 고치지 않습니다.
 //! `Session`이 입장할 때 맵의 크기와 장애물의 수에 상한을 확인했으므로, 여기서는 받은 값만큼 개체를 만들어도 됩니다.
@@ -12,6 +12,7 @@ use caravan_protocol::{
 };
 use caravan_rules::Vec2 as Ground;
 
+use crate::art::Art;
 use crate::camera::{EdgeMarkerNode, FollowedSetting};
 use crate::camp::StrikeRegistry;
 use crate::characters::Spawned;
@@ -22,6 +23,7 @@ use crate::loot::LootRegistry;
 use crate::net::{ClientFlow, CurrentFrame};
 use crate::palette::Palette;
 use crate::registry::RoomEntity;
+use crate::sheets::Sheet;
 use crate::supplies::SupplyRegistry;
 use crate::towers::TowerRegistry;
 
@@ -79,16 +81,13 @@ fn footprint(meshes: &mut Assets<Mesh>, radius: f32) -> Footprint {
     }
 }
 
-fn spawn_block(
-    commands: &mut Commands,
-    mesh: &Handle<Mesh>,
-    material: &Handle<ColorMaterial>,
-    center: Ground,
-) -> Entity {
+/// 타일 하나 위에 서 있는 상자의 그림 하나를 `center`(타일의 가운데)에 놓습니다.
+fn spawn_block(commands: &mut Commands, art: &Art, sheet: Sheet, center: Ground) -> Entity {
+    let (sprite, anchor) = art.sprite(sheet, 0, 0, false, Color::WHITE);
     commands
         .spawn((
-            Mesh2d(mesh.clone()),
-            MeshMaterial2d(material.clone()),
+            sprite,
+            anchor,
             Transform::from_translation(convert::placement(center)),
             RoomEntity,
         ))
@@ -133,12 +132,13 @@ fn ground_mesh(cols: u32, rows: u32) -> Mesh {
 
 /// 입장한 직후 한 번만 세계를 만듭니다.
 ///
-/// 지면은 타일마다 색을 달리 칠한 메시 하나입니다. 큰 상자(긴 벽, 마차)는 타일마다 상자 하나로 나눕니다. 상자마다 자기 중심으로 그리는 순서를 정해야,
+/// 지면은 타일마다 색을 달리 칠한 메시 하나입니다. 큰 상자(긴 벽, 마차)는 타일마다 그림 하나로 나눕니다. 그림마다 자기 중심으로 그리는 순서를 정해야,
 /// 캐릭터가 긴 벽의 한쪽 끝 옆에 서도 벽의 앞과 뒤가 맞게 가려집니다.
 pub fn spawn_world(
     mut commands: Commands,
     flow: Res<ClientFlow>,
     palette: Res<Palette>,
+    art: Res<Art>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
     let Some(joined) = flow.joined() else {
@@ -156,16 +156,11 @@ pub fn spawn_world(
     ));
     for obstacle in &world.obstacles {
         for center in core::tile_centers(obstacle.to_rect()) {
-            spawn_block(
-                &mut commands,
-                &palette.obstacle_block,
-                &palette.obstacle,
-                center,
-            );
+            spawn_block(&mut commands, &art, Sheet::Obstacle, center);
         }
     }
     for center in core::tile_centers(world.wagon.to_rect()) {
-        spawn_block(&mut commands, &palette.wagon_block, &palette.wagon, center);
+        spawn_block(&mut commands, &art, Sheet::Wagon, center);
     }
     let monsters = world
         .monster_kinds
@@ -421,6 +416,66 @@ mod tests {
         show(&mut app, Some(crowded_frame()));
 
         assert_eq!(drawn(&mut app), first_room, "the same scene, not doubled");
+    }
+
+    /// 방의 세계가 만든 그림 가운데 `sheet`의 그림의 위치(z까지)입니다.
+    fn pictures_of(app: &mut App, sheet: Sheet) -> Vec<Vec3> {
+        let world = app.world_mut();
+        let mut query = world.query_filtered::<(&Sprite, &Transform), With<RoomEntity>>();
+        let mut spots = Vec::new();
+        for (sprite, transform) in query.iter(world) {
+            let shown = world.resource::<Art>().locate(sprite).unwrap();
+            if shown.sheet == sheet {
+                spots.push(transform.translation);
+            }
+        }
+        spots
+    }
+
+    #[test]
+    fn every_tile_of_the_obstacles_and_the_wagon_is_one_picture_standing_on_the_centre_of_the_tile()
+    {
+        let mut app = app();
+        show(&mut app, Some(crowded_frame()));
+        let world = joined_flow().joined().unwrap().welcome.world.clone();
+
+        let mut expected: Vec<Vec3> = world
+            .obstacles
+            .iter()
+            .flat_map(|obstacle| core::tile_centers(obstacle.to_rect()))
+            .map(convert::placement)
+            .collect();
+        let mut found = pictures_of(&mut app, Sheet::Obstacle);
+        let order = |a: &Vec3, b: &Vec3| a.to_array().partial_cmp(&b.to_array()).unwrap();
+        expected.sort_by(order);
+        found.sort_by(order);
+        assert!(!expected.is_empty());
+        assert_eq!(found, expected);
+
+        let mut wagon: Vec<Vec3> = core::tile_centers(world.wagon.to_rect())
+            .into_iter()
+            .map(convert::placement)
+            .collect();
+        let mut found = pictures_of(&mut app, Sheet::Wagon);
+        wagon.sort_by(order);
+        found.sort_by(order);
+        assert!(!wagon.is_empty());
+        assert_eq!(found, wagon);
+    }
+
+    #[test]
+    fn of_two_tiles_of_a_wall_the_one_lower_on_the_screen_is_drawn_in_front() {
+        let mut app = app();
+        show(&mut app, Some(crowded_frame()));
+        let mut wall = pictures_of(&mut app, Sheet::Obstacle);
+        wall.sort_by(|a, b| b.y.total_cmp(&a.y).then(a.x.total_cmp(&b.x)));
+        let lower = wall.iter().filter(|spot| spot.y < wall[0].y);
+        let front = lower.clone().next().expect("the walls span two heights");
+        assert!(
+            front.z > wall[0].z,
+            "{front} is lower on the screen than {} and so in front",
+            wall[0]
+        );
     }
 
     #[test]
