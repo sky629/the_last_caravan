@@ -33,10 +33,16 @@ impl Stamina {
         self.0 = self.0.saturating_add(sprint_ticks(t)).min(full_points(t));
     }
 
-    /// 가득 찬 값에 대한 백분율입니다. 가득 차면 100이고 비면 0입니다.
+    /// 가득 찬 값에 대한 백분율입니다. 가득 차면 100이고, 달리는 Tick 하나의 비용을 낼 수 없으면 0입니다.
+    /// 비용에 모자란 점수는 백분율이 1이어도 0으로 보이게 하고, 비용을 낼 수 있는 점수는 백분율이 0이어도 1로 보이게 하므로,
+    /// 이 값이 0보다 큰 것과 다음 Tick에 달릴 수 있는 것은 같은 뜻입니다. 클라이언트가 이 값 하나로 달리기 칸을 밝히기 때문입니다.
+    /// 전송하는 값만 이렇게 보이고, 게이지의 점수는 바뀌지 않습니다.
     pub fn percent(self, t: &Tuning) -> u8 {
+        if !self.can_spend(t) {
+            return 0;
+        }
         let percent = u64::from(self.0) * 100 / u64::from(full_points(t));
-        percent.min(100) as u8
+        percent.clamp(1, 100) as u8
     }
 }
 
