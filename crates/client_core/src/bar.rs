@@ -15,7 +15,7 @@
 //! | 달리기 | 위와 같고 달리기 게이지가 남았습니다 | 게이지가 없으면 달리지 못합니다 |
 //! | 교체 | 위와 같고 다른 칸에도 무기가 있습니다 | 한 칸만 차 있으면 바뀌지 않습니다 |
 //! | 상호작용 | 야영지나 원정이고, F가 지금 하고 있거나 시작할 일이 있습니다 | `Sim::prompt`와 하고 있는 일 |
-//! | 건설 | 원정이고, 살아 있고 건설하는 중이거나 하고 있는 일이 없고, 보관함이 비용 이상이고 포탑이 상한보다 적습니다 | 야영지 거절, 자원 모자람, 상한 |
+//! | 건설 | 원정이고, 살아 있고 건설하는 중이거나, 하고 있는 일이 없고 보관함이 비용 이상이고 포탑이 상한보다 적습니다 | 비용은 건설을 시작할 때 내고, 이어지는 건설은 비용과 상한을 보지 않습니다 |
 //! | 버리기 | 원정이고, 살아 있고 하고 있는 일이 없고 다른 칸에도 무기가 있습니다 | `loot::drops_this_tick` |
 //! | 준비 | 야영지입니다 | 준비 키는 야영지에서 켜고 끕니다 |
 //! | 야영지로 | 결과 화면이고 내가 아직 확인하지 않았습니다 | 확인은 한 번 켜면 끌 수 없습니다 |
@@ -154,10 +154,12 @@ impl ControlBar {
                 let building = matches!(interaction, Some(WireInteraction::Building { .. }));
                 let affordable = cost.is_some_and(|cost| frame.stash >= cost);
                 let room_left = frame.towers.len() < world.tower_limit as usize;
+                // 비용과 상한은 새 건설을 시작할 때만 서버가 봅니다. 짓는 중인 포탑은 이미 비용을 냈고 포탑의 수에 들어 있으므로, 짓는 동안에는 보지 않습니다.
+                let can_start = interaction.is_none() && affordable && room_left;
                 cell(
                     Control::Build,
                     say(Phrase::BuildLabel { kind, cost }),
-                    alive && (interaction.is_none() || building) && affordable && room_left,
+                    alive && (building || can_start),
                 )
             }
             Stage::Camp | Stage::Debrief => named(Control::Build, false),
@@ -499,31 +501,46 @@ mod tests {
     }
 
     #[test]
-    fn while_building_only_b_is_lit_and_while_knocked_nothing_is() {
-        let frame = frame(night(), 100);
+    fn while_building_only_b_is_lit_even_though_the_cost_is_paid_and_this_tower_fills_the_limit() {
+        // 서버는 건설을 시작할 때 비용을 내고 짓는 중인 포탑을 목록에 넣으므로, 짓는 동안의 보관함은 비용보다 적고 포탑의 수는 상한에 닿아 있습니다.
+        let cost = cost_of(WireStructureKind::Watchtower);
+        let mut limited = world();
+        limited.tower_limit = 1;
+        let mut paid = frame(night(), cost - 1);
+        paid.towers.push(WireTower {
+            id: 1,
+            tile: WireTile { x: 3, y: 3 },
+            kind: WireStructureKind::Watchtower,
+            state: WireTowerState::Building { progress: 0.1 },
+        });
         let building = player(
             alive(100, Some(WireInteraction::Building { tower: 1 })),
             two_weapons(),
             None,
         );
-        let bar_building = bar_of(&building, &frame, KO);
-        assert_eq!(cell(&bar_building, "B").state, CellState::Active);
-        for key in ["WASD", "좌클릭", "Shift", "Q", "F", "G"] {
-            assert_eq!(cell(&bar_building, key).state, CellState::Inactive, "{key}");
-        }
 
+        let bar = ControlBar::of(&building, &paid, &limited, KO);
+
+        assert_eq!(cell(&bar, "B").state, CellState::Active);
+        for key in ["WASD", "좌클릭", "Shift", "Q", "F", "G"] {
+            assert_eq!(cell(&bar, key).state, CellState::Inactive, "{key}");
+        }
+    }
+
+    #[test]
+    fn while_knocked_nothing_is_lit() {
         let knocked = player(
             alive(100, Some(WireInteraction::Knocked)),
             two_weapons(),
             None,
         );
-        let bar_knocked = bar_of(&knocked, &frame, KO);
+        let bar = bar_of(&knocked, &frame(night(), 100), KO);
         assert!(
-            bar_knocked.cells[2..]
+            bar.cells[2..]
                 .iter()
                 .all(|cell| cell.state == CellState::Inactive),
             "{:?}",
-            shown(&bar_knocked)
+            shown(&bar)
         );
     }
 
