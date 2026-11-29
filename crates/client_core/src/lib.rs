@@ -20,6 +20,7 @@
 //! - `interp`: 스냅샷을 보관하고 100ms 이전의 방 모습을 보간해서 `Frame`으로 만듭니다.
 //! - `preview`: 건설 키를 누르면 포탑이 놓일 타일을 서버와 같은 함수로 구하고, 범위를 미리 보여 줄 때와 자리를 정합니다.
 //! - `seat`: 플레이어 번호에서 정하는 자리입니다. 자리마다 색이 하나이고, 같은 플레이어는 모든 화면에서 같은 색입니다.
+//! - `sprite`: 그림으로 그리는 개체가 걷는 동안의 칸, 바라보는 방향, 자세, 입힐 색을 상태에서 정합니다.
 //! - `ranges`: 화면에 그릴 포탑의 범위를 정합니다. 범위형 포탑의 원과 건설 미리 보기의 원입니다.
 
 mod bar;
@@ -42,6 +43,7 @@ mod preview;
 mod ranges;
 mod seat;
 mod session;
+mod sprite;
 mod start;
 mod text;
 
@@ -70,6 +72,10 @@ pub use preview::{build_preview, range_preview};
 pub use ranges::{RangeRing, range_rings};
 pub use seat::{SEAT_COUNT, Seat};
 pub use session::{Joined, Problem, Session, WelcomeFault};
+pub use sprite::{
+    FACING_DEAD_ZONE, Gait, Posture, Tint, WALK_CELL_SECS, WALK_HOLD_SECS, faces_left,
+    monster_tint, player_figure, shaded, walk_cell,
+};
 pub use start::{Field, Focus, FormKey, JoinRequest, StartForm, TextField};
 pub use text::{
     Control, Lang, NamedControl, Phrase, RecordColumn, display_width, pad_end, pad_start,
