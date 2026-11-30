@@ -647,24 +647,24 @@ fn the_limit_on_the_steps_is_measured_the_way_the_movement_measures_a_tick() {
 fn the_steps_of_a_slide_are_one_more_than_the_radii_and_never_more_than_the_cap() {
     // 상한 안에서는 반지름으로 나눈 거리의 정수 부분보다 하나 많습니다.
     let mut radii = 0.0_f32;
-    while radii < 64.0 {
+    while radii < 65.0 {
         assert_eq!(slide_steps(radii), radii as u32 + 1, "{radii} radii");
         radii = f32::from_bits(radii.to_bits() + 4099).max(radii + 1e-3);
     }
-    let below_the_cap = 64.0_f32.next_down();
-    assert_eq!(slide_steps(below_the_cap), 64);
+    let below_the_cap = 65.0_f32.next_down();
+    assert_eq!(slide_steps(below_the_cap), 65);
 
     // 상한 이상은 길이가 얼마이든 같은 걸음의 수입니다. 정수로 셀 수 없는 값도 넘치지 않습니다.
     for radii in [
-        64.0,
-        64.0_f32.next_up(),
         65.0,
+        65.0_f32.next_up(),
+        66.0,
         4e6,
         1e12,
         f32::MAX,
         f32::INFINITY,
     ] {
-        assert_eq!(slide_steps(radii), 64, "{radii} radii");
+        assert_eq!(slide_steps(radii), 65, "{radii} radii");
     }
 }
 
@@ -687,6 +687,12 @@ fn a_slide_of_any_length_ends_at_a_point_inside_the_map() {
         assert!(end.is_finite(), "{delta:?} ends at {end:?}");
         assert!(s.sim.tiles().bounds().contains(end), "{delta:?}: {end:?}");
     }
+
+    // 동쪽으로 긴 이동은 제자리에 남지 않고 맵의 동쪽 끝에 닿아서 멈춥니다.
+    let end = slide(from, Vec2::new(4e6, 0.0), s.sim.tiles(), &t);
+    let east = s.sim.tiles().bounds().max.x - s.sim.tuning().player.radius;
+    assert!((end.x - east).abs() < 1e-3, "{end:?} stops at x = {east}");
+    assert!((end.y - from.y).abs() < 1e-3, "{end:?}");
 }
 
 #[test]
@@ -736,4 +742,60 @@ fn a_knocked_step_of_any_size_still_ends_the_tick() {
             "{step:?}: {work:?}"
         );
     }
+}
+
+/// 검사를 통과하는 가장 빠른 수치에서는 어느 방향으로 움직여도 걸음의 수가 잘리지 않습니다.
+/// 방향을 곱한 한 Tick의 거리는 반올림 때문에 검사의 한도를 아주 조금 넘을 수 있고, 그때에도 반지름보다 짧은 걸음으로 나눈 결과와 비트까지 같아야 합니다.
+#[test]
+fn the_fastest_accepted_crawl_is_split_into_steps_shorter_than_the_radius_in_every_direction() {
+    let s = Scenario::open_field();
+    let base = default_parts();
+    let mut crawl_speed = 64.0 * base.radius * base.tick_hz as f32;
+    let parts = loop {
+        let parts = MotionParts {
+            crawl_speed,
+            ..base
+        };
+        if MotionTuning::new(parts).is_ok() {
+            break parts;
+        }
+        crawl_speed = crawl_speed.next_down();
+    };
+    let t = MotionTuning::new(parts).expect("accepted");
+    let tiles = s.sim.tiles();
+    let from = Vec2::new(10.0, 10.0);
+    let mut over_the_limit = 0;
+    for i in 0..4000 {
+        let angle = i as f32 * (std::f32::consts::TAU / 4000.0);
+        let input = PlayerInput {
+            move_dir: MoveDir::new(angle.cos(), angle.sin()),
+            ..PlayerInput::default()
+        };
+        let mut motion = Motion {
+            pos: from,
+            facing: AimDir::default().get().unwrap_or(Vec2::new(1.0, 0.0)),
+            condition: Condition::Downed,
+        };
+        advance(&mut motion, &input, tiles, &t);
+
+        let delta = input.move_dir.get() * (parts.crawl_speed * (1.0 / parts.tick_hz as f32));
+        let steps = (delta.length() / parts.radius) as u32 + 1;
+        if steps > 64 {
+            over_the_limit += 1;
+        }
+        let step = delta * (1.0 / steps as f32);
+        let mut expected = from;
+        let mut scratch = Vec::new();
+        for _ in 0..steps {
+            expected =
+                crate::collision::move_circle(expected, parts.radius, step, tiles, &mut scratch);
+        }
+        assert_eq!(
+            format!("{:?}", motion.pos),
+            format!("{expected:?}"),
+            "direction {:?}",
+            input.move_dir.get()
+        );
+    }
+    assert!(over_the_limit > 0, "no direction went over the limit");
 }

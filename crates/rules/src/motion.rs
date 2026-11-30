@@ -38,8 +38,8 @@ pub struct MotionParts {
 }
 
 /// 이동 계산이 읽는 수치 전부입니다. `new`가 이동의 전제를 검사하므로, 이 타입의 값으로 걷고 기는 한 Tick의 이동은 걸음의 수에 끝이 있고 벽을 건너뛰지 않습니다.
-/// 밀려나는 걸음(`Work::Knocked::step`)은 수치가 아니라 `Motion`이 가지므로 이 검사 밖에 있습니다. `slide`가 걸음의 수를 `MAX_PLAYER_STEPS_PER_TICK`로 자르므로 어떤 `Motion`이든 이동 계산은 끝나지만,
-/// 한 Tick에 반지름의 그 배수 이상을 밀려나는 걸음은 반지름보다 긴 걸음으로 나뉘어 벽을 건너뛸 수 있습니다. 서버는 밀려나는 걸음도 `Tuning::validate`로 검사합니다.
+/// 밀려나는 걸음(`Work::Knocked::step`)은 수치가 아니라 `Motion`이 가지므로 이 검사 밖에 있습니다. `slide`가 걸음의 수를 `MAX_PLAYER_STEPS_PER_TICK`보다 하나 많은 수로 자르므로 어떤 `Motion`이든 이동 계산은 끝나지만,
+/// 한 Tick에 반지름의 그 배수보다 한 배 넘게 더 밀려나는 걸음은 반지름보다 긴 걸음으로 나뉘어 벽을 건너뛸 수 있습니다. 서버는 밀려나는 걸음도 `Tuning::validate`로 검사합니다.
 /// 서버는 `Tuning::motion`으로 만듭니다.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MotionTuning {
@@ -49,7 +49,7 @@ pub struct MotionTuning {
 impl MotionTuning {
     /// 수치가 이동의 전제를 지키는지 검사하고, 어긋난 첫 항목을 설명하는 문장을 돌려줍니다.
     /// 가장 중요한 전제는 「걸음의 수에 끝이 있다」입니다. 플레이어는 한 Tick의 이동이 반지름 이상이면 반지름보다 짧은 같은 길이의 걸음으로 나누어 옮기므로,
-    /// 가장 빠른 한 Tick의 거리(달리면서 이동 속도 버프를 받은 경우)는 반지름의 `MAX_PLAYER_STEPS_PER_TICK`배보다 짧아야 하고, 그러면 `slide`가 걸음의 수를 자르지 않습니다.
+    /// 가장 빠른 한 Tick의 거리(달리면서 이동 속도 버프를 받은 경우)는 반지름의 `MAX_PLAYER_STEPS_PER_TICK`배보다 짧아야 합니다. 방향을 곱한 거리는 반올림 때문에 이 한도를 아주 조금 넘을 수 있으므로 `slide`는 한도보다 하나 많은 걸음까지 나누고, 그래서 검사를 통과한 수치에서는 걸음의 수를 자르지 않습니다.
     /// 음수 속도는 목표의 반대쪽으로 걷게 하고, NaN은 아래의 모든 비교를 거짓으로 만들어 검사를 통과하므로 먼저 거절합니다.
     pub fn new(parts: MotionParts) -> Result<MotionTuning, String> {
         let MotionParts {
@@ -263,12 +263,13 @@ fn slide_with(
     pos
 }
 
-/// 길이가 반지름의 `radii`배인 이동을 나누는 걸음의 수입니다. 걸음이 반지름보다 짧아지도록 `radii`의 정수 부분보다 하나 많게 나누되 `MAX_PLAYER_STEPS_PER_TICK`를 넘지 않습니다.
+/// 길이가 반지름의 `radii`배인 이동을 나누는 걸음의 수입니다. 걸음이 반지름보다 짧아지도록 `radii`의 정수 부분보다 하나 많게 나누되 `MAX_PLAYER_STEPS_PER_TICK`보다 하나 많은 수를 넘지 않습니다.
+/// 수치의 검사는 방향을 곱하기 전의 거리가 그 한도보다 짧은지 보고, 방향을 곱한 거리는 반올림 때문에 한도를 아주 조금 넘을 수 있으므로, 상한을 하나 크게 두어야 검사를 통과한 이동을 자르지 않습니다.
 /// `radii`가 `u32`로 셀 수 없이 크거나 무한대여도 넘치지 않습니다.
 pub(crate) fn slide_steps(radii: f32) -> u32 {
-    if radii < MAX_PLAYER_STEPS_PER_TICK {
+    if radii < MAX_PLAYER_STEPS_PER_TICK + 1.0 {
         radii as u32 + 1
     } else {
-        MAX_PLAYER_STEPS_PER_TICK as u32
+        MAX_PLAYER_STEPS_PER_TICK as u32 + 1
     }
 }

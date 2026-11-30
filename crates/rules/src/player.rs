@@ -354,7 +354,7 @@ impl Player {
         }
     }
 
-    /// 이동을 정하는 상태입니다. `Player`와 `Life::Alive`의 필드를 하나씩 모두 받아서 나누므로,
+    /// 이동을 정하는 상태입니다. `Player`, `Life`, `Interaction`의 필드를 하나씩 모두 받아서 나누므로,
     /// 필드를 더하면 이 함수가 컴파일되지 않고 그 필드가 이동에 쓰이는지 정하게 됩니다.
     pub fn motion(&self) -> Motion {
         let Player {
@@ -432,68 +432,82 @@ impl Player {
         } = moved;
         self.pos = *pos;
         self.facing = *facing;
-        if let (
-            Life::Alive {
-                hp: _,
-                cooldown_ticks: _,
-                interaction,
-                build_refusal: _,
-                carried: _,
-                stamina,
-                buffs: _,
-            },
-            Condition::Alive {
-                stamina: moved_stamina,
-                work,
-                swift: _,
-            },
-        ) = (&mut self.life, condition)
-        {
-            *stamina = *moved_stamina;
-            match (interaction, work) {
-                (
-                    Some(Interaction::Knocked {
-                        step: _,
-                        ticks_left,
-                    }),
-                    Work::Knocked {
-                        step: _,
-                        ticks_left: left,
-                    },
-                ) => *ticks_left = *left,
-                (
-                    None
-                    | Some(
-                        Interaction::Reviving {
-                            target: _,
-                            elapsed_ticks: _,
-                        }
-                        | Interaction::Repairing {
-                            target: _,
-                            since_pulse_ticks: _,
-                        }
-                        | Interaction::Gathering {
-                            node: _,
-                            since_pulse_ticks: _,
-                        }
-                        | Interaction::Building { tower: _ }
-                        | Interaction::Opening {
-                            chest: _,
-                            elapsed_ticks: _,
-                        }
-                        | Interaction::Knocked {
+        match (&mut self.life, condition) {
+            (
+                Life::Alive {
+                    hp: _,
+                    cooldown_ticks: _,
+                    interaction,
+                    build_refusal: _,
+                    carried: _,
+                    stamina,
+                    buffs: _,
+                },
+                Condition::Alive {
+                    stamina: moved_stamina,
+                    work,
+                    swift: _,
+                },
+            ) => {
+                *stamina = *moved_stamina;
+                match (interaction, work) {
+                    (
+                        Some(Interaction::Knocked {
+                            step: _,
+                            ticks_left,
+                        }),
+                        Work::Knocked {
+                            step: _,
+                            ticks_left: left,
+                        },
+                    ) => *ticks_left = *left,
+                    (
+                        None
+                        | Some(
+                            Interaction::Reviving {
+                                target: _,
+                                elapsed_ticks: _,
+                            }
+                            | Interaction::Repairing {
+                                target: _,
+                                since_pulse_ticks: _,
+                            }
+                            | Interaction::Gathering {
+                                node: _,
+                                since_pulse_ticks: _,
+                            }
+                            | Interaction::Building { tower: _ }
+                            | Interaction::Opening {
+                                chest: _,
+                                elapsed_ticks: _,
+                            }
+                            | Interaction::Knocked {
+                                step: _,
+                                ticks_left: _,
+                            },
+                        ),
+                        Work::Free
+                        | Work::Busy
+                        | Work::Knocked {
                             step: _,
                             ticks_left: _,
                         },
-                    ),
-                    Work::Free
-                    | Work::Busy
-                    | Work::Knocked {
-                        step: _,
-                        ticks_left: _,
-                    },
-                ) => {}
+                    ) => {}
+                }
             }
+            // 쓰러진 플레이어와 사망한 플레이어는 위치와 보는 방향만 바뀝니다.
+            (
+                Life::Downed {
+                    bleed_left_ticks: _,
+                },
+                Condition::Downed,
+            )
+            | (Life::Dead, Condition::Dead) => {}
+            // `advance`는 갈래를 바꾸지 않으므로, 자기 `motion()`에서 나온 값을 되돌려 쓰는 동안에는 갈래가 다른 조합이 생기지 않습니다.
+            (
+                Life::Alive { .. } | Life::Downed { .. } | Life::Dead,
+                Condition::Alive { .. } | Condition::Downed | Condition::Dead,
+            ) => {}
         }
     }
 
