@@ -1,6 +1,6 @@
 //! 접속 방식, 저장소, 클립보드를 Bevy와 연결합니다. 무엇을 할지는 `Flow`가 `Command`로 정하고, 이 파일은 실행만 합니다.
-//! 프레임마다 접속 방식의 이벤트를 모두 `Flow`에 넘기고, 재생 시각을 앞으로 보내서 화면에 그릴 `Frame`을 만들고,
-//! 입력을 서버 Tick마다 하나씩 보냅니다.
+//! 프레임마다 접속 방식의 이벤트를 모두 `Flow`에 넘기고, 입력을 서버 Tick마다 하나씩 보내고,
+//! 재생 시각을 앞으로 보내서 화면에 그릴 `Frame`을 만듭니다.
 
 use std::collections::VecDeque;
 
@@ -176,6 +176,18 @@ pub fn pump_network(
             info!("{}", Lang::En.say(&session.status()));
         }
     }
+}
+
+/// 방 안의 조작을 읽고 입력을 보낸 뒤에, 재생 시각을 앞으로 보내고 그릴 모습을 만듭니다. 그래서 이 프레임에 누른 키가 이 프레임에 그리는 내 캐릭터를 움직이고,
+/// 화면의 내 위치가 이 프레임의 시간만큼 움직입니다. 조준에 쓰는 카메라와 내 위치는 앞 프레임에 그린 것이므로, 커서를 둔 사람이 본 화면과 같습니다.
+pub fn controls_then_playback() -> ScheduleConfigs<ScheduleSystem> {
+    (
+        crate::input::read_controls.run_if(crate::start::in_room),
+        read_room_keys.run_if(crate::start::playing),
+        send_input,
+        advance_playback,
+    )
+        .chain()
 }
 
 /// 재생 시각을 프레임 시간만큼 앞으로 보내고, 그릴 모습을 만듭니다.
@@ -373,6 +385,75 @@ mod tests {
             (form.name.text(), form.room.text()),
             ("KANG", "test"),
             "the key was pressed in the room"
+        );
+    }
+
+    /// 내 플레이어가 실린 스냅샷을 받은 방입니다.
+    fn flow_with_my_snapshot() -> ClientFlow {
+        use caravan_rules::{PlayerInputs, Seed, Sim, Tuning};
+
+        let mut flow = crate::testing::joined_flow();
+        let mut sim = Sim::new(Tuning::default(), Seed(1));
+        sim.add_player().expect("the room has space");
+        sim.step(&PlayerInputs::new());
+        let mut snapshot = caravan_protocol::Snapshot::from_sim(&sim);
+        snapshot.players[0].id = crate::testing::YOU;
+        flow.0
+            .on_event(ClientEvent::Message(ServerMsg::Snapshot(Box::new(
+                snapshot,
+            ))));
+        flow
+    }
+
+    fn my_drawn_position(app: &App) -> caravan_rules::Vec2 {
+        app.world()
+            .resource::<CurrentFrame>()
+            .0
+            .as_ref()
+            .and_then(|frame| frame.player(crate::testing::YOU))
+            .expect("my player is drawn")
+            .pos
+    }
+
+    /// 이 프레임에 누른 이동 키가 이 프레임에 그리는 내 캐릭터를 움직입니다. 그릴 모습을 입력을 보내기 전에 만들면 한 프레임 늦게 움직입니다.
+    #[test]
+    fn a_move_key_pressed_in_a_frame_moves_my_character_in_the_picture_of_that_frame() {
+        use bevy::time::TimeUpdateStrategy;
+        use bevy::window::PrimaryWindow;
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<CurrentFrame>()
+            .init_resource::<InviteFlash>()
+            .init_resource::<HeldControls>()
+            .insert_resource(flow_with_my_snapshot())
+            .insert_resource(Clipboard::default())
+            .insert_resource(TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_millis(16),
+            ))
+            .insert_non_send(Net::in_memory(None, &MemoryStore::default()))
+            .add_systems(Update, controls_then_playback());
+        app.world_mut().spawn((Window::default(), PrimaryWindow));
+        app.world_mut().spawn(Camera2d);
+        app.update();
+        app.update();
+        let standing = my_drawn_position(&app);
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyD);
+        app.update();
+
+        assert!(
+            app.world().resource::<HeldControls>().0.right,
+            "the key was read"
+        );
+        assert_ne!(
+            my_drawn_position(&app),
+            standing,
+            "my character moved in the frame the key went down"
         );
     }
 

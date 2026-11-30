@@ -106,7 +106,7 @@ fn main() {
                 (
                     net::keys_then_network(),
                     start::draw_form,
-                    net::advance_playback,
+                    net::controls_then_playback(),
                     view::clear_world
                         .run_if(not(start::in_room).and_then(resource_exists::<view::Scene>)),
                     view::spawn_world
@@ -130,9 +130,6 @@ fn main() {
                     effects::draw_effects.run_if(resource_exists::<view::Scene>),
                     hud::build_roster,
                     hud::draw(),
-                    input::read_controls.run_if(start::in_room),
-                    net::read_room_keys.run_if(start::playing),
-                    net::send_input,
                     diagnostics::report,
                 )
                     .chain(),

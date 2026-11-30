@@ -2,8 +2,8 @@
 //!
 //! 시간은 가상입니다. 서버와 접속 방식은 1ms마다 진행하고, 클라이언트의 화면 프레임은 정한 fps로 정확한 시각에 돕니다.
 //! 첫 프레임의 시각(`phase_ms`)으로 클라이언트가 입력을 보내는 때와 서버 Tick 사이의 어긋남을 정하므로, 시험은 어긋남마다 같은 조건을 확인할 수 있습니다.
-//! 프레임 하나는 Bevy 클라이언트의 한 프레임과 같은 순서입니다. 도착한 이벤트를 세션에 넘기고, 재생 시각을 앞으로 보내고, 그릴 모습을 만들고,
-//! 그린 내 위치에서 조준한 조작으로 입력을 보냅니다.
+//! 프레임 하나는 Bevy 클라이언트의 한 프레임과 같은 순서입니다(`net::controls_then_playback`). 도착한 이벤트를 세션에 넘기고,
+//! 앞 프레임에 그린 내 위치에서 조준한 조작으로 입력을 보내고, 재생 시각을 앞으로 보내고, 그릴 모습을 만듭니다.
 //!
 //! 기록하는 것은 첫 클라이언트(나)의 셋입니다. 프레임마다 화면에 그린 내 위치(`drawn`), 입력을 보낸 순간의 예측한 위치(`sent`),
 //! 받은 스냅샷마다 서버의 내 상태(`received`)입니다. 다른 클라이언트는 방을 함께 쓰기 위해서만 있습니다.
@@ -84,6 +84,8 @@ struct Client {
     link: Lagged<LoopbackClient>,
     session: Session,
     you: Option<u32>,
+    /// 앞 프레임에 그린 내 위치입니다. 조준의 방향을 정합니다.
+    drawn: Option<Vec2>,
 }
 
 /// 조작을 정하는 함수입니다. 클라이언트의 순서(0이 나)와 첫 스냅샷을 받은 뒤 지난 시간(초)을 받습니다.
@@ -146,6 +148,7 @@ impl Link {
                     ),
                     session: Session::new(request, "mock".to_string(), None),
                     you: None,
+                    drawn: None,
                 }
             })
             .collect();
@@ -227,6 +230,9 @@ impl Link {
                 }
             }
             let client = &mut self.clients[index];
+            let sent = client
+                .session
+                .input_due(self.now, &script(index, elapsed), client.drawn);
             client.session.advance(dt);
             let me = client.you.and_then(|you| {
                 client
@@ -234,9 +240,7 @@ impl Link {
                     .frame()
                     .and_then(|frame| frame.player(you).map(|player| player.pos))
             });
-            let sent = client
-                .session
-                .input_due(self.now, &script(index, elapsed), me);
+            client.drawn = me;
             if index == 0 {
                 if let Some(pos) = me
                     && self.began.is_some()
