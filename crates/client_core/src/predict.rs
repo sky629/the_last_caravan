@@ -15,7 +15,6 @@
 //! 예측이 걷는 프레임에 줄이는 차이는 그 프레임에 예측이 걸은 거리의 절반을 넘지 않으므로, 걷는 동안 화면의 걸음이 평균의 0.5배에서 1.5배 안에 있고 뒤로 가지 않습니다.
 //! 예측이 서 있는 프레임에는 차이를 걷는 속도보다 느리게 줄이지 않으므로, 멈추면 차이가 정해진 시간 안에 0이 되어 화면의 위치가 예측과 같아집니다.
 //! 그 프레임에는 서버가 나를 옮길 수 있는 가장 빠른 속도(`Live::fastest`)보다 빠르게 줄이지도 않으므로, 밀려난 차이는 밀려나는 속도로 이어서 줄어듭니다.
-//! 벽에 막힌 계산의 반올림처럼 기어가는 속도의 절반(`STANDING_SHARE_OF_CRAWL`)보다 느린 예측의 움직임은 걸음으로 세지 않고, 그 프레임은 서 있는 프레임입니다.
 //! 화면의 위치는 예측에서 남은 차이만큼을 `slide`로 옮긴 곳이므로 막힌 타일 안에 있지 않고, 예측과의 사이에 막힌 타일을 두지 않습니다.
 //! 화면의 위치에 포탑이 서면 다음 프레임에 그 포탑의 예측 쪽 면으로 옮겨집니다.
 //! 세계가 다시 놓이거나, 차이가 확인되지 않은 시간 동안 서버와 예측이 서로 반대쪽으로 가장 빠르게 움직여도 벌어질 수 없는 거리이면 순간이동이므로, 따라가지 않고 예측으로 건너뜁니다.
@@ -38,8 +37,6 @@ use crate::interp::{Frame, Setting};
 const CORRECTION_SECS: f32 = 0.12;
 /// 한 프레임에 줄이는 차이는 그 프레임에 예측이 걸은 거리의 이 비율을 넘지 않습니다. 화면의 걸음이 평균의 `1 ± 이 값`배 안에 있게 합니다.
 const MAX_SHARE_OF_STEP: f32 = 0.5;
-/// 예측이 한 프레임에 기어가는 속도의 이 비율보다 느리게 움직이면 그 프레임은 서 있는 프레임입니다. 스스로 움직이는 가장 느린 속도보다 느린 움직임은 걸음이 아닙니다.
-const STANDING_SHARE_OF_CRAWL: f32 = 0.5;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Predictor {
@@ -256,7 +253,7 @@ impl Predictor {
         }
         let walked = (after.pos - before.pos).length();
         let eased = distance * (1.0 - (-dt_secs / CORRECTION_SECS).exp());
-        let closing = if walked >= parts.crawl_speed * dt_secs * STANDING_SHARE_OF_CRAWL {
+        let closing = if walked > 0.0 {
             eased.min(walked * MAX_SHARE_OF_STEP)
         } else {
             eased.max(parts.walk_speed * dt_secs).min(fastest * dt_secs)
