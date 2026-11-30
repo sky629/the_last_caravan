@@ -22,6 +22,7 @@
 //!
 //! 화면이 쓰는 내 위치와 보는 방향은 `show`가 `Frame`의 내 플레이어에 덮어쓰는 값뿐입니다(`Session::frame`).
 //! 카메라, 조준, 건설 미리 보기, 캐릭터의 그림과 그림자, 이름표가 모두 `Frame`에서 내 위치를 읽으므로 같은 값을 씁니다.
+//! 내 공격의 연출은 예측하지 않으므로, 연출이 향하는 방향은 서버가 그 공격을 판정한 Tick의 보는 방향이고 연출이 시작되는 자리만 화면의 내 위치입니다.
 
 use std::collections::VecDeque;
 
@@ -71,6 +72,8 @@ struct Live {
     jump: bool,
     /// 화면의 위치가 예측에 마지막으로 닿은 뒤 받은 스냅샷에서 서버가 나를 밀어낸 가장 빠른 속도(초당 타일)입니다. 닿으면 0입니다.
     pushed_at: f32,
+    /// 내 마지막 공격을 판정한 서버 Tick과 그 Tick의 보는 방향입니다. 그 Tick의 스냅샷을 받았을 때만 있습니다.
+    attack: Option<(u64, Vec2)>,
 }
 
 impl Live {
@@ -132,6 +135,10 @@ impl Predictor {
             } => step.length() * self.motion.parts().tick_hz as f32,
             _ => 0.0,
         };
+        let attack = me
+            .last_attack
+            .filter(|attack| attack.tick == snapshot.tick)
+            .map(|attack| (attack.tick, me.facing.to_direction()));
         self.live = Some(match self.live.take() {
             Some(live) => Live {
                 jump: live.jump || live.setting != setting,
@@ -140,6 +147,7 @@ impl Predictor {
                 tiles,
                 settled,
                 pushed_at: live.pushed_at.max(pushed),
+                attack: attack.or(live.attack),
                 ..live
             },
             None => Live {
@@ -151,6 +159,7 @@ impl Predictor {
                 facing: base.facing,
                 jump: true,
                 pushed_at: pushed,
+                attack,
             },
         });
     }
@@ -264,8 +273,8 @@ impl Predictor {
         );
     }
 
-    /// 화면의 내 플레이어를 예측한 위치와 보는 방향으로 바꿉니다. 꺼져 있거나, 예측이 아직 없거나,
-    /// 그리는 모습이 예측과 다른 세계의 것(세계가 다시 놓인 직후의 100ms)이면 보간한 모습을 그대로 둡니다.
+    /// 화면의 내 플레이어를 예측한 위치와 보는 방향으로 바꾸고, 내 마지막 공격의 연출이 향하는 방향을 서버가 그 공격을 판정한 Tick의 보는 방향으로 바꿉니다.
+    /// 꺼져 있거나, 예측이 아직 없거나, 그리는 모습이 예측과 다른 세계의 것(세계가 다시 놓인 직후의 100ms)이면 보간한 모습을 그대로 둡니다.
     pub(crate) fn show(&self, frame: &mut Frame) {
         let Some(live) = self.live.as_ref().filter(|_| self.enabled) else {
             return;
@@ -280,6 +289,11 @@ impl Predictor {
         {
             view.pos = live.shown;
             view.facing = live.facing;
+            if let (Some(attack), Some((tick, facing))) = (&mut view.last_attack, live.attack)
+                && attack.tick == tick
+            {
+                attack.facing = facing;
+            }
         }
     }
 }
@@ -301,8 +315,9 @@ mod tests {
     use std::f32::consts::FRAC_1_SQRT_2;
 
     use caravan_protocol::{
-        RoomCode, SeatToken, WireInteraction, WireLife, WireOutcome, WirePlayer, WireStructureKind,
-        WireTile, WireTower, WireTowerState, WireVec2,
+        RoomCode, SeatToken, WireAngle, WireAttack, WireInteraction, WireLife, WireOutcome,
+        WirePlayer, WirePos, WireStructureKind, WireTile, WireTower, WireTowerState, WireVec2,
+        WireWeaponKind,
     };
     use caravan_rules::{PlayerId, PlayerInputs, Seed, Sim, Start, Tuning};
 
@@ -915,6 +930,70 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// 내 공격의 연출은 서버가 그 공격을 판정한 Tick의 보는 방향을 향합니다. 그 뒤에 조준을 돌려서 예측한 보는 방향이 바뀌어도,
+    /// 그리는 시각이 그 Tick과 다음 Tick 사이여서 보간한 방향이 두 방향의 사이여도 그렇습니다.
+    /// 사격 선의 끝은 서버가 정한 자리이고, 연출이 시작되는 내 위치만 예측한 화면의 위치입니다.
+    #[test]
+    fn my_attack_is_drawn_toward_the_facing_the_server_judged_it_with_from_where_my_player_is_drawn()
+     {
+        let mut walker = Walker::new();
+        for _ in 0..10 {
+            walker.frame(&steady());
+        }
+        let mut judged = Snapshot::from_sim(&walker.sim);
+        let tick = judged.tick;
+        let me = judged
+            .players
+            .iter()
+            .position(|player| player.id == walker.me)
+            .expect("the player is in the snapshot");
+        let east = WireAngle::from_direction(Vec2::new(1.0, 0.0));
+        let end = WirePos::from_tiles(Vec2::new(44.0, 30.0));
+        judged.players[me].facing = east;
+        judged.players[me].last_attack = Some(WireAttack {
+            tick,
+            weapon: WireWeaponKind::Rifle,
+            trace_end: Some(end),
+        });
+        let mut after = judged.clone();
+        after.tick = tick + 1;
+        after.players[me].facing = WireAngle::from_direction(Vec2::new(0.0, 1.0));
+        walker.predictor.on_snapshot(&judged, &walker.world);
+        walker.predictor.on_snapshot(&after, &walker.world);
+        let aiming = Controls {
+            aim_at: Some(walker.shown() + Vec2::new(-3.0, -3.0)),
+            ..steady()
+        };
+        walker.frame(&aiming);
+        let mut buffer = SnapshotBuffer::new(20);
+        buffer.push(judged);
+        buffer.push(after);
+        let mut frame = buffer.sample_at(tick as f64 + 0.5).expect("a frame");
+        let between = frame.player(walker.me).expect("my player").facing;
+
+        walker.predictor.show(&mut frame);
+
+        let drawn = frame.player(walker.me).expect("my player");
+        let attack = drawn.last_attack.expect("my attack is drawn");
+        assert_eq!(
+            attack.facing,
+            east.to_direction(),
+            "the facing of the judged tick"
+        );
+        assert_ne!(attack.facing, between, "not the interpolated facing");
+        assert!(
+            drawn.facing.dot(attack.facing) < 0.0,
+            "my player faces the cursor: {:?}",
+            drawn.facing
+        );
+        assert_eq!(
+            attack.trace_end,
+            Some(end.to_tiles()),
+            "the end the server set"
+        );
+        assert_eq!(drawn.pos, walker.shown(), "from where my player is drawn");
     }
 
     /// 서버가 내 플레이어를 움직이지 않는 동안(일을 하는 중, 결과 화면) 걷는 키를 누르면, 예측이 서버의 자리에 머물고 화면도 그 자리로 갑니다.
