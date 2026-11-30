@@ -15,6 +15,12 @@ use caravan_rules::{AimDir, MoveDir, PlayerInput};
 /// 2이면 한 Tick 동안 입력이 늦거나 두 개가 함께 도착하는 흔들림을 합치지 않고 받고, 줄 때문에 더해지는 늦음은 한 Tick을 넘지 않습니다.
 const QUEUE_CAP: usize = 2;
 
+/// 입력 하나를 꺼내고도 줄에 입력이 남는 Tick이 이만큼 이어지면, 다음 Tick에 줄을 하나로 합쳐서 비웁니다.
+/// 입력이 한 번 몰려서 줄에 하나가 남으면, 그 뒤로 입력이 Tick마다 고르게 와도 줄이 비지 않아서 그 사람의 모든 조작이 한 Tick 늦게 처리되는 상태가 끝나지 않기 때문입니다.
+/// 대가는 합친 Tick에 클라이언트의 예측이 한 걸음 고쳐지는 것입니다. 줄이 비면 세는 수가 0으로 돌아가므로, 한 걸음의 고침은 아무리 잦아도 이 수보다 한 Tick 많은 간격으로 일어납니다(서버가 초당 20번 계산하고 이 수가 8이면 0.45초에 한 번입니다).
+/// 이 수를 작게 잡을수록 늦음은 빨리 풀리지만, 예측이 자주 고쳐지고 같은 키를 이어서 누른 두 입력이 합쳐져서 한 번으로 세어지는 일이 늘어납니다.
+const BACKLOG_TICKS: u32 = 8;
+
 /// 플레이어 한 명의 입력 상태입니다.
 pub(crate) struct MemberInput {
     /// 지금까지 받아들인 입력 가운데 가장 큰 순서 번호입니다. 아직 받아들인 입력이 없으면 `None`입니다.
@@ -25,6 +31,8 @@ pub(crate) struct MemberInput {
     held: PlayerInput,
     /// 줄이 빈 채로 지나간 Tick의 수입니다.
     silent_ticks: u32,
+    /// 입력 하나를 꺼내고도 줄에 입력이 남은 Tick이 끊기지 않고 이어진 수입니다. 줄이 비는 Tick에 0이 됩니다.
+    backlog_ticks: u32,
 }
 
 impl MemberInput {
@@ -35,6 +43,7 @@ impl MemberInput {
             queue: VecDeque::with_capacity(QUEUE_CAP + 1),
             held: PlayerInput::default(),
             silent_ticks: 0,
+            backlog_ticks: 0,
         }
     }
 
@@ -55,39 +64,50 @@ impl MemberInput {
         let input = to_rules(msg);
         let operated = without_seq(input) != without_seq(self.held);
         self.queue.push_back(input);
-        self.fold_to(QUEUE_CAP);
+        if self.queue.len() > QUEUE_CAP {
+            self.merge_oldest_two();
+        }
         self.held = input.held();
         operated
     }
 
-    /// 줄에 서 있는 입력을 모두 하나로 합칩니다. 자리에 있는 사람이 없어서 멈췄던 방이 다시 움직이는 Tick에 부릅니다.
+    /// 줄에 서 있는 입력을 모두 하나로 합칩니다. 자리에 있는 사람이 없어서 멈췄던 방이 다시 움직이는 Tick에 부르고, `for_tick`도 줄에 입력이 남는 Tick이 `BACKLOG_TICKS`만큼 이어졌을 때 부릅니다.
     /// 방이 멈춘 동안에는 `for_tick`이 불리지 않아서 줄이 줄지 않으므로, 줄에는 방을 깨운 입력보다 오래된 입력이 남아 있습니다.
     /// 그 입력이 방을 깨운 입력을 한 Tick 늦추지 않게 합니다.
     pub fn catch_up(&mut self) {
-        self.fold_to(1);
+        while self.queue.len() > 1 {
+            self.merge_oldest_two();
+        }
     }
 
-    /// 줄이 `len`개 이하가 될 때까지 가장 오래된 둘을 하나로 합칩니다.
-    fn fold_to(&mut self, len: usize) {
-        while self.queue.len() > len {
-            let (Some(older), Some(newer)) = (self.queue.pop_front(), self.queue.pop_front())
-            else {
-                break;
-            };
-            self.queue.push_front(merge(older, newer));
+    /// 줄에서 가장 오래된 둘을 하나로 합쳐서 줄의 앞에 다시 세웁니다. 줄에 입력이 하나뿐이면 합칠 상대가 없으므로 줄은 그대로입니다.
+    fn merge_oldest_two(&mut self) {
+        let oldest_two = self.queue.len().min(2);
+        if let Some(merged) = self.queue.drain(..oldest_two).reduce(merge) {
+            self.queue.push_front(merged);
         }
     }
 
     /// 이번 Tick에 규칙에 넘길 입력을 정합니다.
     ///
-    /// - 줄에 입력이 있으면 가장 오래된 하나입니다. 입력이 몰려 도착해도 한 Tick에 둘을 처리하지 않습니다.
+    /// - 줄에 입력이 있으면 가장 오래된 하나입니다. 합친 입력은 합쳐진 입력 모두를 대신하지만 입력 하나이므로,
+    ///   입력이 몰려 도착해도 한 Tick에 움직이는 거리는 입력 하나의 몫입니다.
+    ///   입력을 꺼내고도 줄에 입력이 남은 Tick이 `BACKLOG_TICKS`만큼 이어졌으면, 꺼내기 전에 줄을 하나로 합칩니다. 그러면 그 입력을 꺼낸 뒤에 줄이 빕니다.
     /// - 줄이 비었으면 가장 최근 입력을 다시 씁니다. 키를 누르고 있는 동안 입력이 한두 Tick 늦어도 캐릭터가 멈추지 않습니다.
     ///   다시 쓰는 입력에는 키를 누른 순간(Q, F)이 없으므로, 한 번 누른 키가 Tick마다 되풀이되지 않습니다.
     /// - 그렇게 `stale_ticks`번을 넘겨서 줄이 비어 있으면 아무것도 누르지 않은 입력입니다.
     ///   백그라운드에서 실행이 제한된 브라우저 탭의 캐릭터가 마지막 키를 누른 채로 계속 달리지 않게 합니다.
     pub fn for_tick(&mut self, stale_ticks: u32) -> PlayerInput {
+        if self.backlog_ticks >= BACKLOG_TICKS {
+            self.catch_up();
+        }
         if let Some(input) = self.queue.pop_front() {
             self.silent_ticks = 0;
+            self.backlog_ticks = if self.queue.is_empty() {
+                0
+            } else {
+                self.backlog_ticks + 1
+            };
             return input;
         }
         self.silent_ticks = self.silent_ticks.saturating_add(1);
@@ -572,7 +592,7 @@ mod tests {
         );
         assert!(
             !input.for_tick(10).cycle_tower,
-            "a tick without a message does not press it again"
+            "the next input does not press it again"
         );
     }
 
@@ -604,6 +624,117 @@ mod tests {
                 !is_pressed(&input.for_tick(10)) && !is_pressed(&input.for_tick(10)),
                 "two merged presses of {key} count once"
             );
+        }
+    }
+
+    /// 입력 둘이 한꺼번에 도착하고, 그 뒤로 입력이 Tick마다 하나씩 와서, 입력을 꺼내고도 줄에 입력이 남은 Tick이 `BACKLOG_TICKS`만큼 이어질 때까지 진행합니다.
+    /// 입력은 `message`가 순서 번호마다 만듭니다. 쓴 입력을 Tick 순서대로, 그리고 다음 Tick에 올 입력의 순서 번호를 돌려줍니다.
+    fn run_into_the_backlog_limit(
+        input: &mut MemberInput,
+        message: &dyn Fn(u32) -> InputMsg,
+    ) -> (Vec<PlayerInput>, u32) {
+        input.accept(&message(1));
+        input.accept(&message(2));
+        let mut used = vec![input.for_tick(10)];
+        let mut seq = 3;
+        while used.len() < BACKLOG_TICKS as usize {
+            input.accept(&message(seq));
+            used.push(input.for_tick(10));
+            seq += 1;
+        }
+        (used, seq)
+    }
+
+    #[test]
+    fn a_backlog_that_steady_arrivals_do_not_clear_is_merged_away_and_each_input_is_then_used_on_its_own_tick()
+     {
+        let mut input = MemberInput::new();
+        let (used, mut seq) = run_into_the_backlog_limit(&mut input, &|seq| msg(seq, false, false));
+        assert_eq!(
+            used.iter().map(|used| used.seq).collect::<Vec<_>>(),
+            (1..=BACKLOG_TICKS).collect::<Vec<_>>(),
+            "each input is used one tick after it arrived"
+        );
+
+        input.accept(&msg(seq, false, false));
+        assert_eq!(
+            input.for_tick(10).seq,
+            seq,
+            "the backlog is merged away and the input that just arrived is used"
+        );
+        for _ in 0..3 * BACKLOG_TICKS {
+            seq += 1;
+            input.accept(&msg(seq, false, false));
+            assert_eq!(input.for_tick(10).seq, seq, "on the tick it arrived");
+        }
+    }
+
+    fn e(seq: u32) -> InputMsg {
+        InputMsg {
+            seq,
+            cycle_tower: true,
+            ..InputMsg::default()
+        }
+    }
+
+    #[test]
+    fn the_inputs_merged_to_clear_a_backlog_keep_every_key_pressed_in_them() {
+        type Press = (&'static str, fn(&PlayerInput) -> bool, fn(u32) -> InputMsg);
+        let presses: [Press; 6] = [
+            ("Q", |input| input.switch_weapon, q),
+            ("F", |input| input.interact_pressed, f),
+            ("R", |input| input.toggle_ready, r),
+            ("Enter", |input| input.confirm, enter),
+            ("E", |input| input.cycle_tower, e),
+            ("G", |input| input.drop_weapon, g),
+        ];
+        for (key, is_pressed, press) in presses {
+            // 합쳐지는 둘은 줄에 남아 있던 입력과 이 Tick에 도착한 입력입니다. 키는 줄에 남아 있던 앞의 입력에서만 누릅니다.
+            let pressed_in = BACKLOG_TICKS + 1;
+            let message = |seq| {
+                if seq == pressed_in {
+                    press(seq)
+                } else {
+                    msg(seq, false, false)
+                }
+            };
+            let mut input = MemberInput::new();
+            let (_, seq) = run_into_the_backlog_limit(&mut input, &message);
+            input.accept(&message(seq));
+
+            let merged = input.for_tick(10);
+
+            assert_eq!(merged.seq, seq, "the backlog is merged away");
+            assert!(is_pressed(&merged), "{key} is not lost in the merge");
+            assert!(
+                !is_pressed(&input.for_tick(10)),
+                "{key} is not pressed again"
+            );
+        }
+    }
+
+    #[test]
+    fn nothing_is_merged_while_the_queue_keeps_emptying() {
+        let mut one_input_a_tick = MemberInput::new();
+        for seq in 1..=4 * BACKLOG_TICKS {
+            one_input_a_tick.accept(&q(seq));
+            let used = one_input_a_tick.for_tick(10);
+            assert_eq!(used.seq, seq, "one input a tick is used as it arrives");
+            assert!(used.switch_weapon, "with the key it carries");
+        }
+
+        // 입력 둘이 한꺼번에 도착하고 다음 Tick에는 입력이 없는 일이 되풀이되면, 줄에 입력이 남는 Tick은 이어지지 않고 하나씩 끊깁니다.
+        let mut two_inputs_every_other_tick = MemberInput::new();
+        for pair in 0..4 * BACKLOG_TICKS {
+            let first = 2 * pair + 1;
+            two_inputs_every_other_tick.accept(&q(first));
+            two_inputs_every_other_tick.accept(&q(first + 1));
+            let used = [
+                two_inputs_every_other_tick.for_tick(10),
+                two_inputs_every_other_tick.for_tick(10),
+            ];
+            assert_eq!(used.map(|used| used.seq), [first, first + 1]);
+            assert!(used.iter().all(|used| used.switch_weapon));
         }
     }
 }

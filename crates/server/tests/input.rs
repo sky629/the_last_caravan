@@ -11,7 +11,7 @@ use caravan_protocol::{
 };
 use caravan_rules::{Loadout, Tile, Tuning, Vec2, WeaponKind as RulesWeapon};
 use common::{
-    Rig, assert_near, input_with, last_snapshot, player, position, press_ready, rig,
+    Rig, assert_near, hear, input_with, last_snapshot, player, position, press_ready, rig,
     rig_in_expedition, rig_with, rig_with_limits,
 };
 
@@ -172,6 +172,76 @@ fn a_player_walks_as_many_steps_as_inputs_even_when_they_arrive_in_one_tick() {
         "two steps east for two inputs east, not one step for the tick they came in",
     );
     assert_eq!(player(&snapshot, a_id).last_input_seq, 3);
+}
+
+#[test]
+fn after_a_burst_the_one_tick_delay_ends_within_two_seconds_and_inputs_are_then_used_on_the_tick_they_arrive()
+ {
+    let mut rig = rig();
+    let (mut a, a_id) = rig.join_ok("test");
+
+    a.send(&input_with(1, (1.0, 0.0), false));
+    a.send(&input_with(2, (1.0, 0.0), false));
+    rig.run_ticks(1);
+    assert_eq!(
+        player(&last_snapshot(&mut a), a_id).last_input_seq,
+        1,
+        "the second input of the burst waits"
+    );
+
+    // 그 뒤로 입력이 Tick마다 하나씩 고르게 와도 줄이 비지 않으므로, 줄을 합쳐서 비우지 않으면 모든 입력이 한 Tick씩 늦게 처리됩니다.
+    let mut delays = Vec::new();
+    for seq in 3..3 + rig.ticks(2.0) {
+        a.send(&input_with(seq, (1.0, 0.0), false));
+        rig.run_ticks(1);
+        delays.push(seq - player(&last_snapshot(&mut a), a_id).last_input_seq);
+    }
+
+    let caught_up = delays
+        .iter()
+        .position(|&delay| delay == 0)
+        .expect("the delay ended within two seconds");
+    assert!(
+        delays[..caught_up].iter().all(|&delay| delay == 1),
+        "until then every input was one tick late"
+    );
+    assert!(
+        delays[caught_up..].iter().all(|&delay| delay == 0),
+        "and the delay did not come back"
+    );
+}
+
+#[test]
+fn a_room_that_woke_up_uses_the_input_that_woke_it_on_that_tick_and_then_one_input_a_tick() {
+    let mut rig = rig();
+    let (mut a, a_id) = rig.join_ok("test");
+    // 야영지에서 혼자 조작하지 않은 채로 60초가 지나면 그 사람은 자리를 비운 것이 되고 방이 멈춥니다. 방이 멈춘 동안에도 클라이언트는 입력을 Tick마다 보냅니다.
+    let ticks = rig.ticks(62.0);
+    let seq = rig.run_ticks_talking(&mut [&mut a], 1, ticks);
+    hear(&mut a);
+    let ticks = rig.ticks(5.0);
+    let seq = rig.run_ticks_talking(&mut [&mut a], seq, ticks);
+    assert!(
+        hear(&mut a).snapshots.is_empty(),
+        "nobody is here, so the room stands still"
+    );
+
+    // 멈춘 동안 쌓인 입력이 줄에 남아 있어도, 방을 깨운 입력은 깨어난 Tick에 바로 쓰입니다.
+    a.send(&input_with(seq, (1.0, 0.0), false));
+    rig.run_ticks(1);
+    assert_eq!(
+        player(&last_snapshot(&mut a), a_id).last_input_seq,
+        seq,
+        "the input that woke the room is used on that tick"
+    );
+
+    // 한 번 깨어난 방은 멈추기 전처럼 입력을 Tick마다 하나씩 쓰므로, 한 Tick에 도착한 두 입력은 두 Tick에 나뉘어 쓰입니다.
+    a.send(&input_with(seq + 1, (1.0, 0.0), false));
+    a.send(&input_with(seq + 2, (1.0, 0.0), false));
+    rig.run_ticks(1);
+    assert_eq!(player(&last_snapshot(&mut a), a_id).last_input_seq, seq + 1);
+    rig.run_ticks(1);
+    assert_eq!(player(&last_snapshot(&mut a), a_id).last_input_seq, seq + 2);
 }
 
 #[test]
@@ -642,7 +712,7 @@ fn the_enter_key_confirms_the_result_once_and_the_ticks_without_a_message_do_not
     let (mut b, _) = rig.join_ok("test");
     a.send(&press_ready(1));
     b.send(&press_ready(1));
-    // 입력 하나가 Tick 하나에 쓰이므로, 준비 키를 Tick마다 보내는 입력과 같은 Tick에 보내면 이후의 입력이 한 Tick씩 늦게 처리됩니다.
+    // 입력 하나가 Tick 하나에 쓰이므로, 준비 키를 Tick마다 보내는 입력과 같은 Tick에 보내면 이후의 입력이 줄이 합쳐질 때까지 한 Tick씩 늦게 처리됩니다.
     rig.run_ticks(1);
     let mut result = None;
     let mut seq = 2;
