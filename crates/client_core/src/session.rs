@@ -452,7 +452,7 @@ pub enum Problem {
 mod tests {
     use super::*;
     use crate::text::Lang;
-    use caravan_protocol::{InputMsg, WireRecordRow};
+    use caravan_protocol::{InputMsg, WireInteraction, WireLife, WireRecordRow, WireVec2};
     use caravan_rules::{Seed, Sim, Start, Tuning};
 
     fn room() -> RoomCode {
@@ -1112,32 +1112,33 @@ mod tests {
         let (mut session, sim, me, _) = in_a_party();
         walk_down(&mut session, me, 12);
         let before = session.clone();
-        let mut hostile = Snapshot::from_sim(&sim);
-        hostile.tick += 1;
-        for player in &mut hostile.players {
-            player.pos.x = f32::NAN;
-            player.last_input_seq = 3;
-        }
+        let knocked = |step: f32| {
+            let mut snapshot = Snapshot::from_sim(&sim);
+            snapshot.tick += 1;
+            for player in &mut snapshot.players {
+                player.last_input_seq = 3;
+                if let WireLife::Alive { interaction, .. } = &mut player.life {
+                    *interaction = Some(WireInteraction::Knocked {
+                        step: WireVec2::new(step, 0.0),
+                        ticks_left: 4,
+                    });
+                }
+            }
+            ServerMsg::Snapshot(Box::new(snapshot))
+        };
 
-        session.on_event(message(ServerMsg::Snapshot(Box::new(hostile.clone()))));
+        session.on_event(message(knocked(f32::NAN)));
 
         assert_eq!(session, before, "the snapshot is dropped");
         assert!(
             session
-                .frame()
-                .unwrap()
-                .players
-                .iter()
-                .all(|p| p.pos.x.is_finite())
+                .predicted_position()
+                .is_some_and(|pos| pos.is_finite())
         );
-        hostile
-            .players
-            .iter_mut()
-            .for_each(|player| player.pos.x = 30.0);
-        session.on_event(message(ServerMsg::Snapshot(Box::new(hostile))));
+        session.on_event(message(knocked(0.25)));
         assert_ne!(
             session, before,
-            "the same snapshot with finite numbers is taken"
+            "the same snapshot with a finite push is taken"
         );
     }
 
