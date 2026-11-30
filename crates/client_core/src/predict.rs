@@ -12,7 +12,8 @@
 //!
 //! 화면에 그리는 위치(`shown`)는 예측을 따라갑니다. 예측이 걸은 만큼 걷고, 예측이 고쳐져서 벌어진 차이는 `CORRECTION_SECS`의 시간 상수로 줄입니다.
 //! 한 프레임에 줄이는 차이는 그 프레임에 예측이 걸은 거리의 절반을 넘지 않으므로, 걷는 동안 화면의 걸음이 평균의 0.5배에서 1.5배 안에 있고 뒤로 가지 않습니다.
-//! 화면의 걸음도 `slide`로 옮기므로 막힌 타일 안으로 들어가지 않고, 화면의 위치에 포탑이 서면 다음 프레임에 그 타일 밖으로 밀려납니다.
+//! 화면의 위치는 예측에서 남은 차이만큼을 `slide`로 옮긴 곳이므로 막힌 타일 안에 있지 않고, 예측과의 사이에 막힌 타일을 두지 않습니다.
+//! 화면의 위치에 포탑이 서면 다음 프레임에 그 포탑의 예측 쪽 면으로 옮겨집니다.
 //! 차이가 `SNAP_TILES` 이상이거나 세계가 다시 놓이면 따라가지 않고 예측으로 건너뜁니다.
 //!
 //! 화면이 쓰는 내 위치와 보는 방향은 `show`가 `Frame`의 내 플레이어에 덮어쓰는 값뿐입니다(`Session::frame`).
@@ -209,7 +210,9 @@ impl Predictor {
             SETTLING_SPEED * dt_secs
         };
         let pull = shorten(gap * (1.0 - (-dt_secs / CORRECTION_SECS).exp()), most);
-        live.shown = slide(live.shown, step - pull, &live.tiles, &self.motion);
+        // 화면의 위치는 예측에서 남은 차이만큼 떨어진 곳이고, 예측에서 그곳까지 `slide`로 옮겨서 정합니다. 화면의 위치에서 옮기면
+        // 예측과 화면의 위치 사이에 새로 선 포탑 건너편에 화면의 위치가 남아서 예측을 따라가지 못합니다. 예측에서 옮기면 포탑의 예측 쪽 면에 놓입니다.
+        live.shown = slide(after.pos, gap - pull, &live.tiles, &self.motion);
     }
 
     /// 화면의 내 플레이어를 예측한 위치와 보는 방향으로 바꿉니다. 꺼져 있거나, 예측이 아직 없거나,
@@ -669,8 +672,10 @@ mod tests {
         assert_eq!(old_world, interpolated, "my player is left as interpolated");
     }
 
+    /// 예측이 벽 건너편으로 고쳐지면 화면의 위치는 벽에 막혀 남지 않고 한 프레임에 예측 쪽으로 옮겨진 뒤 예측에 닿습니다. 벽 안에 놓이는 프레임은 없습니다.
     #[test]
-    fn following_a_prediction_behind_a_wall_never_puts_the_shown_position_in_the_wall() {
+    fn a_prediction_moved_behind_a_wall_takes_the_shown_position_to_its_side_and_never_into_the_wall()
+     {
         let mut walker = Walker::new();
         walker.frame(&idle());
         // 마을 북쪽의 가로로 긴 장애물(35..40, 38..39)의 남쪽과 북쪽입니다.
@@ -682,11 +687,18 @@ mod tests {
             snapshot.players[me].pos = WireVec2::new(37.5, 39.5);
         });
 
-        for _ in 0..90 {
+        for frame in 0..90 {
             let shown = walker.frame(&idle());
             assert!(!walker.blocked(shown), "{shown:?} is inside a blocked tile");
-            assert!(shown.y < 38.0, "{shown:?} went through the wall");
+            assert!(
+                shown.y > 39.0,
+                "frame {frame}: {shown:?} stayed behind the wall"
+            );
         }
+        assert!(
+            walker.gap(&idle()) < GRID,
+            "the shown position reached the prediction"
+        );
     }
 
     #[test]
@@ -715,6 +727,36 @@ mod tests {
         assert!(
             !walker.blocked(shown),
             "{shown:?} is still in the tower's tile"
+        );
+    }
+
+    /// 걷던 화면의 위치가 서버가 세운 포탑을 지나간 뒤에 포탑의 소식이 오는 경우입니다. 화면의 위치는 포탑 건너편에 남지 않고 예측 쪽으로 옮겨진 뒤 예측에 닿습니다.
+    #[test]
+    fn a_tower_put_between_the_shown_position_and_the_prediction_does_not_keep_them_apart() {
+        let mut walker = Walker::new();
+        walker.frame(&idle());
+        walker.server_says(|snapshot, me| snapshot.players[me].pos = WireVec2::new(36.6, 29.5));
+        walker.frame(&idle());
+        assert!(walker.shown().x > 36.0);
+        walker.server_says(|snapshot, me| {
+            snapshot.players[me].pos = WireVec2::new(33.65, 29.5);
+            snapshot.towers.push(WireTower {
+                id: 77,
+                tile: WireTile { x: 34, y: 29 },
+                kind: WireStructureKind::Watchtower,
+                state: WireTowerState::Building { progress: 0.0 },
+            });
+        });
+
+        let shown = walker.frame(&idle());
+        assert!(shown.x < 34.0, "{shown:?} is on the side of the prediction");
+        for _ in 0..60 {
+            let shown = walker.frame(&idle());
+            assert!(!walker.blocked(shown), "{shown:?} is inside a blocked tile");
+        }
+        assert!(
+            walker.gap(&idle()) < GRID,
+            "the shown position reached the prediction"
         );
     }
 
