@@ -64,6 +64,7 @@ pub fn joined_flow_with(adjust: impl FnOnce(&mut Welcome)) -> ClientFlow {
         Some("KANG".to_string()),
         None,
         false,
+        None,
     );
     // 이름과 방 코드가 모두 있으므로 시작 화면 없이 접속을 시작합니다.
     let (mut flow, _) = Flow::new(launch, Memory::default(), None, Lang::En);

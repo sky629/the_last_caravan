@@ -9,26 +9,59 @@ use std::collections::VecDeque;
 
 use caravan_protocol::{ClientEvent, ClientMsg, ClientTransport};
 
-/// 늦추는 정도입니다. 한 방향의 지연은 `round_trip_secs / 2`를 가운데로 `jitter_secs`의 폭 안에 있습니다.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// 왕복 시간의 상한(밀리초)입니다. 실행 옵션의 값(`Lag::parse`)에 적용됩니다.
+/// 클라이언트는 확인받지 못한 입력을 1초 분량(`INPUT_WINDOW_SECS`)까지만 보내 두고 그 뒤로는 1초에 하나씩만 보내므로, 왕복이 1초에 이르면 캐릭터가 조작을 따라오지 못해서 그보다 긴 지연은 해 볼 수 없습니다.
+pub const MAX_ROUND_TRIP_MS: u32 = 1000;
+
+/// 늦추는 정도입니다. 한 방향의 지연은 왕복의 절반을 가운데로 흔들림의 폭 안에 있습니다. 기본값은 지연이 없는 것입니다.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Lag {
-    round_trip_secs: f64,
-    jitter_secs: f64,
+    round_trip_ms: u32,
+    jitter_ms: u32,
 }
 
 impl Lag {
     /// 왕복 `round_trip_ms`이고 한 방향의 지연이 `jitter_ms`의 폭으로 흔들리는 지연입니다. 흔들림은 왕복보다 클 수 없으므로 왕복으로 줄입니다.
     pub fn new(round_trip_ms: u32, jitter_ms: u32) -> Lag {
         Lag {
-            round_trip_secs: f64::from(round_trip_ms) / 1000.0,
-            jitter_secs: f64::from(jitter_ms.min(round_trip_ms)) / 1000.0,
+            round_trip_ms,
+            jitter_ms: jitter_ms.min(round_trip_ms),
         }
+    }
+
+    /// 실행 옵션의 값 `RTT`나 `RTT:JITTER`를 해석합니다. 두 값은 밀리초이고 십진수의 숫자뿐이어야 합니다.
+    /// 왕복은 `MAX_ROUND_TRIP_MS` 이하, 흔들림은 왕복 이하여야 하고, 어긋난 값은 줄이지 않고 `None`으로 돌려줍니다.
+    pub fn parse(text: &str) -> Option<Lag> {
+        let (round_trip, jitter) = text.split_once(':').unwrap_or((text, "0"));
+        let round_trip_ms = whole_millis(round_trip)?;
+        let jitter_ms = whole_millis(jitter)?;
+        (round_trip_ms <= MAX_ROUND_TRIP_MS && jitter_ms <= round_trip_ms).then_some(Lag {
+            round_trip_ms,
+            jitter_ms,
+        })
+    }
+
+    pub fn round_trip_ms(self) -> u32 {
+        self.round_trip_ms
+    }
+
+    pub fn jitter_ms(self) -> u32 {
+        self.jitter_ms
     }
 
     /// `unit`(0 이상 1 이하)에 해당하는 한 방향의 지연(초)입니다.
     fn one_way_secs(self, unit: f64) -> f64 {
-        self.round_trip_secs / 2.0 + self.jitter_secs * (unit - 0.5)
+        f64::from(self.round_trip_ms) / 1000.0 / 2.0
+            + f64::from(self.jitter_ms) / 1000.0 * (unit - 0.5)
     }
+}
+
+/// 숫자(0~9)만으로 이루어진 밀리초입니다. 부호, 공백, 소수점, 숫자가 아닌 글자는 받지 않습니다.
+fn whole_millis(text: &str) -> Option<u32> {
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
 }
 
 /// 다른 접속 방식을 감싸서, 보내는 메시지와 받는 이벤트를 `Lag`만큼 늦춥니다.
@@ -214,6 +247,57 @@ mod tests {
         let lag = Lag::new(150, 50);
         assert_eq!(arrivals(lag, 7, 50), arrivals(lag, 7, 50));
         assert_ne!(arrivals(lag, 7, 50), arrivals(lag, 8, 50));
+    }
+
+    #[test]
+    fn a_round_trip_alone_or_with_a_jitter_in_milliseconds_is_read_as_a_lag() {
+        assert_eq!(Lag::parse("150"), Some(Lag::new(150, 0)));
+        assert_eq!(Lag::parse("150:50"), Some(Lag::new(150, 50)));
+        assert_eq!(Lag::parse("0"), Some(Lag::new(0, 0)));
+        assert_eq!(Lag::parse("0:0"), Some(Lag::new(0, 0)));
+        assert_eq!(Lag::parse("080:040"), Some(Lag::new(80, 40)));
+        let longest = MAX_ROUND_TRIP_MS.to_string();
+        assert_eq!(
+            Lag::parse(&format!("{longest}:{longest}")),
+            Some(Lag::new(MAX_ROUND_TRIP_MS, MAX_ROUND_TRIP_MS))
+        );
+    }
+
+    #[test]
+    fn anything_else_is_not_a_lag() {
+        let too_long = (MAX_ROUND_TRIP_MS + 1).to_string();
+        for bad in [
+            "",
+            " ",
+            ":",
+            ":50",
+            "150:",
+            "150:50:10",
+            " 150",
+            "150 ",
+            "150ms",
+            "1.5",
+            "-150",
+            "+150",
+            "1e2",
+            "0x96",
+            "１５０",
+            "abc",
+            "150:abc",
+            "99999999999",
+            "100:101",
+            too_long.as_str(),
+        ] {
+            assert_eq!(Lag::parse(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_lag_that_was_read_delays_like_the_one_made_from_its_numbers() {
+        assert_eq!(
+            arrivals(Lag::parse("150:50").unwrap(), 7, 50),
+            arrivals(Lag::new(150, 50), 7, 50)
+        );
     }
 
     #[test]

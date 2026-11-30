@@ -8,6 +8,7 @@ use caravan_protocol::{
 use super::{ARROWS, Control, ENTER, ESC, NamedControl, PASTE, Phrase, RecordColumn, TAB, clock};
 use crate::goal::Goal;
 use crate::hud::InviteKind;
+use crate::lag::MAX_ROUND_TRIP_MS;
 use crate::launch::{LaunchError, MAX_PROFILE_LEN};
 use crate::session::{Problem, WelcomeFault};
 use caravan_protocol::Disconnect;
@@ -281,6 +282,9 @@ fn launch_problem(err: &LaunchError) -> String {
         LaunchError::BadServerUrl(url) => {
             format!("server address must start with ws:// or wss://, got {url}")
         }
+        LaunchError::BadLag(lag) => format!(
+            "lag must be a round trip or round trip:jitter in milliseconds, with a round trip of 0-{MAX_ROUND_TRIP_MS} and a jitter no longer than the round trip (for example 150 or 150:50), got {lag}"
+        ),
         LaunchError::BadProfile(profile) => {
             format!("--profile must be 1-{MAX_PROFILE_LEN} letters, digits, - or _, got {profile}")
         }

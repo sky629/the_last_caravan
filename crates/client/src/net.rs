@@ -326,7 +326,7 @@ mod tests {
     }
 
     fn start_screen() -> Flow {
-        let launch = LaunchOptions::from_values(None, None, None, false);
+        let launch = LaunchOptions::from_values(None, None, None, false, None);
         Flow::new(launch, Memory::default(), None, Lang::En).0
     }
 
@@ -695,7 +695,7 @@ mod tests {
         assert_eq!(store.load().lang(), Some(Lang::En), "the last choice wins");
 
         let (restarted, _) = Flow::new(
-            LaunchOptions::from_values(None, None, None, false),
+            LaunchOptions::from_values(None, None, None, false, None),
             store.load(),
             None,
             Lang::Ko,

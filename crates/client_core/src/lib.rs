@@ -16,7 +16,7 @@
 //! - `boss`: 보스의 HP 막대, 노려지는 플레이어, 위험한 영역(내려찍기의 원, 돌진의 띠, 포효의 고리)과 경고의 남은 시간을 `Frame`에서 정합니다.
 //! - `input`: 키보드와 마우스의 상태를 입력 메시지로 바꾸고, 서버 Tick마다 하나씩 내보냅니다.
 //! - `iso`: 지면 좌표를 쿼터뷰 화면 좌표로 바꾸는 투영과 그리는 순서입니다.
-//! - `lag`: 보내고 받는 메시지를 정한 시간만큼 늦추는 접속 방식입니다. 실제 서버와 이 크레이트를 잇는 모의 연결의 시험이 왕복 지연을 만드는 데 씁니다.
+//! - `lag`: 보내고 받는 메시지를 정한 시간만큼 늦추는 접속 방식입니다. 실행 옵션(`--lag`, `?lag=`)이 클라이언트의 접속을 감싸는 데 쓰고, 모의 연결의 시험이 왕복 지연을 만드는 데도 씁니다.
 //! - `camera`: 카메라가 내 캐릭터를 따라가는 방식과, 화면 밖에 있는 마차와 보스를 가리키는 표시의 자리입니다.
 //! - `interp`: 스냅샷을 보관하고 100ms 이전의 방 모습을 보간해서 `Frame`으로 만듭니다.
 //! - `predict`: 내 캐릭터의 이동을 서버와 같은 계산(`advance`)으로 예측하고, `Frame`의 내 위치와 보는 방향을 예측한 값으로 바꿉니다.
@@ -69,7 +69,7 @@ pub use iso::{
     TILE_HEIGHT_PX, TILE_WIDTH_PX, circle_to_screen_radii, depth, ground_to_screen,
     screen_dir_to_ground, screen_to_ground, tile_centers,
 };
-pub use lag::{Lag, Lagged};
+pub use lag::{Lag, Lagged, MAX_ROUND_TRIP_MS};
 pub use launch::{DEFAULT_SERVER, LaunchError, LaunchOptions};
 pub use leave::{LeavePrompt, PromptStep, RoomKey};
 pub use memory::Memory;

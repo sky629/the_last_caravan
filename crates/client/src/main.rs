@@ -145,7 +145,7 @@ fn read_launch_options(_page: Option<&Page>) -> Result<LaunchOptions, LaunchErro
     LaunchOptions::from_args(&args)
 }
 
-/// 페이지 주소의 `?room=k7m2q&name=KANG&server=ws://...&debug-net`을 읽습니다. `?server=`가 없으면 페이지가 정한 서버에 접속합니다.
+/// 페이지 주소의 `?room=k7m2q&name=KANG&server=ws://...&debug-net&lag=150:50`을 읽습니다. `?server=`가 없으면 페이지가 정한 서버에 접속합니다.
 #[cfg(target_arch = "wasm32")]
 fn read_launch_options(page: Option<&Page>) -> Result<LaunchOptions, LaunchError> {
     let query = web_sys::window()
@@ -153,10 +153,10 @@ fn read_launch_options(page: Option<&Page>) -> Result<LaunchOptions, LaunchError
         .and_then(|search| web_sys::UrlSearchParams::new_with_str(&search).ok());
     let get = |name: &str| query.as_ref().and_then(|params| params.get(name));
     let debug_net = query.as_ref().is_some_and(|params| params.has("debug-net"));
-    let (room, name, server) = (get("room"), get("name"), get("server"));
+    let (room, name, server, lag) = (get("room"), get("name"), get("server"), get("lag"));
     match page {
-        Some(page) => LaunchOptions::from_page(room, name, server, debug_net, page),
-        None => LaunchOptions::from_values(room, name, server, debug_net),
+        Some(page) => LaunchOptions::from_page(room, name, server, debug_net, lag, page),
+        None => LaunchOptions::from_values(room, name, server, debug_net, lag),
     }
 }
 

@@ -9,6 +9,7 @@ use caravan_protocol::{
 use super::{ARROWS, Control, ENTER, ESC, NamedControl, PASTE, Phrase, RecordColumn, TAB, clock};
 use crate::goal::Goal;
 use crate::hud::InviteKind;
+use crate::lag::MAX_ROUND_TRIP_MS;
 use crate::launch::{LaunchError, MAX_PROFILE_LEN};
 use crate::session::{Problem, WelcomeFault};
 
@@ -288,6 +289,9 @@ fn launch_problem(err: &LaunchError) -> String {
         LaunchError::BadServerUrl(url) => {
             format!("서버 주소는 ws:// 또는 wss://로 시작해야 합니다 (입력: {url})")
         }
+        LaunchError::BadLag(lag) => format!(
+            "lag 값은 왕복 시간이거나 왕복 시간:흔들림이어야 하고 단위는 밀리초입니다. 왕복 시간은 0~{MAX_ROUND_TRIP_MS}이고 흔들림은 왕복 시간을 넘을 수 없습니다 (예: 150, 150:50, 입력: {lag})"
+        ),
         LaunchError::BadProfile(profile) => format!(
             "--profile 값은 영문자, 숫자, -, _로 1~{MAX_PROFILE_LEN}자여야 합니다 (입력: {profile})"
         ),
