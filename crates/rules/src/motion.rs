@@ -93,8 +93,7 @@ impl MotionTuning {
             ));
         }
         let tuning = MotionTuning { parts };
-        let fastest = (walk_speed * sprint_multiplier * swift_multiplier).max(crawl_speed);
-        let radii = tuning.tick_distance(fastest) / radius;
+        let radii = tuning.tick_distance(tuning.fastest_speed()) / radius;
         if radii >= MAX_PLAYER_STEPS_PER_TICK {
             return Err(format!(
                 "player speed must move a player fewer than {MAX_PLAYER_STEPS_PER_TICK} body radii in one tick, but the fastest player moves {radii}"
@@ -105,6 +104,12 @@ impl MotionTuning {
 
     pub fn parts(&self) -> MotionParts {
         self.parts
+    }
+
+    /// 플레이어가 스스로 움직이는 가장 빠른 속도(초당 타일)입니다. 달리면서 이동 속도 버프를 받은 속도와 기는 속도 가운데 큰 값입니다.
+    pub fn fastest_speed(&self) -> f32 {
+        let parts = self.parts;
+        (parts.walk_speed * parts.sprint_multiplier * parts.swift_multiplier).max(parts.crawl_speed)
     }
 
     /// 속도(초당 타일)로 한 Tick에 움직이는 거리입니다. 걸음의 수를 검사하는 `new`와 걸음을 나누는 `advance`가 이 식 하나를 씁니다.
