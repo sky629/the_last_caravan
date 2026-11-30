@@ -905,6 +905,50 @@ mod tests {
         }
     }
 
+    /// 밀려난 차이는 서 있는 동안 밀려나는 속도(스냅샷의 밀려나는 걸음)로 줄어듭니다. 그 속도가 스스로 움직이는 가장 빠른 속도보다 빨라도 그렇습니다.
+    /// 화면의 위치가 예측에 닿으면 그 속도를 잊으므로, 그 뒤에 고쳐진 차이는 스스로 움직이는 가장 빠른 속도까지만 줄어듭니다.
+    #[test]
+    fn a_push_is_caught_up_at_the_push_speed_which_is_forgotten_once_caught_up() {
+        let mut walker = Walker::new();
+        for _ in 0..20 {
+            walker.frame(&idle());
+        }
+        let fastest = walker.predictor.motion.fastest_speed();
+        let push_speed = 0.5 * 20.0;
+        assert!(push_speed > fastest, "{push_speed} against {fastest}");
+        walker.server_says(|snapshot, me| {
+            if let WireLife::Alive { interaction, .. } = &mut snapshot.players[me].life {
+                *interaction = Some(WireInteraction::Knocked {
+                    step: WireVec2::new(0.0, -0.5),
+                    ticks_left: 3,
+                });
+            }
+        });
+        let largest_step = |walker: &mut Walker| {
+            let mut last = walker.shown();
+            let mut largest: f32 = 0.0;
+            for _ in 0..30 {
+                let next = walker.frame(&idle());
+                largest = largest.max(next.distance(last));
+                last = next;
+            }
+            largest
+        };
+
+        let pushed = largest_step(&mut walker);
+        assert!(
+            pushed > fastest / 60.0 + ROUNDING && pushed <= push_speed / 60.0 + ROUNDING,
+            "the push was caught up by {pushed} tiles in a frame"
+        );
+        assert_eq!(walker.shown(), walker.target(&idle()), "and reached");
+        walker.server_says(|snapshot, me| snapshot.players[me].pos.x += 2.0);
+        let corrected = largest_step(&mut walker);
+        assert!(
+            corrected <= fastest / 60.0 + ROUNDING,
+            "a later correction moved {corrected} tiles in a frame"
+        );
+    }
+
     /// 달리다가 Shift를 떼면 그 입력 간격의 남은 시간도 달리고 다음 간격부터 걷습니다. 화면이 이미 그린 걸음을 되돌리지 않으므로,
     /// 예측과 화면의 위치가 뒤로 가지 않고 화면의 걸음이 걷는 걸음보다 짧아지지 않습니다. Shift를 떼는 때를 입력 간격 안에서 여러 곳으로 바꿉니다.
     #[test]

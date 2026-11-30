@@ -4,7 +4,9 @@ mod common;
 
 use caravan_client_core::{Controls, Gait, Lag, Session};
 use caravan_mock_link::{Frames, Link, Setup};
-use common::{FRAME_RATES_DOWN_TO_30, JITTERS_MS, PHASES_MS, SEEDS, keys, quiet, speeds_east};
+use common::{
+    FRAME_RATES_DOWN_TO_30, JITTERS_MS, PHASES_MS, ROUNDING, SEEDS, keys, quiet, speeds_east,
+};
 
 /// 걷기 시작해서 멈추기까지의 시간(초)입니다.
 const WALK_SECS: f64 = 0.6;
@@ -174,11 +176,13 @@ fn after_a_stop_the_shown_position_stops_changing_and_the_walking_picture_stands
 }
 
 /// 달리다가 동쪽 키를 누른 채로 Shift를 떼면, 화면의 내 위치는 그 프레임과 그 뒤에 뒤로 가지 않습니다.
-/// 모으던 입력을 걷는 속도로 다시 계산해서 이미 그린 걸음을 되돌리면 이 조건을 지키지 못합니다.
+/// 서버만 아는 일이 없었으면 걷는 속도보다 느려지지도 않습니다. 그 입력 간격의 남은 시간은 달리고, 다음 간격부터 걷기 때문입니다.
+/// 모으던 입력을 걷는 속도로 다시 계산해서 이미 그린 걸음을 되돌리면, 화면은 뒤로 가지 않더라도 그 차이를 줄이는 동안 걷는 속도보다 느리게 움직입니다.
 #[test]
-fn letting_go_of_shift_while_walking_never_moves_my_player_backwards() {
+fn letting_go_of_shift_while_walking_never_moves_my_player_backwards_or_slower_than_walking() {
+    let walk = quiet().player.speed;
     let mut failures = Vec::new();
-    let mut frames_seen = 0;
+    let (mut frames_seen, mut slowest, mut releases_compared) = (0, f32::MAX, 0);
     for (lag, seeds) in [
         (Lag::new(0, 0), &SEEDS[..1]),
         (Lag::new(150, 0), &SEEDS[..1]),
@@ -191,16 +195,36 @@ fn letting_go_of_shift_while_walking_never_moves_my_player_backwards() {
                         let frames = Frames::new(fps, phase, jitter);
                         let mut link = Link::join(Setup::new(quiet(), lag, frames, seed));
                         link.run_until(9.5, &script(Run::LetGoOfShift));
+                        let events = link.server_only_ticks();
                         let mut start = 1.0;
                         while start + WALK_SECS < link.elapsed() {
+                            let released = start + 0.3;
                             let walked = speeds_east(&link, start + 0.25, start + WALK_SECS);
                             frames_seen += walked.len();
                             if let Some((at, speed)) = walked.iter().find(|(_, speed)| *speed < 0.0)
                             {
                                 failures.push(format!(
-                                    "{lag:?} {fps} fps jitter {jitter} ms phase {phase} seed {seed}: at {at:.3} s, after Shift went up at {:.3} s, the shown position moved west at {speed:.3} tiles a second",
-                                    start + 0.3
+                                    "{lag:?} {fps} fps jitter {jitter} ms phase {phase} seed {seed}: at {at:.3} s, after Shift went up at {released:.3} s, the shown position moved west at {speed:.3} tiles a second"
                                 ));
+                            }
+                            // 놓기 전 0.5초부터 놓은 뒤까지 서버만 아는 일의 스냅샷을 받지 않았으면, 화면의 걸음은 예측의 걸음입니다.
+                            let quiet_link = !link.received.iter().any(|received| {
+                                events.contains(&received.tick)
+                                    && (released - 0.5..start + WALK_SECS)
+                                        .contains(&link.since_began(received.at))
+                            });
+                            if quiet_link {
+                                releases_compared += 1;
+                                let after = walked.iter().filter(|(at, _)| *at > released);
+                                if let Some((at, speed)) = after
+                                    .clone()
+                                    .find(|(_, speed)| *speed < walk * (1.0 - ROUNDING))
+                                {
+                                    failures.push(format!(
+                                        "{lag:?} {fps} fps jitter {jitter} ms phase {phase} seed {seed}: at {at:.3} s, after Shift went up at {released:.3} s, the shown position walked {speed:.3} tiles a second"
+                                    ));
+                                }
+                                slowest = after.map(|(_, speed)| *speed).fold(slowest, f32::min);
                             }
                             start += WALK_SECS + STAND_SECS;
                         }
@@ -210,8 +234,9 @@ fn letting_go_of_shift_while_walking_never_moves_my_player_backwards() {
         }
     }
     println!(
-        "{frames_seen} frames around letting go of Shift while walking, {} of them backwards",
+        "{frames_seen} frames around letting go of Shift while walking; {releases_compared} releases with nothing only the server knows walked at least {slowest:.3} tiles a second against {walk}; {} failures",
         failures.len()
     );
+    assert!(releases_compared > 100, "{releases_compared}");
     assert!(failures.is_empty(), "{failures:#?}");
 }
