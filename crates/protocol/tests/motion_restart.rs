@@ -1,19 +1,27 @@
 //! 스냅샷과 입장 안내만으로 이동을 다시 시작해도 서버와 같은 길을 가는지 확인합니다.
 //!
 //! 서버가 Tick을 끝낼 때마다 스냅샷을 만들고, 그 스냅샷에서 플레이어의 이동 상태(`WirePlayer::to_motion`)와 타일 지도(`Snapshot::tile_map`)를,
-//! 입장 안내에서 이동의 수치(`Welcome::motion_tuning`)를 되살립니다. 되살린 값으로 다음 Tick의 입력을 `advance`에 넘긴 결과가
+//! 입장 안내에서 이동의 수치(`Welcome::motion_tuning`)를 되살립니다. 스냅샷과 입장 안내는 전송 형식(`encode_server`와 `decode_server`)을 한 번 거친 값입니다.
+//! 되살린 값으로 다음 Tick의 입력을 `advance`에 넘긴 결과가
 //! 서버가 같은 입력으로 낸 다음 Tick의 이동과 비트까지 같아야 합니다. 입력은 서버가 쓰는 변환(`InputMsg::into_rules`)을 거칩니다.
 //! 되살린 이동 상태가 Tick마다 서버의 이동 상태와 같다는 것도 함께 확인합니다.
 //!
-//! 서버만 아는 일(쓰러짐, 하던 일의 시작과 끝, 밀려나기 시작함)이 일어나는 Tick은 되살린 상태가 알 수 없으므로 견주지 않고 따로 셉니다.
-//! 그 일이 일어난 뒤의 스냅샷에서 다시 시작하면 같은 길을 가므로, 이어지는 Tick은 모두 견줍니다.
+//! 서버만 아는 일이 일어나는 Tick은 스냅샷에서 다시 시작한 이동이 서버와 다른 길을 갈 수 있습니다. 그 일은 다음과 같습니다.
+//! - 쓰러짐과 사망, 하던 일(부활, 수리, 채집, 건설, 상자 열기)의 시작과 끝, 밀려나기 시작함. 이동 상태의 종류가 바뀌므로 `decided_by_the_server`가 가려내서 따로 셉니다.
+//! - 한 Tick 안에서 일이 시작되고 끝남. 이동 상태의 종류가 앞뒤로 같아서 가려내지 못합니다.
+//! - 건설하는 사람이 다음 포탑을 짓기 시작하면 몸이 밀려납니다(`Busy`에서 `Busy`). 종류가 같아서 가려내지 못합니다.
+//! - 같은 Tick에서 이동보다 먼저 타일이 바뀜. 다른 플레이어가 포탑을 짓기 시작하거나, 새 상자가 놓입니다.
+//! - 단계가 바뀌는 Tick. 원정이 시작되면 플레이어가 등장 지점으로 돌아가고, 새 낮이 시작되면 게이지가 가득 차며 상자의 타일에 서 있던 플레이어가 밀려납니다.
+//! - 결과 화면. 서버가 플레이어를 움직이지 않고 게이지도 채우지 않으므로, 스냅샷에서 `advance`를 부르면 서버와 다른 길을 갑니다. 이 사실은 시험이 따로 고정합니다.
+//!
+//! 종류가 바뀌는 일이 일어난 뒤의 스냅샷에서 다시 시작하면 같은 길을 가므로, 이어지는 Tick은 모두 견줍니다. 종류가 바뀌지 않는 일은 시험이 고른 상황에서 일어나지 않습니다.
 
 mod common;
 
 use caravan_protocol::{
-    InputMsg, RoomCode, SeatToken, Snapshot, Welcome, WireBossAct, WireBuffs, WireChest,
-    WireInteraction, WireLife, WireMotion, WireNightStep, WirePhase, WireStructureKind, WireTile,
-    WireTower, WireTowerState, WireVec2,
+    InputMsg, RoomCode, SeatToken, ServerMsg, Snapshot, Welcome, WireBossAct, WireBuffs, WireChest,
+    WireInteraction, WireLife, WireNightStep, WirePhase, WireStructureKind, WireTile, WireTower,
+    WireTowerState, WireVec2, decode_server, encode_server,
 };
 use caravan_rules::{
     Condition, Life, MonsterKind, Motion, MotionTuning, NightPlan, Pack, PlayerId, PlayerInput,
@@ -55,6 +63,11 @@ enum Verdict {
     ServerDecided,
 }
 
+/// 서버가 보낸 메시지를 클라이언트가 받는 모습으로 바꿉니다. 전송 형식으로 인코딩했다가 디코딩합니다.
+fn through_the_wire(msg: &ServerMsg) -> ServerMsg {
+    decode_server(&encode_server(msg)).expect("a message the server sends decodes")
+}
+
 /// 서버가 Tick마다 진행하는 방과, 그 방에 입장한 플레이어가 받은 입장 안내입니다.
 struct Room {
     sim: Sim,
@@ -63,17 +76,22 @@ struct Room {
 }
 
 impl Room {
-    /// 입장 안내는 첫 플레이어에게 보낸 것입니다. 고정된 세계의 값만 있으므로 어느 플레이어의 것이든 같습니다.
+    /// 입장 안내는 첫 플레이어에게 보낸 것이고, 전송 형식을 거친 값입니다. 고정된 세계의 값만 있으므로 어느 플레이어의 것이든 같습니다.
     fn new(mut sim: Sim, players: usize) -> (Room, Vec<PlayerId>) {
         let ids: Vec<PlayerId> = (0..players)
             .map(|_| sim.add_player().expect("the room has space"))
             .collect();
-        let welcome = Welcome::from_sim(
+        let sent = Welcome::from_sim(
             &sim,
             sim.player(ids[0]).expect("the player"),
             &room(),
             SeatToken([7; 16]),
         );
+        let ServerMsg::Welcome(welcome) = through_the_wire(&ServerMsg::Welcome(Box::new(sent)))
+        else {
+            panic!("a welcome stays a welcome on the wire");
+        };
+        let welcome = *welcome;
         let tuning = welcome.motion_tuning().expect("a valid tuning");
         (
             Room {
@@ -85,10 +103,20 @@ impl Room {
         )
     }
 
+    /// 서버가 지금 방의 모든 접속에 보내는 스냅샷입니다. 전송 형식을 거친 값입니다.
+    fn snapshot(&self) -> Snapshot {
+        let ServerMsg::Snapshot(snapshot) = through_the_wire(&ServerMsg::Snapshot(Box::new(
+            Snapshot::from_sim(&self.sim),
+        ))) else {
+            panic!("a snapshot stays a snapshot on the wire");
+        };
+        *snapshot
+    }
+
     /// 입력으로 서버를 한 Tick 진행하고, 진행하기 전의 스냅샷에서 되살린 상태로 `watched` 플레이어마다 같은 입력의 한 Tick을 계산해서 서버와 견줍니다.
     /// 견줄 수 없는 일(서버만 아는 일)이 있었는지는 플레이어마다 돌려줍니다.
     fn step(&mut self, inputs: &[(PlayerId, InputMsg)], watched: &[PlayerId]) -> Vec<Verdict> {
-        let snapshot = Snapshot::from_sim(&self.sim);
+        let snapshot = self.snapshot();
         let tiles = snapshot.tile_map(&self.welcome.world);
         let mut restarted: Vec<(PlayerId, Motion, PlayerInput)> = watched
             .iter()
@@ -162,7 +190,8 @@ fn kind_of(motion: &Motion) -> Kind {
     }
 }
 
-/// 이 Tick이 서버만 아는 일을 담고 있는지입니다. 상태의 종류가 바뀌었으면 그렇고, 마지막 걸음을 마친 밀려남이 끝나는 것은 `advance`가 아는 일이므로 아닙니다.
+/// 이 Tick이 서버만 아는 일 가운데 상태의 종류가 바뀌는 일을 담고 있는지입니다. 상태의 종류가 바뀌었으면 그렇고, 마지막 걸음을 마친 밀려남이 끝나는 것은 `advance`가 아는 일이므로 아닙니다.
+/// 종류가 바뀌지 않는 서버만 아는 일(파일의 설명)은 가려내지 못합니다.
 fn decided_by_the_server(before: &Motion, after: &Motion) -> bool {
     let knock_ended = matches!(
         before.condition,
@@ -248,16 +277,19 @@ fn quiet_day() -> Sim {
     })
 }
 
-#[test]
-fn walking_and_sprinting_everywhere_on_the_map_restarts_from_every_snapshot_with_the_servers_bits()
-{
-    let (mut room, ids) = Room::new(quiet_day(), 2);
+/// 두 플레이어가 맵을 마구 걷고 달리면서 `ticks` Tick 동안 Tick마다 스냅샷에서 다시 시작한 이동이 서버와 비트까지 같은지 확인합니다.
+/// 게이지가 가득 찼던 때, 일부만 줄었던 때, 달리지 못할 만큼 모자랐던 때가 있었는지와, 걸음이 벽이나 모서리나 맵의 끝에 막힌 Tick의 수를 돌려줍니다.
+fn walk_and_sprint_everywhere(
+    room: &mut Room,
+    ids: &[PlayerId],
+    ticks: u32,
+) -> ((bool, bool, bool), u32) {
     let mut random = Lcg(7);
     let mut directions = [(0.0, 0.0); 2];
     let mut sprinting = [false; 2];
     let mut stamina_seen = (false, false, false);
     let mut blocked_ticks = 0;
-    for tick in 0..1_600_u32 {
+    for tick in 0..ticks {
         // 방향은 15 Tick마다, 달리기는 40 Tick마다 바뀌고, 길이가 1보다 짧은 방향과 멈춤도 나옵니다.
         let mut inputs = Vec::new();
         for (index, id) in ids.iter().enumerate() {
@@ -276,13 +308,13 @@ fn walking_and_sprinting_everywhere_on_the_map_restarts_from_every_snapshot_with
         }
         let before: Vec<Vec2> = ids
             .iter()
-            .map(|id| room.sim.player(*id).unwrap().pos)
+            .map(|id| room.sim.player(*id).expect("the player").pos)
             .collect();
-        let verdicts = room.step(&inputs, &ids);
+        let verdicts = room.step(&inputs, ids);
         assert_eq!(verdicts, [Verdict::Same, Verdict::Same], "tick {tick}");
 
         for (index, id) in ids.iter().enumerate() {
-            let player = room.sim.player(*id).unwrap();
+            let player = room.sim.player(*id).expect("the player");
             let Condition::Alive { stamina, .. } = player.motion().condition else {
                 panic!("alive");
             };
@@ -297,6 +329,14 @@ fn walking_and_sprinting_everywhere_on_the_map_restarts_from_every_snapshot_with
             }
         }
     }
+    (stamina_seen, blocked_ticks)
+}
+
+#[test]
+fn walking_and_sprinting_everywhere_on_the_map_restarts_from_every_snapshot_with_the_servers_bits()
+{
+    let (mut room, ids) = Room::new(quiet_day(), 2);
+    let (stamina_seen, blocked_ticks) = walk_and_sprint_everywhere(&mut room, &ids, 1_600);
     assert!(
         stamina_seen == (true, true, true),
         "the gauge was full, partly spent and too low to run: {stamina_seen:?}"
@@ -305,6 +345,107 @@ fn walking_and_sprinting_everywhere_on_the_map_restarts_from_every_snapshot_with
         blocked_ticks >= 100,
         "the walk met walls, corners and the edge of the map: {blocked_ticks}"
     );
+}
+
+/// 야영지에서도 같은 길을 갑니다. 야영지의 타일 지도에는 채집 지점이 없고, 입장 안내가 싣는 채집 지점은 막지 않아야 합니다.
+#[test]
+fn walking_and_sprinting_everywhere_in_the_camp_restarts_from_every_snapshot_with_the_servers_bits()
+{
+    let (mut room, ids) = Room::new(Sim::new(Tuning::default(), Seed(1)), 2);
+    assert!(matches!(room.snapshot().phase, WirePhase::Camp { .. }));
+    let (stamina_seen, blocked_ticks) = walk_and_sprint_everywhere(&mut room, &ids, 1_200);
+    assert!(
+        matches!(room.snapshot().phase, WirePhase::Camp { .. }),
+        "nobody got ready, so the room stayed in the camp"
+    );
+    assert!(
+        stamina_seen == (true, true, true),
+        "the gauge was full, partly spent and too low to run: {stamina_seen:?}"
+    );
+    assert!(
+        blocked_ticks >= 50,
+        "the walk met walls, corners and the edge of the map: {blocked_ticks}"
+    );
+}
+
+/// 결과 화면에서는 서버가 플레이어를 움직이지 않고 게이지도 채우지 않습니다. 그래서 결과 화면의 스냅샷에서 `advance`를 부르면 걷고 게이지가 차서 서버의 다음 Tick과 다른 값이 됩니다.
+#[test]
+fn in_the_result_screen_the_server_moves_nobody_and_fills_no_gauge_so_a_walk_from_its_snapshot_leaves_the_servers_path()
+ {
+    // 마차의 체력이 1이어서 첫 몬스터가 마차를 부수면 패배의 결과 화면이 열립니다. 플레이어는 그 전에 달려서 게이지가 일부 줄어 있습니다.
+    let (mut room, ids) = Room::new(
+        sim_with(|t| {
+            t.camp.debrief_secs = 5.0;
+            t.wagon.max_hp = 1;
+            t.monsters.grunt.aggro_range = 0.1;
+            t.village.build_range = 0.5;
+            t.nights.spawn_distance = 2.0;
+            t.nights.spawn_lanes = 1;
+            t.nights.plans = vec![NightPlan {
+                waves: vec![Wave {
+                    packs: vec![Pack::always(MonsterKind::Grunt, 1)],
+                }],
+            }];
+            t.cycle.day_secs = 0.05;
+            t.nights.first_wave_delay_secs = 0.05;
+            t.guards.per_node = 0;
+            t.guards.per_chest = 0;
+        }),
+        1,
+    );
+    let me = ids[0];
+    let sprinting_east = walk(1, 1.0, 0.0, true);
+    let resting_east = walk(1, 1.0, 0.0, false);
+    for _ in 0..100 {
+        if matches!(room.snapshot().phase, WirePhase::Debrief { .. }) {
+            break;
+        }
+        room.step(&[(me, sprinting_east)], &[me]);
+    }
+    assert!(matches!(room.snapshot().phase, WirePhase::Debrief { .. }));
+
+    let gauge = |motion: &Motion| match motion.condition {
+        Condition::Alive { stamina, .. } => stamina.points(),
+        other => panic!("alive expected, got {other:?}"),
+    };
+    for _ in 0..20 {
+        let snapshot = room.snapshot();
+        let tiles = snapshot.tile_map(&room.welcome.world);
+        let wire = snapshot.players.iter().find(|p| p.id == me.0).unwrap();
+        let mut restarted = wire.to_motion(&room.tuning);
+        let served_before = room.sim.player(me).unwrap().motion();
+        assert!(gauge(&served_before) < 16_000, "the gauge is partly spent");
+
+        advance(
+            &mut restarted,
+            &resting_east.into_rules(),
+            &tiles,
+            &room.tuning,
+        );
+        room.sim
+            .step(&PlayerInputs::from([(me, resting_east.into_rules())]));
+
+        let served_after = room.sim.player(me).unwrap().motion();
+        assert_eq!(
+            bits(served_after.pos),
+            bits(served_before.pos),
+            "the server moves nobody in the result screen"
+        );
+        assert_eq!(
+            gauge(&served_after),
+            gauge(&served_before),
+            "the server fills no gauge in the result screen"
+        );
+        assert_ne!(
+            bits(restarted.pos),
+            bits(served_after.pos),
+            "a walk from the snapshot moves the player"
+        );
+        assert!(
+            gauge(&restarted) > gauge(&served_after),
+            "a walk from the snapshot fills the gauge"
+        );
+    }
 }
 
 /// 플레이어 둘이 마차 곁에서 시작하고, 몬스터가 첫 플레이어를 한 번에 쓰러뜨립니다. 쿨다운이 길어서 몬스터는 다시 공격하지 않습니다.
@@ -353,23 +494,10 @@ fn a_player_who_is_downed_crawls_and_then_dies_on_the_same_path_the_server_takes
             Verdict::ServerDecided => decided += 1,
             Verdict::Same => {}
         }
-        let life = &room.sim.player(downed).unwrap().life;
-        let wire = Snapshot::from_sim(&room.sim)
-            .players
-            .iter()
-            .find(|player| player.id == downed.0)
-            .unwrap()
-            .motion;
-        match life {
+        match room.sim.player(downed).unwrap().life {
             Life::Downed { .. } => crawled += 1,
             Life::Dead => dead_for += 1,
             Life::Alive { .. } => {}
-        }
-        if !matches!(life, Life::Alive { .. }) {
-            assert_eq!(
-                wire.stamina_points, 0,
-                "tick {tick}: only a living player has a gauge"
-            );
         }
     }
     assert_eq!(
@@ -585,8 +713,9 @@ fn a_player_pushed_by_the_boss_is_pushed_along_the_servers_steps_and_walks_on_wh
             WireBossAct::Charge { from, to, .. } => {
                 let (from, to) = (from.to_tiles(), to.to_tiles());
                 let middle = (from + to) * 0.5;
-                let toward = (middle - wire.pos.to_tiles()).normalize_or_zero();
-                let arrived = wire.pos.to_tiles().distance(middle) < 0.15;
+                let at = Vec2::new(wire.pos.x, wire.pos.y);
+                let toward = (middle - at).normalize_or_zero();
+                let arrived = at.distance(middle) < 0.15;
                 let (x, y) = if arrived {
                     (0.0, 0.0)
                 } else {
@@ -754,11 +883,11 @@ fn a_snapshot_with_values_no_server_sends_neither_panics_nor_stalls_the_walk() {
         walk(4, f32::NAN, f32::INFINITY, true),
     ]
     .map(InputMsg::into_rules);
-    let lives = |interaction| WireLife::Alive {
+    let lives = |interaction, stamina_points| WireLife::Alive {
         hp: 100,
         max_hp: 100,
         carried: 0,
-        stamina: 100,
+        stamina_points,
         interaction,
         build_refusal: None,
         buffs: WireBuffs::NONE,
@@ -775,15 +904,16 @@ fn a_snapshot_with_values_no_server_sends_neither_panics_nor_stalls_the_walk() {
             for points in [0, 1, 16_000, 16_001, u32::MAX] {
                 for ticks_left in [0, 1, 6, u32::MAX] {
                     let mut hostile = wire;
-                    hostile.motion = WireMotion {
-                        pos: WireVec2::new(x, y),
-                        stamina_points: points,
-                    };
-                    hostile.life = lives(Some(WireInteraction::Knocked {
+                    hostile.pos = WireVec2::new(x, y);
+                    let knocked = WireInteraction::Knocked {
                         step: WireVec2::new(step_x, step_y),
                         ticks_left,
-                    }));
-                    for life in [hostile.life, lives(None), WireLife::Dead] {
+                    };
+                    for life in [
+                        lives(Some(knocked), points),
+                        lives(None, points),
+                        WireLife::Dead,
+                    ] {
                         hostile.life = life;
                         let mut motion = hostile.to_motion(&room.tuning);
                         if let Condition::Alive { stamina, .. } = motion.condition {

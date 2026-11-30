@@ -59,9 +59,14 @@ fn nobody_has_a_buff_without_a_buff_tower_in_any_snapshot_of_the_camp_the_first_
             }
             for player in &snapshot.players {
                 attacked |= player.last_attack.is_some();
-                if let WireLife::Alive { buffs, stamina, .. } = player.life {
+                if let WireLife::Alive {
+                    buffs,
+                    stamina_points,
+                    ..
+                } = player.life
+                {
                     alive_players_seen += 1;
-                    sprinted |= stamina < 100;
+                    sprinted |= stamina_points < 16_000;
                     assert_eq!(
                         buffs,
                         WireBuffs::NONE,

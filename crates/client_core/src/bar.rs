@@ -7,13 +7,13 @@
 //!
 //! 칸이 밝은 조건은 서버가 그 키를 처리하는 조건과 같습니다. 밝은 칸의 키를 눌렀는데 아무 일도 없으면 안내가 거짓이 되기 때문입니다.
 //! 서버의 판정을 클라이언트가 다시 계산하지 않고, 서버가 스냅샷으로 알려 준 값(생명 상태, 하고 있는 일, 달리기 게이지, 든 무기, F의 안내,
-//! 보관함, 포탑의 수)과 입장 안내의 상한(포탑의 수의 상한, 건설 비용)만 읽습니다.
+//! 보관함, 포탑의 수)과 입장 안내의 상한(포탑의 수의 상한, 건설 비용)만 읽습니다. 달리기 게이지의 점수는 입장 안내의 이동 수치로 백분율을 구해서 읽습니다.
 //!
 //! | 칸 | 밝은 조건 | 서버의 근거 |
 //! |---|---|---|
 //! | 이동 | 야영지나 원정이고, 살아 있고 하고 있는 일이 없거나 쓰러져 있습니다 | 쓰러진 플레이어는 기어가고, 하고 있는 일이 있으면 움직이지 못합니다 |
 //! | 공격 | 야영지나 원정이고, 살아 있고 하고 있는 일이 없습니다 | 하고 있는 일이 있으면 공격하지 못합니다 |
-//! | 달리기 | 공격과 같고 달리기 게이지로 달릴 수 있습니다(스냅샷의 값이 0이 아닙니다) | 게이지가 달리는 Tick 하나의 비용에 모자라면 달리지 못합니다 |
+//! | 달리기 | 공격과 같고 달리기 게이지로 달릴 수 있습니다(게이지의 백분율이 0이 아닙니다) | 게이지가 달리는 Tick 하나의 비용에 모자라면 달리지 못합니다 |
 //! | 교체 | 공격과 같고 다른 칸에도 무기가 있습니다 | 한 칸만 차 있으면 바뀌지 않습니다 |
 //! | 상호작용 | 야영지나 원정이고, F가 지금 하고 있거나 시작할 일이 있습니다 | `Sim::prompt`와 하고 있는 일 |
 //! | 건설 | 원정이고, 살아 있고 건설하는 중이거나, 하고 있는 일이 없고 보관함이 비용 이상이고 포탑이 상한보다 적습니다 | 비용은 건설을 시작할 때 내고, 이어지는 건설은 비용과 상한을 보지 않습니다 |
@@ -26,7 +26,7 @@
 //! 이 표와 서버의 일치는 `agreement`의 테스트가 확인합니다. 상황마다 실제 `Sim`을 만들고, 칸마다 그 키를 눌렀을 때 서버가 받아 주는지를 칸의 밝기와 견줍니다.
 
 use caravan_protocol::{
-    WireInteraction, WireLife, WirePhase, WirePrompt, WireRepairTarget, WorldInfo,
+    Welcome, WireInteraction, WireLife, WirePhase, WirePrompt, WireRepairTarget,
 };
 
 use crate::interp::{Frame, PlayerView};
@@ -88,17 +88,15 @@ impl Stage {
 }
 
 impl ControlBar {
-    /// 내 캐릭터 `me`가 지금 `frame`에 있을 때의 조작 바입니다. `world`는 입장할 때 서버가 알려 준 포탑의 비용과 상한입니다.
-    pub fn of(me: &PlayerView, frame: &Frame, world: &WorldInfo, lang: Lang) -> ControlBar {
+    /// 내 캐릭터 `me`가 지금 `frame`에 있을 때의 조작 바입니다. `welcome`은 입장할 때 서버가 알려 준 포탑의 비용과 상한, 달리기 게이지의 수치입니다.
+    pub fn of(me: &PlayerView, frame: &Frame, welcome: &Welcome, lang: Lang) -> ControlBar {
+        let world = &welcome.world;
         let stage = Stage::of(&frame.phase);
         let (alive, interaction) = match me.life {
             WireLife::Alive { interaction, .. } => (true, interaction),
             WireLife::Downed { .. } | WireLife::Dead => (false, None),
         };
-        let stamina = match me.life {
-            WireLife::Alive { stamina, .. } => stamina,
-            WireLife::Downed { .. } | WireLife::Dead => 0,
-        };
+        let stamina = me.stamina_percent(welcome).unwrap_or(0);
         let free = alive && interaction.is_none();
         let crawling = matches!(me.life, WireLife::Downed { .. });
         let playing = stage != Stage::Debrief;
@@ -137,7 +135,7 @@ impl ControlBar {
             },
             named(NamedControl::Move, (free || crawling) && playing),
             named(NamedControl::Attack, free && playing),
-            // 스냅샷의 달리기 게이지는 다음 Tick에 달릴 수 없으면 0이고 달릴 수 있으면 1 이상입니다.
+            // 달리기 게이지의 백분율은 다음 Tick에 달릴 수 없으면 0이고 달릴 수 있으면 1 이상입니다.
             named(NamedControl::Sprint, free && playing && stamina > 0),
             named(NamedControl::Swap, free && playing && has_spare),
         ];
@@ -234,23 +232,28 @@ mod tests {
     const EN: Lang = Lang::En;
     const ME: u32 = 1;
 
-    fn world() -> WorldInfo {
+    /// 기본 수치에서 가득 찬 달리기 게이지의 점수입니다.
+    const FULL_GAUGE: u32 = 16_000;
+    /// 기본 수치에서 달리는 Tick 하나의 비용입니다.
+    const ONE_SPRINT_TICK: u32 = 200;
+
+    fn welcome() -> Welcome {
         let mut sim = Sim::new(Tuning::default(), Seed(1));
         let first = sim.add_player().unwrap();
         let room = RoomCode::parse("test").unwrap();
-        Welcome::from_sim(&sim, sim.player(first).unwrap(), &room, SeatToken([7; 16])).world
+        Welcome::from_sim(&sim, sim.player(first).unwrap(), &room, SeatToken([7; 16]))
     }
 
     fn cost_of(kind: WireStructureKind) -> u32 {
-        world().structure(kind).unwrap().build_cost
+        welcome().world.structure(kind).unwrap().build_cost
     }
 
-    fn alive(stamina: u8, interaction: Option<WireInteraction>) -> WireLife {
+    fn alive(stamina_points: u32, interaction: Option<WireInteraction>) -> WireLife {
         WireLife::Alive {
             hp: 100,
             max_hp: 100,
             carried: 0,
-            stamina,
+            stamina_points,
             interaction,
             build_refusal: None,
             buffs: WireBuffs::NONE,
@@ -286,7 +289,7 @@ mod tests {
     }
 
     fn healthy() -> PlayerView {
-        player(alive(100, None), two_weapons(), None)
+        player(alive(FULL_GAUGE, None), two_weapons(), None)
     }
 
     fn frame(phase: WirePhase, stash: u32) -> Frame {
@@ -335,7 +338,7 @@ mod tests {
     }
 
     fn bar_of(me: &PlayerView, frame: &Frame, lang: Lang) -> ControlBar {
-        ControlBar::of(me, frame, &world(), lang)
+        ControlBar::of(me, frame, &welcome(), lang)
     }
 
     /// 칸의 목록을 「키 글자 상태」로 적은 것입니다. 무기 칸은 키 대신 `-`를 씁니다.
@@ -404,7 +407,7 @@ mod tests {
 
     #[test]
     fn with_one_weapon_swapping_and_dropping_are_dark_and_the_empty_slot_says_so() {
-        let me = player(alive(100, None), one_weapon(), None);
+        let me = player(alive(FULL_GAUGE, None), one_weapon(), None);
         let bar = bar_of(&me, &frame(night(), 100), KO);
 
         assert_eq!(bar.cells[1].label, "빈 칸");
@@ -416,13 +419,13 @@ mod tests {
     }
 
     #[test]
-    fn sprint_is_dark_exactly_when_the_snapshot_says_zero() {
-        let tired = player(alive(0, None), two_weapons(), None);
+    fn sprint_is_dark_exactly_when_the_gauge_cannot_pay_one_tick() {
+        let tired = player(alive(ONE_SPRINT_TICK - 1, None), two_weapons(), None);
         let bar = bar_of(&tired, &frame(night(), 100), KO);
         assert_eq!(cell(&bar, "Shift").state, CellState::Inactive);
         assert_eq!(cell(&bar, "WASD").state, CellState::Active);
 
-        let rested = player(alive(1, None), two_weapons(), None);
+        let rested = player(alive(ONE_SPRINT_TICK, None), two_weapons(), None);
         assert_eq!(
             cell(&bar_of(&rested, &frame(night(), 100), KO), "Shift").state,
             CellState::Active
@@ -445,7 +448,7 @@ mod tests {
             ),
         ];
         for (prompt, ko, en) in cases {
-            let me = player(alive(100, None), two_weapons(), Some(prompt));
+            let me = player(alive(FULL_GAUGE, None), two_weapons(), Some(prompt));
             let (korean, english) = (bar_of(&me, &frame, KO), bar_of(&me, &frame, EN));
             assert_eq!(cell(&korean, "F").label, ko);
             assert_eq!(cell(&english, "F").label, en);
@@ -492,7 +495,7 @@ mod tests {
             ),
         ];
         for (interaction, label) in cases {
-            let me = player(alive(100, Some(interaction)), two_weapons(), None);
+            let me = player(alive(FULL_GAUGE, Some(interaction)), two_weapons(), None);
             let bar = bar_of(&me, &frame, KO);
             assert_eq!(cell(&bar, "F").label, label, "{interaction:?}");
             assert_eq!(cell(&bar, "F").state, CellState::Active, "{interaction:?}");
@@ -510,8 +513,8 @@ mod tests {
     fn while_building_only_b_is_lit_even_though_the_cost_is_paid_and_this_tower_fills_the_limit() {
         // 서버는 건설을 시작할 때 비용을 내고 짓는 중인 포탑을 목록에 넣으므로, 짓는 동안의 보관함은 비용보다 적고 포탑의 수는 상한에 닿아 있습니다.
         let cost = cost_of(WireStructureKind::Watchtower);
-        let mut limited = world();
-        limited.tower_limit = 1;
+        let mut limited = welcome();
+        limited.world.tower_limit = 1;
         let mut paid = frame(night(), cost - 1);
         paid.towers.push(WireTower {
             id: 1,
@@ -520,7 +523,7 @@ mod tests {
             state: WireTowerState::Building { progress: 0.1 },
         });
         let building = player(
-            alive(100, Some(WireInteraction::Building { tower: 1 })),
+            alive(FULL_GAUGE, Some(WireInteraction::Building { tower: 1 })),
             two_weapons(),
             None,
         );
@@ -537,7 +540,7 @@ mod tests {
     fn while_knocked_nothing_is_lit() {
         let knocked = player(
             alive(
-                100,
+                FULL_GAUGE,
                 Some(WireInteraction::Knocked {
                     step: WireVec2::new(0.25, 0.0),
                     ticks_left: 3,
@@ -580,8 +583,8 @@ mod tests {
 
     #[test]
     fn b_is_dark_when_the_towers_are_at_the_limit() {
-        let mut limited = world();
-        limited.tower_limit = 1;
+        let mut limited = welcome();
+        limited.world.tower_limit = 1;
         let mut with_tower = frame(night(), 1000);
         with_tower.towers.push(WireTower {
             id: 1,
@@ -593,7 +596,7 @@ mod tests {
         let at_limit = ControlBar::of(&healthy(), &with_tower, &limited, KO);
         assert_eq!(cell(&at_limit, "B").state, CellState::Inactive);
 
-        limited.tower_limit = 2;
+        limited.world.tower_limit = 2;
         let below = ControlBar::of(&healthy(), &with_tower, &limited, KO);
         assert_eq!(cell(&below, "B").state, CellState::Active);
     }
@@ -641,7 +644,7 @@ mod tests {
     #[test]
     fn in_the_camp_build_and_drop_are_dark_and_ready_toggles_its_label() {
         let me = player(
-            alive(100, None),
+            alive(FULL_GAUGE, None),
             two_weapons(),
             Some(WirePrompt::TakeWeapon(WireWeaponKind::Bow)),
         );
@@ -677,7 +680,7 @@ mod tests {
     #[test]
     fn on_the_result_screen_only_enter_is_lit_until_i_have_confirmed() {
         let me = player(
-            alive(100, None),
+            alive(FULL_GAUGE, None),
             two_weapons(),
             Some(WirePrompt::TakeWeapon(WireWeaponKind::Bow)),
         );
@@ -785,19 +788,19 @@ mod tests {
             debrief(&[]),
             debrief(&[ME]),
         ];
-        let world = world();
+        let welcome = welcome();
         let mut bars = Vec::new();
         for lang in [KO, EN] {
             for phase in &phases {
                 for loadout in &loadouts {
                     for prompt in &prompts {
                         for kind in STRUCTURES {
-                            let mut me = player(alive(100, None), *loadout, *prompt);
+                            let mut me = player(alive(FULL_GAUGE, None), *loadout, *prompt);
                             me.build_kind = kind;
                             bars.push(ControlBar::of(
                                 &me,
                                 &frame(phase.clone(), 1000),
-                                &world,
+                                &welcome,
                                 lang,
                             ));
                         }

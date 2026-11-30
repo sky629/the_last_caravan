@@ -98,7 +98,7 @@ impl InputMsg {
     }
 }
 
-/// 실수 둘로 정확히 싣는 벡터입니다. 입력의 방향, 이동을 이어서 계산하는 데 필요한 정확한 위치와 밀려나는 걸음에 씁니다.
+/// 실수 둘로 정확히 싣는 벡터입니다. 입력의 방향, 플레이어의 정확한 위치와 밀려나는 걸음에 씁니다.
 /// 받는 쪽이 검사하기 전의 값이므로 NaN이나 무한대일 수 있습니다.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct WireVec2 {

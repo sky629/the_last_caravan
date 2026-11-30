@@ -6,8 +6,8 @@
 //! 모든 값은 지금 그리는 `Frame`에서 오므로, 막대는 그 피해를 일으킨 공격이 화면에 나타난 뒤에 줄어듭니다.
 
 use caravan_protocol::{
-    RoomCode, WireInteraction, WireLife, WireMember, WireNightStep, WireOutcome, WirePhase,
-    WireRecordRow, WireRepairTarget, WireReport, WireTowerState, WorldInfo,
+    RoomCode, Welcome, WireInteraction, WireLife, WireMember, WireNightStep, WireOutcome,
+    WirePhase, WireRecordRow, WireRepairTarget, WireReport, WireTowerState, WorldInfo,
 };
 use caravan_rules::Team;
 
@@ -326,8 +326,8 @@ impl Hud {
                 seat: Seat::of(me.id),
                 meter: my_meter(me, lang),
             });
-            hud.bar = Some(ControlBar::of(me, frame, &joined.welcome.world, lang));
-            hud.stamina = stamina_meter(me, lang);
+            hud.bar = Some(ControlBar::of(me, frame, &joined.welcome, lang));
+            hud.stamina = stamina_meter(me, &joined.welcome, lang);
             // 결과 화면에서는 세계가 멈춰 있고 F와 B를 처리하지 않습니다. 그래서 원정이 끝난 순간에 멈춘 안내(진행 막대, 거절 이유, 출혈 시간)는 보여 주지 않습니다.
             if matches!(frame.phase, WirePhase::Debrief { .. }) {
                 return hud;
@@ -623,16 +623,13 @@ fn my_meter(me: &PlayerView, lang: Lang) -> Meter {
     }
 }
 
-/// 내 달리기 게이지입니다. 서버가 백분율을 보내므로 100에 대한 비율입니다. 쓰러졌거나 사망했으면 게이지가 없습니다.
-fn stamina_meter(me: &PlayerView, lang: Lang) -> Option<Meter> {
-    match me.life {
-        WireLife::Alive { stamina, .. } => Some(Meter {
-            label: lang.say(&Phrase::Stamina),
-            fraction: bar_fraction(u32::from(stamina), 100),
-            tone: Tone::Stamina,
-        }),
-        WireLife::Downed { .. } | WireLife::Dead => None,
-    }
+/// 내 달리기 게이지입니다. 게이지의 점수에서 서버와 같은 식으로 구한 백분율이므로 100에 대한 비율입니다. 쓰러졌거나 사망했으면 게이지가 없습니다.
+fn stamina_meter(me: &PlayerView, welcome: &Welcome, lang: Lang) -> Option<Meter> {
+    me.stamina_percent(welcome).map(|percent| Meter {
+        label: lang.say(&Phrase::Stamina),
+        fraction: bar_fraction(u32::from(percent), 100),
+        tone: Tone::Stamina,
+    })
 }
 
 fn ally_meter(ally: &PlayerView, lang: Lang) -> Meter {
@@ -826,14 +823,15 @@ fn whole_secs(secs: f32) -> u32 {
 mod tests {
     use super::*;
     use caravan_protocol::{
-        ClientEvent, PlayerName, RoomCode, SeatToken, ServerMsg, Welcome, WireAim, WireBoss,
-        WireBossAct, WireBuffs, WireBuildRefusal, WireCannotBuild, WireLoadout, WireMonsterEffects,
-        WireMonsterKind, WireNode, WirePrompt, WireRoster, WireShot, WireStructureKind, WireTile,
-        WireTower, WireWagon, WireWeaponKind,
+        ClientEvent, PlayerName, RoomCode, SeatToken, ServerMsg, Snapshot, Welcome, WireAim,
+        WireBoss, WireBossAct, WireBuffs, WireBuildRefusal, WireCannotBuild, WireLoadout,
+        WireMonsterEffects, WireMonsterKind, WireNode, WirePrompt, WireRoster, WireShot,
+        WireStructureKind, WireTile, WireTower, WireWagon, WireWeaponKind,
     };
-    use caravan_rules::{Seed, Sim, Team, Tuning, Vec2};
+    use caravan_rules::{MoveDir, PlayerInput, PlayerInputs, Seed, Sim, Start, Team, Tuning, Vec2};
 
-    use crate::interp::{MonsterView, PlayerView};
+    use crate::bar::CellState;
+    use crate::interp::{MonsterView, PlayerView, SnapshotBuffer};
     use crate::launch::DEFAULT_SERVER;
     use crate::leave::LeavePrompt;
     use crate::start::JoinRequest;
@@ -877,7 +875,7 @@ mod tests {
             hp,
             max_hp: 100,
             carried: 0,
-            stamina: 100,
+            stamina_points: 16_000,
             interaction: None,
             build_refusal: None,
             buffs: WireBuffs::NONE,
@@ -1039,12 +1037,12 @@ mod tests {
         assert_eq!(hud.allies[2].meter.tone, Tone::Gone);
     }
 
-    fn alive_with_stamina(stamina: u8) -> WireLife {
+    fn alive_with_stamina(stamina_points: u32) -> WireLife {
         WireLife::Alive {
             hp: 100,
             max_hp: 100,
             carried: 0,
-            stamina,
+            stamina_points,
             interaction: None,
             build_refusal: None,
             buffs: WireBuffs::NONE,
@@ -1052,7 +1050,7 @@ mod tests {
     }
 
     #[test]
-    fn my_stamina_is_a_bar_under_my_hp_that_follows_the_percentage_from_the_server() {
+    fn my_stamina_is_a_bar_under_my_hp_that_follows_the_percentage_of_the_gauge() {
         let session = session_in_room();
         let full = Hud::of(
             &session,
@@ -1065,23 +1063,96 @@ mod tests {
         assert_eq!(meter.fraction, 1.0);
         assert_eq!(meter.tone, Tone::Stamina);
 
-        for (percent, fraction) in [(40, 0.4), (1, 0.01), (0, 0.0)] {
-            let me = player(YOU, alive_with_stamina(percent));
+        // 기본 수치에서 가득 찬 값은 16,000점이고 달리는 Tick 하나의 비용은 200점입니다. 비용에 모자란 점수는 0%로, 비용을 낼 수 있는 점수는 1%로 보입니다.
+        for (points, fraction) in [(6_400, 0.4), (200, 0.01), (199, 0.0), (0, 0.0)] {
+            let me = player(YOU, alive_with_stamina(points));
             let hud = Hud::of(&session, Some(&frame(vec![me])), INVITE, EN);
             let meter = hud.stamina.expect("a living player has a gauge");
             assert!(
                 (meter.fraction - fraction).abs() < 1e-6,
-                "{percent} percent gave {}",
+                "{points} points gave {}",
                 meter.fraction
             );
         }
-        let over = player(YOU, alive_with_stamina(250));
+        let over = player(YOU, alive_with_stamina(40_000));
         let hud = Hud::of(&session, Some(&frame(vec![over])), INVITE, EN);
         assert_eq!(
             hud.stamina.unwrap().fraction,
             1.0,
             "never more than a full bar"
         );
+    }
+
+    /// 막대와 달리기 칸이 Tick마다 서버가 `Stamina::percent`로 구하는 값을 따릅니다. 스냅샷은 점수를 싣고 백분율은 클라이언트가 입장 안내의 수치로 구하므로,
+    /// 가득 찬 값이 다른 서버(30Hz에 달리기 5초)에서도 같아야 합니다. 게이지는 달리는 동안 가득 찬 값에서 비용에 모자란 값까지 줄었다가 쉬는 동안 다시 찹니다.
+    #[test]
+    fn the_stamina_bar_and_the_sprint_cell_follow_the_servers_percentage_at_every_tick_of_a_run() {
+        let servers: [fn(&mut Tuning); 2] = [
+            |_| {},
+            |t| {
+                t.tick_hz = 30;
+                t.sprint.sprint_secs = 5.0;
+            },
+        ];
+        for adjust in servers {
+            let mut tuning = Tuning::default();
+            adjust(&mut tuning);
+            tuning.camp.start = Start::AtOnce;
+            tuning.guards.per_node = 0;
+            tuning.guards.per_chest = 0;
+            let tick_hz = tuning.tick_hz;
+            let mut sim = Sim::new(tuning, Seed(1));
+            let id = sim.add_player().unwrap();
+            let room = RoomCode::parse("test").unwrap();
+            let welcome =
+                Welcome::from_sim(&sim, sim.player(id).unwrap(), &room, SeatToken([7; 16]));
+            let session = session_in_room_with(|joined| *joined = welcome);
+            let mut snapshots = SnapshotBuffer::new(tick_hz);
+
+            let mut seen = (false, false, false);
+            for tick in 0..600_u32 {
+                let east = tick / 25 % 2 == 0;
+                let inputs = PlayerInputs::from([(
+                    id,
+                    PlayerInput {
+                        move_dir: MoveDir::new(if east { 1.0 } else { -1.0 }, 0.0),
+                        sprint: tick >= 20 && tick % 300 < 200,
+                        ..PlayerInput::default()
+                    },
+                )]);
+                sim.step(&inputs);
+                snapshots.push(Snapshot::from_sim(&sim));
+                let frame = snapshots.sample_at(sim.tick() as f64).unwrap();
+
+                let served = sim.player(id).unwrap().stamina_percent(sim.tuning());
+                let hud = Hud::of(&session, Some(&frame), INVITE, EN);
+                let fraction = hud.stamina.expect("a living player has a gauge").fraction;
+                assert!(
+                    (fraction - f32::from(served) / 100.0).abs() < 1e-6,
+                    "tick {tick}: the server says {served} percent, the bar shows {fraction}"
+                );
+                let sprint = hud
+                    .bar
+                    .expect("the bar is drawn")
+                    .cells
+                    .into_iter()
+                    .find(|cell| cell.key.as_deref() == Some("Shift"))
+                    .expect("the sprint cell");
+                assert_eq!(
+                    sprint.state == CellState::Active,
+                    served > 0,
+                    "tick {tick}: {served} percent"
+                );
+                seen.0 |= served == 100;
+                seen.1 |= (1..100).contains(&served);
+                seen.2 |= served == 0;
+            }
+            assert_eq!(
+                seen,
+                (true, true, true),
+                "the gauge was full, partly spent and too low to run"
+            );
+        }
     }
 
     #[test]
@@ -1398,7 +1469,7 @@ mod tests {
             hp: 100,
             max_hp: 100,
             carried: 0,
-            stamina: 100,
+            stamina_points: 16_000,
             interaction: Some(interaction),
             build_refusal: None,
             buffs: WireBuffs::NONE,
@@ -1410,7 +1481,7 @@ mod tests {
             hp: 100,
             max_hp: 100,
             carried: 0,
-            stamina: 100,
+            stamina_points: 16_000,
             interaction: None,
             build_refusal: None,
             buffs: WireBuffs { haste, swift },
@@ -1459,7 +1530,7 @@ mod tests {
     #[test]
     fn the_stamina_of_another_player_is_not_shown() {
         let session = session_in_room();
-        let tired_ally = player(2, alive_with_stamina(5));
+        let tired_ally = player(2, alive_with_stamina(800));
         let hud = Hud::of(
             &session,
             Some(&frame(vec![player(YOU, alive(100)), tired_ally])),
@@ -1620,7 +1691,7 @@ mod tests {
                 hp: 100,
                 max_hp: 100,
                 carried: 0,
-                stamina: 100,
+                stamina_points: 16_000,
                 interaction: Some(WireInteraction::Reviving {
                     target: 2,
                     progress: 0.5,
@@ -1645,7 +1716,7 @@ mod tests {
                 hp: 100,
                 max_hp: 100,
                 carried: 0,
-                stamina: 100,
+                stamina_points: 16_000,
                 interaction: Some(WireInteraction::Repairing {
                     target: WireRepairTarget::Tower { tower: 1 },
                     stash_short: false,
@@ -1670,7 +1741,7 @@ mod tests {
                 hp: 100,
                 max_hp: 100,
                 carried: 0,
-                stamina: 100,
+                stamina_points: 16_000,
                 interaction: Some(WireInteraction::Repairing {
                     target: WireRepairTarget::Wagon,
                     stash_short: false,
@@ -1696,7 +1767,7 @@ mod tests {
                 hp: 100,
                 max_hp: 100,
                 carried: 0,
-                stamina: 100,
+                stamina_points: 16_000,
                 interaction: Some(WireInteraction::Repairing {
                     target: WireRepairTarget::Wagon,
                     stash_short,
@@ -1765,7 +1836,7 @@ mod tests {
                 hp: 100,
                 max_hp: 100,
                 carried: 3,
-                stamina: 100,
+                stamina_points: 16_000,
                 interaction: Some(WireInteraction::Gathering { node: 1 }),
                 build_refusal: None,
                 buffs: WireBuffs::NONE,
@@ -1787,7 +1858,7 @@ mod tests {
                 hp: 100,
                 max_hp: 100,
                 carried: 0,
-                stamina: 100,
+                stamina_points: 16_000,
                 interaction: Some(WireInteraction::Opening {
                     chest: 3,
                     progress: 0.4,
@@ -1823,7 +1894,7 @@ mod tests {
                 hp: 100,
                 max_hp: 100,
                 carried: 7,
-                stamina: 100,
+                stamina_points: 16_000,
                 interaction: None,
                 build_refusal: None,
                 buffs: WireBuffs::NONE,
@@ -1855,7 +1926,7 @@ mod tests {
                 hp: 100,
                 max_hp: 100,
                 carried: 0,
-                stamina: 100,
+                stamina_points: 16_000,
                 interaction: Some(WireInteraction::Building { tower: 2 }),
                 build_refusal: None,
                 buffs: WireBuffs::NONE,
@@ -1897,7 +1968,7 @@ mod tests {
                     hp: 100,
                     max_hp: 100,
                     carried: 0,
-                    stamina: 100,
+                    stamina_points: 16_000,
                     interaction: None,
                     build_refusal: Some(WireBuildRefusal {
                         tile: WireTile { x: 3, y: 4 },
@@ -1925,7 +1996,7 @@ mod tests {
                 hp: 100,
                 max_hp: 100,
                 carried: 0,
-                stamina: 100,
+                stamina_points: 16_000,
                 interaction: None,
                 build_refusal: Some(WireBuildRefusal {
                     tile: WireTile { x: 3, y: 4 },
@@ -2542,7 +2613,7 @@ mod tests {
                 hp: 100,
                 max_hp: 100,
                 carried: 0,
-                stamina: 100,
+                stamina_points: 16_000,
                 interaction: Some(WireInteraction::Repairing {
                     target: WireRepairTarget::Tower { tower: 1 },
                     stash_short: false,
@@ -2822,7 +2893,7 @@ mod tests {
                 hp: 61,
                 max_hp: 100,
                 carried: 10,
-                stamina: 40,
+                stamina_points: 6_400,
                 interaction: None,
                 build_refusal: Some(WireBuildRefusal {
                     tile: WireTile { x: 3, y: 4 },

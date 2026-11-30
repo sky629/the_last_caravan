@@ -3,6 +3,7 @@
 //! 전송 형식의 타입은 규칙의 타입과 따로 정의합니다. 규칙의 내부 표현이 바뀌어도 전송 형식은 이 파일에서만 고칩니다.
 //! 값은 클라이언트가 수치표를 읽지 않고 곧바로 그릴 수 있게 정합니다.
 //! 시간은 Tick이 아니라 초로, 진행도는 0.0에서 1.0 사이의 실수로, 위치와 방향은 `units`의 정수로 보냅니다.
+//! 다만 플레이어의 위치는 이동을 서버와 같은 계산으로 이어 가는 데 필요하므로 정수로 줄이지 않고 실수로 싣습니다.
 //! 번호는 규칙의 번호 타입이 아니라 `u32`입니다. 규칙의 타입은 전송 형식에 나타나지 않습니다.
 //!
 //! 몬스터는 수백 마리일 수 있으므로 `WireMonster` 하나가 postcard로 9바이트 안팎이 되게 정했습니다
@@ -285,10 +286,10 @@ pub struct WireAttack {
 pub struct WirePlayer {
     pub id: u32,
     pub team: u8,
-    /// 그리는 데 쓰는 위치입니다. 1/128 타일 눈금으로 줄였으므로 이동을 이어서 계산하는 데는 `motion`의 위치를 씁니다.
-    pub pos: WirePos,
-    /// 이 플레이어의 이동을 서버와 같은 계산으로 이어 가는 데 필요한 정확한 값입니다. 모든 플레이어의 것을 같은 스냅샷에 싣습니다.
-    pub motion: WireMotion,
+    /// 지면 좌표(타일)입니다. 그리는 데도, 이동을 서버와 같은 계산으로 이어 가는 데도 이 값을 씁니다. 모든 플레이어의 것을 같은 스냅샷에 싣습니다.
+    /// 1/128 타일 눈금(`WirePos`)으로 줄이지 않고 그대로 싣습니다. 막힌 타일의 모서리를 향해 걷는 동안에는 눈금 하나의 차이가
+    /// 모서리의 어느 쪽으로 미끄러지는지를 바꾸므로, 줄인 위치에서 이어 간 계산은 서버와 다른 자리에 이릅니다.
+    pub pos: WireVec2,
     pub facing: WireAngle,
     pub life: WireLife,
     /// 서버가 마지막으로 처리한 입력의 순서 번호입니다. 야영지와 원정과 결과 화면의 스냅샷이 모두 싣습니다.
@@ -304,52 +305,16 @@ pub struct WirePlayer {
     pub build_kind: WireStructureKind,
 }
 
-/// 이동을 같은 계산으로 이어 가는 데 필요한 값 가운데 `WirePlayer`의 다른 필드에 없는 정확한 값입니다.
-/// 살아 있는지, 하고 있는 일, 밀려나는 걸음, 이동 속도 버프는 `WirePlayer::life`에 있고, 보는 방향은 `facing`에 있습니다.
-///
-/// 위치와 게이지를 눈금이나 백분율로 줄이지 않고 그대로 싣습니다. 막힌 타일의 모서리를 향해 걷는 동안에는 눈금 하나(1/128 타일)의 차이가
-/// 모서리의 어느 쪽으로 미끄러지는지를 바꾸므로, 줄인 위치에서 이어 간 계산은 서버와 다른 자리에 이릅니다.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct WireMotion {
-    /// 지면 좌표(타일)입니다.
-    pub pos: WireVec2,
-    /// 달리기 게이지의 점수입니다. 살아 있지 않으면 0입니다. 가득 찬 값은 수치(`WireMotionTuning`)가 정합니다.
-    pub stamina_points: u32,
-}
-
-impl WireMotion {
-    /// 서버가 `Player::motion()`을 싣는 값으로 바꿉니다. `Motion`의 필드와 `Condition`의 갈래를 모두 이름으로 받으므로,
-    /// 이동을 정하는 값이 늘면 여기서 컴파일되지 않고 무엇을 실을지 정하게 됩니다.
-    pub fn of(motion: &Motion) -> WireMotion {
-        let Motion {
-            pos,
-            facing: _,
-            condition,
-        } = motion;
-        WireMotion {
-            pos: WireVec2::new(pos.x, pos.y),
-            stamina_points: match condition {
-                Condition::Alive {
-                    stamina,
-                    work: _,
-                    swift: _,
-                } => stamina.points(),
-                Condition::Downed | Condition::Dead => 0,
-            },
-        }
-    }
-}
-
 impl WirePlayer {
     /// 이 플레이어의 이동 상태입니다. 서버의 `Player::motion()`과 같은 값이고, 보는 방향만 256단계로 줄인 값입니다.
     /// 값은 믿을 수 없는 입력입니다. 게이지는 가득 찬 값으로 줄이고, 위치와 밀려나는 걸음은 이동 계산(`advance`)이 유한하지 않은 값을 옮기지 않고 걸음의 수를 자릅니다.
-    /// `WirePlayer`와 `WireLife`와 `WireInteraction`을 모두 이름으로 받으므로, 이동에 쓰는 값이 늘면 여기서 컴파일되지 않고 그 값이 이동에 쓰이는지 정하게 됩니다.
+    /// `WirePlayer`와 `WireLife`와 `WireInteraction`을 모두 이름으로 받고 `Motion`과 `Condition`의 필드를 모두 채우므로,
+    /// 이동에 쓰는 값이 전송 형식이나 이동 상태에 늘면 여기서 컴파일되지 않고 그 값을 어디서 읽을지 정하게 됩니다.
     pub fn to_motion(&self, t: &MotionTuning) -> Motion {
         let WirePlayer {
             id: _,
             team: _,
-            pos: _,
-            motion,
+            pos,
             facing,
             life,
             last_input_seq: _,
@@ -363,12 +328,12 @@ impl WirePlayer {
                 hp: _,
                 max_hp: _,
                 carried: _,
-                stamina: _,
+                stamina_points,
                 interaction,
                 build_refusal: _,
                 buffs: WireBuffs { haste: _, swift },
             } => Condition::Alive {
-                stamina: Stamina::from_points(motion.stamina_points, t),
+                stamina: Stamina::from_points(*stamina_points, t),
                 work: match interaction {
                     None => Work::Free,
                     Some(WireInteraction::Knocked { step, ticks_left }) => Work::Knocked {
@@ -376,11 +341,20 @@ impl WirePlayer {
                         ticks_left: *ticks_left,
                     },
                     Some(
-                        WireInteraction::Reviving { .. }
-                        | WireInteraction::Repairing { .. }
-                        | WireInteraction::Building { .. }
-                        | WireInteraction::Gathering { .. }
-                        | WireInteraction::Opening { .. },
+                        WireInteraction::Reviving {
+                            target: _,
+                            progress: _,
+                        }
+                        | WireInteraction::Repairing {
+                            target: _,
+                            stash_short: _,
+                        }
+                        | WireInteraction::Building { tower: _ }
+                        | WireInteraction::Gathering { node: _ }
+                        | WireInteraction::Opening {
+                            chest: _,
+                            progress: _,
+                        },
                     ) => Work::Busy,
                 },
                 swift: *swift,
@@ -392,7 +366,7 @@ impl WirePlayer {
             WireLife::Dead => Condition::Dead,
         };
         Motion {
-            pos: Vec2::new(motion.pos.x, motion.pos.y),
+            pos: Vec2::new(pos.x, pos.y),
             facing: facing.to_direction(),
             condition,
         }
@@ -477,8 +451,9 @@ pub enum WireLife {
         max_hp: u32,
         /// 들고 있는 자원입니다. 상한은 `Welcome`의 `carry_capacity`입니다.
         carried: u32,
-        /// 달리기 게이지가 가득 찬 값에 대한 백분율입니다(0에서 100). 다음 Tick에 달릴 수 없으면 0이고 달릴 수 있으면 1 이상입니다. 모든 클라이언트가 받고, 화면은 자기 것만 표시합니다.
-        stamina: u8,
+        /// 달리기 게이지의 점수입니다. 가득 찬 값은 수치(`WireMotionTuning`)가 정하고, 화면에 보이는 백분율은 이 점수와 수치로 `Stamina::percent`가 구합니다.
+        /// 모든 클라이언트가 받고, 화면은 자기 것만 표시합니다. 쓰러지면 게이지가 사라지므로 `Alive`에만 있습니다.
+        stamina_points: u32,
         /// 상호작용 키나 건설 키가 지금 하고 있는 일입니다.
         interaction: Option<WireInteraction>,
         /// 건설 키를 누르고 있지만 세울 수 없을 때의 이유입니다. 모든 클라이언트가 받고, 화면은 자기 것만 표시합니다.
@@ -669,7 +644,8 @@ impl Snapshot {
     /// 이 스냅샷의 Tick이 끝났을 때 서버의 타일 지도(`Sim::tiles`)와 같은 지도입니다. 서버 밖에서 이동을 이어서 계산할 때 막힌 곳을 아는 곳입니다.
     /// 장애물과 마차는 언제나 막습니다. 채집 지점은 야영지가 아닐 때 막고, 포탑(짓는 중인 것도)과 열지 않은 상자는 스냅샷에 있는 것을 막습니다.
     /// 입장 안내는 야영지에서도 원정의 채집 지점을 싣지만, 야영지에는 채집 지점이 없으므로 막지 않습니다.
-    /// 맵 밖의 타일은 무시하므로 어떤 포탑과 상자의 자리도 받지만, 맵의 크기는 `check_welcome`을 통과한 입장 안내의 것이어야 합니다.
+    /// 맵 밖의 타일은 무시하므로 어떤 포탑과 상자의 자리도 받습니다. 비용은 맵의 크기와 장애물의 수와 넓이에 따라 늘어납니다.
+    /// `check_welcome`을 통과한 입장 안내는 장애물의 수와 장애물과 마차가 덮는 타일의 합을 제한하므로 비용이 그 안에 있습니다. 통과하지 않은 입장 안내로도 패닉하지는 않습니다.
     pub fn tile_map(&self, world: &WorldInfo) -> TileMap {
         let size = world.size.to_tiles();
         let obstacles: Vec<_> = world.obstacles.iter().map(|rect| rect.to_rect()).collect();
@@ -872,7 +848,7 @@ fn wire_player(sim: &Sim, player: &Player) -> WirePlayer {
             hp: *hp,
             max_hp: tuning.player.max_hp,
             carried: *carried,
-            stamina: stamina.percent(&tuning.motion()),
+            stamina_points: stamina.points(),
             interaction: interaction
                 .as_ref()
                 .map(|interaction| wire_interaction(sim, player, interaction)),
@@ -888,8 +864,7 @@ fn wire_player(sim: &Sim, player: &Player) -> WirePlayer {
     WirePlayer {
         id: player.id.0,
         team: player.team.0,
-        pos: WirePos::from_tiles(player.pos),
-        motion: WireMotion::of(&player.motion()),
+        pos: WireVec2::new(player.pos.x, player.pos.y),
         facing: WireAngle::from_direction(player.facing),
         life,
         last_input_seq: player.last_input_seq,

@@ -148,7 +148,7 @@ pub fn alive_player(id: u32) -> PlayerView {
             hp: 100,
             max_hp: 100,
             carried: 0,
-            stamina: 100,
+            stamina_points: 16_000,
             interaction: None,
             build_refusal: None,
             buffs: WireBuffs::NONE,

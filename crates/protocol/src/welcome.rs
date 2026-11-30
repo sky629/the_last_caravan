@@ -193,7 +193,7 @@ impl WorldInfo {
 
 impl Welcome {
     /// 이 입장 안내가 알리는, 서버와 같은 이동의 수치입니다. 이동의 전제를 지키지 않는 수치는 이유를 설명하는 영어 문장으로 거절합니다.
-    /// `MotionParts`를 만드는 곳이 이 함수 하나이고 필드를 모두 이름으로 받으므로, 이동의 수치가 늘면 여기서 컴파일되지 않고 어디서 읽을지 정하게 됩니다.
+    /// 입장 안내에서 `MotionParts`를 만드는 곳은 이 함수 하나이고(서버는 규칙의 `Tuning::motion`으로 만듭니다) 필드를 모두 이름으로 받으므로, 이동의 수치가 늘면 여기서 컴파일되지 않고 어디서 읽을지 정하게 됩니다.
     pub fn motion_tuning(&self) -> Result<MotionTuning, String> {
         let WireMotionTuning {
             walk_speed,

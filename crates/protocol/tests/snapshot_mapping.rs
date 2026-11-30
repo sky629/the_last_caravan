@@ -22,6 +22,11 @@ fn room() -> RoomCode {
     RoomCode::parse("test").expect("a valid room code")
 }
 
+/// 플레이어의 지면 좌표(타일)입니다.
+fn tiles_of(player: &WirePlayer) -> Vec2 {
+    Vec2::new(player.pos.x, player.pos.y)
+}
+
 fn step(sim: &mut Sim, inputs: &PlayerInputs, ticks: u32) {
     for _ in 0..ticks {
         sim.step(inputs);
@@ -131,18 +136,14 @@ fn a_fresh_expedition_maps_to_the_numbers_in_the_tuning_table() {
         panic!("one player expected, got {:?}", snapshot.players);
     };
     assert_eq!((player.id, player.team), (1, 0));
-    assert_eq!(
-        player.pos.to_tiles(),
-        Vec2::new(32.0, 29.5),
-        "first spawn point"
-    );
+    assert_eq!(player.pos, WireVec2::new(32.0, 29.5), "first spawn point");
     assert_eq!(
         player.life,
         WireLife::Alive {
             hp: 100,
             max_hp: 100,
             carried: 0,
-            stamina: 100,
+            stamina_points: 16_000,
             interaction: None,
             build_refusal: None,
             buffs: WireBuffs::NONE,
@@ -805,7 +806,7 @@ fn a_downed_player_and_the_reviver_show_the_same_progress() {
             hp: 30,
             max_hp: 100,
             carried: 0,
-            stamina: 100,
+            stamina_points: 16_000,
             interaction: None,
             build_refusal: None,
             buffs: WireBuffs::NONE,
@@ -884,7 +885,7 @@ fn a_gatherer_the_load_it_carries_and_a_dropped_pile_show_on_the_wire() {
             hp: 100,
             max_hp: 100,
             carried: 1,
-            stamina: 100,
+            stamina_points: 16_000,
             interaction: Some(WireInteraction::Gathering { node: 1 }),
             build_refusal: None,
             buffs: WireBuffs::NONE,
@@ -962,8 +963,8 @@ fn a_repairer_is_marked_while_the_stash_cannot_pay_the_next_pulse() {
 }
 
 #[test]
-fn a_sprinting_player_runs_farther_and_the_stamina_on_the_wire_drains() {
-    // 20 Tick(1초) 동안 달리면 가득 찬 게이지(4초)의 4분의 1이 줄어서 75퍼센트이고, 걷는 속도 4의 1.6배로 6.4타일을 갑니다.
+fn a_sprinting_player_runs_farther_and_the_stamina_points_on_the_wire_drain() {
+    // 20 Tick(1초) 동안 달리면 가득 찬 게이지(4초)의 4분의 1이 줄어서 16,000점에서 12,000점이 되고, 걷는 속도 4의 1.6배로 6.4타일을 갑니다.
     let mut sim = sim_with(|_| {});
     let runner = sim.add_player().unwrap();
     let sprinting = PlayerInputs::from([(
@@ -974,19 +975,46 @@ fn a_sprinting_player_runs_farther_and_the_stamina_on_the_wire_drains() {
             ..PlayerInput::default()
         },
     )]);
-    let stamina = |sim: &Sim| match Snapshot::from_sim(sim).players[0].life {
-        WireLife::Alive { stamina, .. } => stamina,
+    let stamina_points = |sim: &Sim| match Snapshot::from_sim(sim).players[0].life {
+        WireLife::Alive { stamina_points, .. } => stamina_points,
         other => panic!("alive expected, got {other:?}"),
     };
-    assert_eq!(stamina(&sim), 100, "full when the player joins");
+    assert_eq!(stamina_points(&sim), 16_000, "full when the player joins");
 
     step(&mut sim, &sprinting, 20);
 
-    assert_eq!(stamina(&sim), 75);
-    let x = Snapshot::from_sim(&sim).players[0].pos.to_tiles().x;
+    assert_eq!(stamina_points(&sim), 12_000);
+    let x = Snapshot::from_sim(&sim).players[0].pos.x;
     assert!(
-        (x - (32.0 + 6.4)).abs() <= WirePos::MAX_ERROR_TILES,
+        (x - (32.0 + 6.4)).abs() < 1e-4,
         "ran 6.4 tiles from x = 32, got {x}"
+    );
+}
+
+#[test]
+fn the_position_of_a_player_on_the_wire_is_the_position_of_the_server_and_not_rounded_to_the_grid()
+{
+    let mut sim = sim_with(|_| {});
+    let id = sim.add_player().unwrap();
+    let walking = PlayerInputs::from([(
+        id,
+        PlayerInput {
+            move_dir: MoveDir::new(0.6, 0.8),
+            sprint: true,
+            ..PlayerInput::default()
+        },
+    )]);
+    let mut off_the_grid = 0;
+    for tick in 0..60 {
+        sim.step(&walking);
+        let served = sim.player(id).unwrap().pos;
+        let wire = Snapshot::from_sim(&sim).players[0].pos;
+        assert_eq!(bits(Vec2::new(wire.x, wire.y)), bits(served), "tick {tick}");
+        off_the_grid += usize::from(WirePos::from_tiles(served).to_tiles() != served);
+    }
+    assert!(
+        off_the_grid >= 30,
+        "the walk left the 1/128 grid: {off_the_grid}"
     );
 }
 
@@ -1088,7 +1116,7 @@ fn a_rifle_shot_puts_the_end_of_its_line_in_the_last_attack_and_a_swing_puts_non
         )])
     };
     // 플레이어는 (32, 29.5)에 서 있고, 소총의 사거리는 12타일이며, 동쪽의 12타일 안에는 막힌 곳이 없습니다.
-    let start = Snapshot::from_sim(&sim).players[0].pos.to_tiles();
+    let start = tiles_of(&Snapshot::from_sim(&sim).players[0]);
 
     step(&mut sim, &aim_east(true, false), 1);
 
@@ -1409,7 +1437,7 @@ fn a_charge_its_dash_the_push_it_causes_and_the_roar_reach_the_wire_in_order() {
                 lane = Some((from, to));
                 let (from, to) = (from.to_tiles(), to.to_tiles());
                 let middle = (from + to) * 0.5;
-                let me_at = player.map_or(from, |player| player.pos.to_tiles());
+                let me_at = player.map_or(from, tiles_of);
                 let toward = (middle - me_at).normalize_or_zero();
                 let arrived = me_at.distance(middle) < 0.15;
                 inputs = PlayerInputs::from([(
@@ -1440,7 +1468,7 @@ fn a_charge_its_dash_the_push_it_causes_and_the_roar_reach_the_wire_in_order() {
                 ..
             } = player.life
         {
-            pushed.push(player.pos.to_tiles());
+            pushed.push(tiles_of(player));
             knocks.push((step, ticks_left));
             let Some(Life::Alive {
                 interaction:
@@ -1803,8 +1831,10 @@ fn every_value_the_movement_reads_is_restored_from_the_wire() {
     let base = wire_of(&sim, id);
     let alive = |change: &dyn Fn(&mut WireLife)| {
         let mut wire = base;
-        wire.motion.pos = WireVec2::new(12.345_678, 7.654_321);
-        wire.motion.stamina_points = 123;
+        wire.pos = WireVec2::new(12.345_678, 7.654_321);
+        if let WireLife::Alive { stamina_points, .. } = &mut wire.life {
+            *stamina_points = 123;
+        }
         change(&mut wire.life);
         wire.to_motion(&motion)
     };

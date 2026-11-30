@@ -15,8 +15,8 @@ use caravan_protocol::{
     RejectReason, SeatToken, ServerMsg, Snapshot, StructureKindInfo, WeaponInfo, Welcome, WireAim,
     WireAngle, WireAttack, WireBoss, WireBossAct, WireBuffs, WireBuildRefusal, WireCannotBuild,
     WireChest, WireDelivery, WireGroundWeapon, WireInteraction, WireLife, WireLoadout, WireMember,
-    WireMonster, WireMonsterKind, WireMonsterStatus, WireMotion, WireMotionTuning, WireNightStep,
-    WireNode, WireOutcome, WirePhase, WirePile, WirePlayer, WirePos, WireProjectile, WirePrompt,
+    WireMonster, WireMonsterKind, WireMonsterStatus, WireMotionTuning, WireNightStep, WireNode,
+    WireOutcome, WirePhase, WirePile, WirePlayer, WirePos, WireProjectile, WirePrompt,
     WireRecordRow, WireRect, WireRepairTarget, WireReport, WireRoster, WireShot, WireStruck,
     WireStructureKind, WireTile, WireTower, WireTowerState, WireVec2, WireWagon, WireWeaponKind,
     WorldInfo, decode_client, decode_server, encode_client, encode_server,
@@ -510,17 +510,13 @@ fn a_busy_snapshot_matches_golden_bytes() {
             WirePlayer {
                 id: 1,
                 team: 0,
-                pos: WirePos { x: 1536, y: 1216 },
-                motion: WireMotion {
-                    pos: WireVec2::new(12.0, 9.5),
-                    stamina_points: 12_000,
-                },
+                pos: WireVec2::new(12.0, 9.5),
                 facing: WireAngle(64),
                 life: WireLife::Alive {
                     hp: 70,
                     max_hp: 100,
                     carried: 4,
-                    stamina: 60,
+                    stamina_points: 12_000,
                     interaction: Some(WireInteraction::Reviving {
                         target: 2,
                         progress: 0.5,
@@ -547,11 +543,7 @@ fn a_busy_snapshot_matches_golden_bytes() {
             WirePlayer {
                 id: 2,
                 team: 0,
-                pos: WirePos { x: 1536, y: 1856 },
-                motion: WireMotion {
-                    pos: WireVec2::new(12.0, 14.5),
-                    stamina_points: 0,
-                },
+                pos: WireVec2::new(12.0, 14.5),
                 facing: WireAngle(192),
                 life: WireLife::Downed {
                     bleed_secs_left: 2.5,
@@ -614,11 +606,10 @@ fn a_busy_snapshot_matches_golden_bytes() {
             0x02, // players: 길이 2
             // 플레이어 1: 살아 있고 2번을 부활시키는 중
             0x01, 0x00, // id, team
-            0x80, 0x0C, 0xC0, 0x09, // pos 1536, 1216
-            0x00, 0x00, 0x40, 0x41, 0x00, 0x00, 0x18, 0x41, // motion.pos 12.0, 9.5
-            0xE0, 0x5D, // motion.stamina_points 12000
+            0x00, 0x00, 0x40, 0x41, 0x00, 0x00, 0x18, 0x41, // pos 12.0, 9.5
             0x40, // facing 64
-            0x00, 0x46, 0x64, 0x04, 0x3C, // Alive, hp 70, max_hp 100, carried 4, stamina 60
+            0x00, 0x46, 0x64, 0x04, // Alive, hp 70, max_hp 100, carried 4
+            0xE0, 0x5D, // stamina_points 12000
             0x01, 0x00, 0x02, 0x00, 0x00, 0x00,
             0x3F, // interaction: 있음, Reviving, target 2, progress 0.5
             0x00, // build_refusal: 없음
@@ -631,9 +622,7 @@ fn a_busy_snapshot_matches_golden_bytes() {
             0x01, // build_kind: SlowTower
             // 플레이어 2: 쓰러졌고 25%까지 부활됨
             0x02, 0x00, // id, team
-            0x80, 0x0C, 0xC0, 0x0E, // pos 1536, 1856
-            0x00, 0x00, 0x40, 0x41, 0x00, 0x00, 0x68, 0x41, // motion.pos 12.0, 14.5
-            0x00, // motion.stamina_points 0
+            0x00, 0x00, 0x40, 0x41, 0x00, 0x00, 0x68, 0x41, // pos 12.0, 14.5
             0xC0, // facing 192
             0x01, 0x00, 0x00, 0x20, 0x40, // Downed, bleed_secs_left 2.5
             0x01, 0x00, 0x00, 0x80, 0x3E, // revive_progress: 있음, 0.25
@@ -818,17 +807,13 @@ fn a_site_a_refusal_a_builder_two_repairers_a_gatherer_an_opener_and_a_dead_play
     let alive_with = |id, interaction, build_refusal, buffs| WirePlayer {
         id,
         team: 0,
-        pos: WirePos { x: 0, y: 0 },
-        motion: WireMotion {
-            pos: WireVec2::ZERO,
-            stamina_points: 0,
-        },
+        pos: WireVec2::ZERO,
         facing: WireAngle(0),
         life: WireLife::Alive {
             hp: 100,
             max_hp: 100,
             carried: 3,
-            stamina: 100,
+            stamina_points: 16_000,
             interaction,
             build_refusal,
             buffs,
@@ -923,11 +908,11 @@ fn a_site_a_refusal_a_builder_two_repairers_a_gatherer_an_opener_and_a_dead_play
             0x00, // nodes: 길이 0
             0x00, // piles: 길이 0
             0x07, // players: 길이 7
-            0x03, 0x00, 0x00, 0x00, // id 3, team, pos 0 0
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, // motion: pos 0 0, stamina_points 0
+            0x03, 0x00, // id 3, team
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // pos 0 0
             0x00, // facing 0
-            0x00, 0x64, 0x64, 0x03, 0x64, // Alive, hp 100, max_hp 100, carried 3, stamina 100
+            0x00, 0x64, 0x64, 0x03, // Alive, hp 100, max_hp 100, carried 3
+            0x80, 0x7D, // stamina_points 16000
             0x01, 0x01, 0x00, 0x01,
             0x00, // interaction: 있음, Repairing, Tower, tower 1, stash_short 거짓
             0x00, // build_refusal: 없음
@@ -936,11 +921,11 @@ fn a_site_a_refusal_a_builder_two_repairers_a_gatherer_an_opener_and_a_dead_play
             0x00, 0x00, // loadout: 든 무기 Sword, 다른 칸 없음
             0x00, // prompt: 없음
             0x00, // build_kind: Watchtower
-            0x04, 0x00, 0x00, 0x00, // id 4, team, pos 0 0
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, // motion: pos 0 0, stamina_points 0
+            0x04, 0x00, // id 4, team
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // pos 0 0
             0x00, // facing 0
-            0x00, 0x64, 0x64, 0x03, 0x64, // Alive, hp 100, max_hp 100, carried 3, stamina 100
+            0x00, 0x64, 0x64, 0x03, // Alive, hp 100, max_hp 100, carried 3
+            0x80, 0x7D, // stamina_points 16000
             0x00, // interaction: 없음
             0x01, 0x04, 0x05, 0x04, // build_refusal: 있음, tile 4 5, WouldBlockPath
             0x01, 0x00, // buffs: 공격 속도 있음, 이동 속도 없음
@@ -948,11 +933,11 @@ fn a_site_a_refusal_a_builder_two_repairers_a_gatherer_an_opener_and_a_dead_play
             0x00, 0x00, // loadout: 든 무기 Sword, 다른 칸 없음
             0x01, 0x00, // prompt: 있음, OpenChest
             0x02, // build_kind: StunTower
-            0x05, 0x00, 0x00, 0x00, // id 5, team, pos 0 0
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, // motion: pos 0 0, stamina_points 0
+            0x05, 0x00, // id 5, team
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // pos 0 0
             0x00, // facing 0
-            0x00, 0x64, 0x64, 0x03, 0x64, // Alive, hp 100, max_hp 100, carried 3, stamina 100
+            0x00, 0x64, 0x64, 0x03, // Alive, hp 100, max_hp 100, carried 3
+            0x80, 0x7D, // stamina_points 16000
             0x01, 0x02, 0x01, // interaction: 있음, Building, tower 1
             0x00, // build_refusal: 없음
             0x00, 0x01, // buffs: 공격 속도 없음, 이동 속도 있음
@@ -960,11 +945,11 @@ fn a_site_a_refusal_a_builder_two_repairers_a_gatherer_an_opener_and_a_dead_play
             0x00, 0x00, // loadout: 든 무기 Sword, 다른 칸 없음
             0x00, // prompt: 없음
             0x00, // build_kind: Watchtower
-            0x07, 0x00, 0x00, 0x00, // id 7, team, pos 0 0
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, // motion: pos 0 0, stamina_points 0
+            0x07, 0x00, // id 7, team
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // pos 0 0
             0x00, // facing 0
-            0x00, 0x64, 0x64, 0x03, 0x64, // Alive, hp 100, max_hp 100, carried 3, stamina 100
+            0x00, 0x64, 0x64, 0x03, // Alive, hp 100, max_hp 100, carried 3
+            0x80, 0x7D, // stamina_points 16000
             0x01, 0x03, 0x02, // interaction: 있음, Gathering, node 2
             0x00, // build_refusal: 없음
             0x01, 0x01, // buffs: 공격 속도 있음, 이동 속도 있음
@@ -972,11 +957,11 @@ fn a_site_a_refusal_a_builder_two_repairers_a_gatherer_an_opener_and_a_dead_play
             0x00, 0x00, // loadout: 든 무기 Sword, 다른 칸 없음
             0x00, // prompt: 없음
             0x00, // build_kind: Watchtower
-            0x08, 0x00, 0x00, 0x00, // id 8, team, pos 0 0
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, // motion: pos 0 0, stamina_points 0
+            0x08, 0x00, // id 8, team
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // pos 0 0
             0x00, // facing 0
-            0x00, 0x64, 0x64, 0x03, 0x64, // Alive, hp 100, max_hp 100, carried 3, stamina 100
+            0x00, 0x64, 0x64, 0x03, // Alive, hp 100, max_hp 100, carried 3
+            0x80, 0x7D, // stamina_points 16000
             0x01, 0x01, 0x01, 0x01, // interaction: 있음, Repairing, Wagon, stash_short 참
             0x00, // build_refusal: 없음
             0x00, 0x00, // buffs: 없음
@@ -984,11 +969,11 @@ fn a_site_a_refusal_a_builder_two_repairers_a_gatherer_an_opener_and_a_dead_play
             0x00, 0x00, // loadout: 든 무기 Sword, 다른 칸 없음
             0x00, // prompt: 없음
             0x00, // build_kind: Watchtower
-            0x09, 0x00, 0x00, 0x00, // id 9, team, pos 0 0
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, // motion: pos 0 0, stamina_points 0
+            0x09, 0x00, // id 9, team
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // pos 0 0
             0x00, // facing 0
-            0x00, 0x64, 0x64, 0x03, 0x64, // Alive, hp 100, max_hp 100, carried 3, stamina 100
+            0x00, 0x64, 0x64, 0x03, // Alive, hp 100, max_hp 100, carried 3
+            0x80, 0x7D, // stamina_points 16000
             0x01, 0x04, 0x03, 0x00, 0x00, 0x00,
             0x3F, // interaction: 있음, Opening, chest 3, progress 0.5
             0x00, // build_refusal: 없음
@@ -997,9 +982,8 @@ fn a_site_a_refusal_a_builder_two_repairers_a_gatherer_an_opener_and_a_dead_play
             0x00, 0x00, // loadout: 든 무기 Sword, 다른 칸 없음
             0x00, // prompt: 없음
             0x00, // build_kind: Watchtower
-            0x06, 0x00, 0x00, 0x00, // id 6, team, pos 0 0
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, // motion: pos 0 0, stamina_points 0
+            0x06, 0x00, // id 6, team
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // pos 0 0
             0x00, // facing 0
             0x02, // Dead
             0x00, 0x00, // last_input_seq 0, last_attack 없음
@@ -1133,17 +1117,13 @@ fn a_pushed_player_is_interaction_variant_five_then_the_step_and_the_ticks_left(
     snapshot.players = vec![WirePlayer {
         id: 3,
         team: 0,
-        pos: WirePos { x: 0, y: 0 },
-        motion: WireMotion {
-            pos: WireVec2::ZERO,
-            stamina_points: 0,
-        },
+        pos: WireVec2::ZERO,
         facing: WireAngle(0),
         life: WireLife::Alive {
             hp: 100,
             max_hp: 100,
             carried: 3,
-            stamina: 100,
+            stamina_points: 16_000,
             interaction: Some(WireInteraction::Knocked {
                 step: WireVec2::new(0.5, -0.25),
                 ticks_left: 3,
@@ -1171,11 +1151,11 @@ fn a_pushed_player_is_interaction_variant_five_then_the_step_and_the_ticks_left(
             0x00, // nodes: 길이 0
             0x00, // piles: 길이 0
             0x01, // players: 길이 1
-            0x03, 0x00, 0x00, 0x00, // id 3, team, pos 0 0
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, // motion: pos 0 0, stamina_points 0
+            0x03, 0x00, // id 3, team
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // pos 0 0
             0x00, // facing 0
-            0x00, 0x64, 0x64, 0x03, 0x64, // Alive, hp 100, max_hp 100, carried 3, stamina 100
+            0x00, 0x64, 0x64, 0x03, // Alive, hp 100, max_hp 100, carried 3
+            0x80, 0x7D, // stamina_points 16000
             0x01, 0x05, // interaction: 있음, Knocked
             0x00, 0x00, 0x00, 0x3F, 0x00, 0x00, 0x80, 0xBE, // step 0.5, -0.25
             0x03, // ticks_left 3
