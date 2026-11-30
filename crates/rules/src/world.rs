@@ -35,8 +35,8 @@ use crate::spatial::MonsterGrid;
 use crate::structures::{Tower, TowerState, Wagon};
 use crate::tuning::{BossTuning, Debuff, Tuning};
 
-pub use tiles::Tile;
-pub(crate) use tiles::{TileMap, TileUse};
+pub(crate) use tiles::TileUse;
+pub use tiles::{Tile, TileMap};
 
 /// 원정과 야영지 동안 변하는 상태 전체입니다. `Sim`이 하나만 가집니다.
 /// 순회 순서가 번호 순서로 정해지도록 `HashMap` 대신 `BTreeMap`을 씁니다. 그래야 같은 입력이 항상 같은 결과를 냅니다.

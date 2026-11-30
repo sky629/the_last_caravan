@@ -258,7 +258,7 @@ impl Scenario {
 
     /// 플레이어의 달리기 게이지를 모두 비웁니다. 쓰러졌거나 사망한 플레이어에게는 아무 일도 하지 않습니다.
     pub fn drain_stamina(&mut self, id: PlayerId) {
-        let t = self.sim.tuning().clone();
+        let t = self.sim.tuning().motion();
         if let Life::Alive { stamina, .. } = &mut self.player_mut(id).life {
             while stamina.can_spend(&t) {
                 stamina.spend(&t);

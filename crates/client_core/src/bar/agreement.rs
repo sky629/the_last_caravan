@@ -15,9 +15,9 @@
 
 use caravan_protocol::{RoomCode, SeatToken, Snapshot, Welcome};
 use caravan_rules::{
-    AimDir, CannotBuild, Finale, Interaction, Life, Loadout, MonsterKind, Move, MoveDir, NightPlan,
-    Pack, Phase, PlayerId, PlayerInput, PlayerInputs, Prompt, RepairTarget, Seed, Sim, Stage,
-    Start, Tile, Tuning, Vec2, Wave, WeaponKind,
+    AimDir, CannotBuild, Finale, Interaction, Loadout, MonsterKind, Move, MoveDir, NightPlan, Pack,
+    Phase, PlayerId, PlayerInput, PlayerInputs, Prompt, RepairTarget, Seed, Sim, Stage, Start,
+    Tile, Tuning, Vec2, Wave, WeaponKind,
 };
 
 use super::{CellState, ControlBar};
@@ -94,16 +94,8 @@ impl Key {
         let player = sim.player(me).expect("the player is in the room");
         match self {
             Key::Move => format!("{:?}", player.pos),
-            Key::Sprint => format!(
-                "{:?}",
-                matches!(
-                    player.life,
-                    Life::Alive {
-                        sprinting: true,
-                        ..
-                    }
-                )
-            ),
+            // 달리면 같은 방향으로 걸을 때보다 멀리 가므로, 달렸는지는 위치의 차이로 드러납니다. 게이지가 모자라서 달리지 못하면 위치가 같습니다.
+            Key::Sprint => format!("{:?}", player.pos),
             Key::Attack => format!("{:?}", player.last_attack),
             Key::Swap => format!("{:?}", player.loadout),
             Key::Act => format!(

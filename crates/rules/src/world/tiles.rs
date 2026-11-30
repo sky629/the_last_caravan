@@ -87,7 +87,8 @@ const OFFSETS: [(i32, i32); 8] = [
 /// `nearest_free`가 살펴보는 가장 바깥 고리의 크기입니다.
 const NEAREST_FREE_RINGS: i32 = 8;
 
-pub(crate) struct TileMap {
+#[derive(Debug, PartialEq)]
+pub struct TileMap {
     cols: u16,
     rows: u16,
     uses: Vec<TileUse>,
@@ -98,9 +99,16 @@ pub(crate) struct TileMap {
 impl TileMap {
     /// 장애물과 마차를 표에 옮깁니다. 채집 지점은 `World`가 원정을 시작할 때, 포탑은 `add_tower`로 하나씩 놓습니다.
     /// 맵의 크기와 사각형이 정수 좌표라는 전제는 `Tuning::validate`가 검사합니다.
-    pub fn from_map(map: &MapSpec) -> TileMap {
-        let cols = map.width as u16;
-        let rows = map.height as u16;
+    pub(crate) fn from_map(map: &MapSpec) -> TileMap {
+        TileMap::from_parts(
+            (map.width as u16, map.height as u16),
+            &map.obstacles,
+            map.wagon,
+        )
+    }
+
+    fn from_parts(size: (u16, u16), obstacles: &[Rect], wagon: Rect) -> TileMap {
+        let (cols, rows) = size;
         let count = usize::from(cols) * usize::from(rows);
         let mut tiles = TileMap {
             cols,
@@ -108,10 +116,34 @@ impl TileMap {
             uses: vec![TileUse::Free; count],
             free_count: count,
         };
-        for obstacle in &map.obstacles {
+        for obstacle in obstacles {
             tiles.fill(*obstacle, TileUse::Obstacle);
         }
-        tiles.fill(map.wagon, TileUse::Wagon);
+        tiles.fill(wagon, TileUse::Wagon);
+        tiles
+    }
+
+    /// 맵의 크기와 장애물과 마차, 채집 지점, 포탑, 무기 상자에서 서버와 같은 표를 만듭니다. 서버는 `from_map`과 `set`으로 같은 표를 만듭니다.
+    /// 막힌 곳을 아는 곳이 이 표 하나이므로, 이동 계산(`motion::advance`)을 서버 밖에서 부르는 쪽은 이 함수로 표를 만들어 넘깁니다.
+    /// 길을 막는 새 종류가 생기면 이 함수에도 더해야 합니다.
+    pub fn observed(
+        size: (u16, u16),
+        obstacles: &[Rect],
+        wagon: Rect,
+        nodes: &[(NodeId, Tile)],
+        towers: &[(TowerId, Tile)],
+        chests: &[(ChestId, Tile)],
+    ) -> TileMap {
+        let mut tiles = TileMap::from_parts(size, obstacles, wagon);
+        for (id, tile) in nodes {
+            tiles.set(*tile, TileUse::Node(*id));
+        }
+        for (id, tile) in towers {
+            tiles.set(*tile, TileUse::Tower(*id));
+        }
+        for (id, tile) in chests {
+            tiles.set(*tile, TileUse::Chest(*id));
+        }
         tiles
     }
 
@@ -124,31 +156,31 @@ impl TileMap {
         }
     }
 
-    pub fn bounds(&self) -> Rect {
+    pub(crate) fn bounds(&self) -> Rect {
         Rect::new(0.0, 0.0, f32::from(self.cols), f32::from(self.rows))
     }
 
-    pub fn contains(&self, tile: Tile) -> bool {
+    pub(crate) fn contains(&self, tile: Tile) -> bool {
         tile.x < self.cols && tile.y < self.rows
     }
 
     /// 타일을 차지하고 있는 것입니다. 맵 밖의 타일은 `None`입니다.
-    pub fn use_at(&self, tile: Tile) -> Option<TileUse> {
+    pub(crate) fn use_at(&self, tile: Tile) -> Option<TileUse> {
         self.contains(tile).then(|| self.uses[self.index_of(tile)])
     }
 
     /// 맵 안에 있고 비어 있는 타일입니다.
-    pub fn is_free(&self, tile: Tile) -> bool {
+    pub(crate) fn is_free(&self, tile: Tile) -> bool {
         self.use_at(tile) == Some(TileUse::Free)
     }
 
     /// `p`가 속한 타일입니다. 맵 밖의 점은 가장 가까운 가장자리 타일로 봅니다.
-    pub fn tile_at(&self, p: Vec2) -> Tile {
+    pub(crate) fn tile_at(&self, p: Vec2) -> Tile {
         Tile::containing(p, self.cols, self.rows)
     }
 
     /// 맵의 가로와 세로 타일 수입니다.
-    pub fn size(&self) -> (u16, u16) {
+    pub(crate) fn size(&self) -> (u16, u16) {
         (self.cols, self.rows)
     }
 
@@ -171,7 +203,7 @@ impl TileMap {
     /// `center`에서 반지름 `radius`의 원이 겹칠 수 있는 타일 가운데 막힌 타일의 사각형을 `out`에 채웁니다.
     /// 호출할 때마다 `out`을 비웁니다. 충돌 처리가 이동할 때마다 부르므로 호출하는 쪽이 `out`을 재사용합니다.
     /// 맵 밖의 타일은 건너뜁니다. 맵 경계는 충돌 처리가 따로 막습니다.
-    pub fn blocked_rects_near(&self, center: Vec2, radius: f32, out: &mut Vec<Rect>) {
+    pub(crate) fn blocked_rects_near(&self, center: Vec2, radius: f32, out: &mut Vec<Rect>) {
         out.clear();
         for y in span(center.y - radius, center.y + radius, self.rows) {
             for x in span(center.x - radius, center.x + radius, self.cols) {
@@ -185,7 +217,7 @@ impl TileMap {
 
     /// 중심이 `rect`에서 `reach` 이내에 있는 비어 있는 타일입니다.
     /// 몬스터가 `rect`를 공격할 수 있는 자리이며, 흐름장의 도착 타일이 됩니다.
-    pub fn engage_tiles(&self, rect: Rect, reach: f32) -> Vec<Tile> {
+    pub(crate) fn engage_tiles(&self, rect: Rect, reach: f32) -> Vec<Tile> {
         let mut tiles = Vec::new();
         for y in span(rect.min.y - reach, rect.max.y + reach, self.rows) {
             for x in span(rect.min.x - reach, rect.max.x + reach, self.cols) {
@@ -200,7 +232,7 @@ impl TileMap {
 
     /// `p`에서 가장 가까운 비어 있는 타일입니다. `p`가 속한 타일에서 바깥으로 고리 모양으로 넓혀 가며 찾고,
     /// 고리 몇 개 안에 없으면 `None`입니다.
-    pub fn nearest_free(&self, p: Vec2) -> Option<Tile> {
+    pub(crate) fn nearest_free(&self, p: Vec2) -> Option<Tile> {
         let here = self.tile_at(p);
         for ring in 0..=NEAREST_FREE_RINGS {
             for dy in -ring..=ring {
@@ -221,7 +253,7 @@ impl TileMap {
 
     /// `tile`에 이웃한 여덟 타일 가운데 비어 있는 타일입니다. 상하좌우가 먼저이고 대각선이 뒤입니다.
     /// 막힌 타일(채집 지점) 둘레에서 서 있을 자리를 찾을 때 씁니다. 대각선 걸음의 제약(`neighbours`)은 없습니다.
-    pub fn free_around(&self, tile: Tile) -> Vec<Tile> {
+    pub(crate) fn free_around(&self, tile: Tile) -> Vec<Tile> {
         OFFSETS
             .iter()
             .filter_map(|(dx, dy)| tile.step(*dx, *dy))
@@ -231,7 +263,7 @@ impl TileMap {
 
     /// 한 걸음에 갈 수 있는 이웃 타일 여덟 곳 가운데 비어 있는 곳입니다. 앞의 네 칸이 상하좌우입니다.
     /// 대각선 걸음은 그 옆의 상하좌우 두 타일이 모두 비어 있을 때만 허용하므로, 경로가 막힌 타일의 모서리를 가로지르지 않습니다.
-    pub fn neighbours(&self, tile: Tile) -> [Option<Tile>; 8] {
+    pub(crate) fn neighbours(&self, tile: Tile) -> [Option<Tile>; 8] {
         let mut result = [None; 8];
         for (slot, (dx, dy)) in OFFSETS.iter().enumerate() {
             let Some(next) = tile.step(*dx, *dy) else {
@@ -259,7 +291,7 @@ impl TileMap {
     /// 상하좌우로만 이어지는 연결을 셉니다. 대각선으로만 맞닿은 두 타일 사이는 몸이 지나가지 못하기 때문입니다.
     /// 닿은 타일의 수를 비어 있는 타일의 수(`extra_blocked` 가운데 비어 있는 타일을 뺀 수, 같은 타일은 한 번만 뺍니다)와 비교합니다.
     /// 그래서 처음부터 모두 이어져 있는 지도에서만 의미가 있고, `Tuning::validate`가 이 조건을 검사합니다.
-    pub fn is_fully_connected(&self, sources: &[Tile], extra_blocked: &[Tile]) -> bool {
+    pub(crate) fn is_fully_connected(&self, sources: &[Tile], extra_blocked: &[Tile]) -> bool {
         let blocked: BTreeSet<Tile> = extra_blocked
             .iter()
             .copied()
@@ -299,12 +331,12 @@ impl TileMap {
     }
 
     /// 타일의 번호입니다. 타일마다 값을 하나씩 적는 표(`FlowField`)가 같은 번호로 칸을 찾습니다. 타일은 맵 안에 있어야 합니다.
-    pub fn index_of(&self, tile: Tile) -> usize {
+    pub(crate) fn index_of(&self, tile: Tile) -> usize {
         usize::from(tile.y) * usize::from(self.cols) + usize::from(tile.x)
     }
 
     /// 타일의 수입니다.
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.uses.len()
     }
 }

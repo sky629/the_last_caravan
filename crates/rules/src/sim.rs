@@ -201,7 +201,6 @@ impl Sim {
         };
         let mut hits = Vec::new();
         player::update_interactions(&mut self.world, &ctx);
-        player::update_sprint(&mut self.world, &ctx);
         player::move_players(&mut self.world, &ctx);
         weapon::use_weapons(&mut self.world, &ctx, &mut hits);
         projectile::advance_projectiles(&mut self.world, &ctx, &mut hits);
@@ -259,8 +258,6 @@ impl Sim {
         player::update_interactions(&mut self.world, &ctx);
         structures::advance_construction(&mut self.world, &ctx);
         self.paths.sync(&self.world, &self.tuning);
-        player::update_sprint(&mut self.world, &ctx);
-        player::slide_knocked(&mut self.world, &ctx);
         player::move_players(&mut self.world, &ctx);
         resources::deposit_and_pickup(&mut self.world, &ctx);
         weapon::use_weapons(&mut self.world, &ctx, &mut hits);

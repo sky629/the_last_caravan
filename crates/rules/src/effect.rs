@@ -12,7 +12,7 @@
 //! 한 Tick의 순서는 다음과 같습니다(`Sim::simulate`).
 //!
 //! ```text
-//!   (플레이어는 `Player::stats`가 버프를 읽으며 행동합니다)
+//!   (플레이어는 `Player::stats`와 `motion::advance`가 버프를 읽으며 행동합니다)
 //!   monsters_act       몬스터는 이전 Tick까지 걸린 효과로 행동합니다. (감속은 `Monster::stats`, 기절은 `monster::plan`이 읽습니다)
 //!   advance_effects    몬스터의 효과와 플레이어의 버프의 시간을 한 Tick 줄이고, 이번 Tick에 나는 출혈의 피해를 `hits`의 끝에 더합니다.
 //!   apply_hits         모든 피해를 적용합니다. 출혈의 피해도 여기를 지나므로 처치의 주인이 정해집니다.
@@ -86,11 +86,6 @@ impl PlayerBuffs {
     /// 공격의 쿨다운에 곱하는 값입니다. 공격 속도 버프가 없으면 1입니다.
     pub(crate) fn cooldown_factor(&self) -> f32 {
         Scaling::factor_of(&self.haste)
-    }
-
-    /// 이동 속도에 곱하는 값입니다. 달리기의 배율과 곱해집니다. 이동 속도 버프가 없으면 1입니다.
-    pub(crate) fn speed_factor(&self) -> f32 {
-        Scaling::factor_of(&self.swift)
     }
 
     /// 버프를 받습니다. 버프를 거는 길은 이 함수 하나입니다. 세기는 `Tuning::effects`의 값이고, 길이는 거는 쪽이 정합니다.

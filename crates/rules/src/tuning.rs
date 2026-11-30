@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 use crate::kind::{MonsterKind, StructureKind, WeaponKind};
 use crate::loadout::Loadout;
 use crate::math::{Rect, Vec2};
+use crate::motion::{MotionParts, MotionTuning};
 use crate::spawn::SpawnPlan;
 use crate::world::{Layout, Source, Tile, TileMap, World};
 
@@ -976,6 +977,24 @@ impl Tuning {
         1.0 / self.tick_hz as f32
     }
 
+    /// 플레이어의 이동 계산(`motion::advance`)이 읽는 수치입니다. `validate`를 통과한 수치표여야 합니다.
+    pub fn motion(&self) -> MotionTuning {
+        MotionTuning::new(self.motion_parts()).expect("a validated tuning moves players")
+    }
+
+    fn motion_parts(&self) -> MotionParts {
+        MotionParts {
+            tick_hz: self.tick_hz,
+            radius: self.player.radius,
+            walk_speed: self.player.speed,
+            crawl_speed: self.player.crawl_speed,
+            sprint_multiplier: self.sprint.speed_multiplier,
+            swift_multiplier: self.effects.swift_speed_factor,
+            sprint_ticks: self.ticks(self.sprint.sprint_secs),
+            refill_ticks: self.ticks(self.sprint.refill_secs),
+        }
+    }
+
     /// 초를 Tick 수로 바꿉니다. 가장 가까운 정수로 반올림하되, 0초보다 길면 최소 1 Tick입니다.
     /// 소수로 적은 시간(0.8초)이 부동소수점 오차 때문에 한 Tick 더 길어지지 않도록 올림 대신 반올림을 씁니다.
     pub fn ticks(&self, secs: f32) -> u32 {
@@ -1027,7 +1046,7 @@ impl Tuning {
     /// 속도는 모두 유한하고 0 이상이어야 합니다.
     /// 가장 중요한 전제는 「한 번에 움직이는 거리가 몸의 반지름보다 짧다」입니다.
     /// 충돌 처리는 이동한 뒤에 겹친 만큼 밀어내므로, 얇은 벽을 건너뛰는 거리를 한 번에 움직일 수 있으면 개체가 벽을 통과합니다.
-    /// 플레이어는 한 Tick의 이동이 반지름 이상이면 반지름보다 짧은 걸음으로 나누어 옮기므로(`player::move_players`) 반지름보다 길게 움직여도 됩니다. 다만 걸음의 수가 한 Tick의 거리를 반지름으로 나눈 값이므로, 반지름은 0보다 커야 하고 가장 빠른 한 Tick의 거리(달리면서 이동 속도 버프를 받은 경우)는 반지름의 `MAX_PLAYER_STEPS_PER_TICK`배보다 짧아야 합니다.
+    /// 플레이어는 한 Tick의 이동이 반지름 이상이면 반지름보다 짧은 걸음으로 나누어 옮기므로(`motion::advance`) 반지름보다 길게 움직여도 됩니다. 다만 걸음의 수가 한 Tick의 거리를 반지름으로 나눈 값이므로, 반지름은 0보다 커야 하고 가장 빠른 한 Tick의 거리(달리면서 이동 속도 버프를 받은 경우)는 반지름의 `MAX_PLAYER_STEPS_PER_TICK`배보다 짧아야 합니다. 이 전제는 `MotionTuning::new`가 검사합니다.
     /// 몬스터는 걷는 거리에 겹친 몬스터에게서 밀려나는 거리를 더한 값이 이 전제를 지키는지 검사합니다.
     ///
     /// 맵은 타일에 꼭 맞아야 합니다. 크기, 장애물, 마차가 정수 좌표이고, 몸의 반지름이 타일의 절반보다 짧고,
@@ -1167,17 +1186,6 @@ impl Tuning {
                 sprint.speed_multiplier
             ));
         }
-        // 플레이어의 걸음의 수는 한 Tick의 거리를 반지름으로 나눈 값이므로, 이 비율에 상한이 없으면 Tick 하나가 끝나지 않습니다.
-        let fastest_tick =
-            (self.player.speed * sprint.speed_multiplier * self.effects.swift_speed_factor)
-                .max(self.player.crawl_speed)
-                * self.dt();
-        let radii = fastest_tick / self.player.radius;
-        if radii >= MAX_PLAYER_STEPS_PER_TICK {
-            return Err(format!(
-                "player speed must move a player fewer than {MAX_PLAYER_STEPS_PER_TICK} body radii in one tick, but the fastest player moves {radii}"
-            ));
-        }
         for (name, secs) in [
             ("sprint_secs", sprint.sprint_secs),
             ("refill_secs", sprint.refill_secs),
@@ -1198,6 +1206,8 @@ impl Tuning {
                 sprint.sprint_secs, sprint.refill_secs
             ));
         }
+        // 플레이어의 걸음의 수는 한 Tick의 거리를 반지름으로 나눈 값이므로, 이 비율에 상한이 없으면 Tick 하나가 끝나지 않습니다.
+        MotionTuning::new(self.motion_parts())?;
 
         let dt = self.dt();
         for kind in MonsterKind::ALL {
@@ -1708,10 +1718,10 @@ impl Tuning {
 }
 
 /// 플레이어가 한 Tick에 움직일 수 있는 거리를 몸의 반지름의 배수로 잰 상한입니다. 한 Tick의 걸음의 수가 이 값을 넘지 않습니다.
-const MAX_PLAYER_STEPS_PER_TICK: f32 = 64.0;
+pub(crate) const MAX_PLAYER_STEPS_PER_TICK: f32 = 64.0;
 
 /// 속도는 유한하고 0 이상이어야 합니다.
-fn check_not_negative(name: &str, value: f32) -> Result<(), String> {
+pub(crate) fn check_not_negative(name: &str, value: f32) -> Result<(), String> {
     if value.is_finite() && value >= 0.0 {
         Ok(())
     } else {
@@ -1722,7 +1732,7 @@ fn check_not_negative(name: &str, value: f32) -> Result<(), String> {
 }
 
 /// 유한하고 0보다 커야 합니다.
-fn check_positive(name: &str, value: f32) -> Result<(), String> {
+pub(crate) fn check_positive(name: &str, value: f32) -> Result<(), String> {
     if value.is_finite() && value > 0.0 {
         Ok(())
     } else {
