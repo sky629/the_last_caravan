@@ -1,0 +1,18 @@
+# 모의 연결입니다. 실제 서버(`caravan_server`)와 실제 클라이언트 코어(`caravan_client_core`)를 한 프로세스에서 가상의 시각으로 잇는 시험 전용 크레이트입니다.
+# 서버와 클라이언트 코어는 서로 의존할 수 없으므로, 둘을 함께 쓰는 시험은 이 크레이트에만 있습니다.
+# 게임에 들어가지 않으므로 어떤 크레이트도 이 크레이트에 의존하지 않습니다(`scripts/check-deps.sh`).
+[package]
+name = "caravan_mock_link"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+caravan_rules.workspace = true
+caravan_protocol.workspace = true
+caravan_server.workspace = true
+caravan_client_core.workspace = true
+
+[lints]
+workspace = true
