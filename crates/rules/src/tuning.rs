@@ -889,6 +889,14 @@ pub struct ChargeTuning {
     pub push_secs: f32,
 }
 
+impl ChargeTuning {
+    /// 맞은 플레이어가 한 Tick에 밀려나는 거리(타일)입니다. `ticks`는 밀려나는 Tick 수(`Tuning::ticks(push_secs)`)입니다.
+    /// 밀려나는 걸음을 만드는 `boss::run`과 그 거리를 검사하는 `Tuning::validate`가 이 식 하나를 씁니다.
+    pub(crate) fn push_per_tick(&self, ticks: u32) -> f32 {
+        self.push_tiles / ticks as f32
+    }
+}
+
 /// 졸개 부르기의 수치입니다.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SummonTuning {
@@ -1047,15 +1055,13 @@ impl Tuning {
     /// 가장 중요한 전제는 「한 번에 움직이는 거리가 몸의 반지름보다 짧다」입니다.
     /// 충돌 처리는 이동한 뒤에 겹친 만큼 밀어내므로, 얇은 벽을 건너뛰는 거리를 한 번에 움직일 수 있으면 개체가 벽을 통과합니다.
     /// 플레이어는 한 Tick의 이동이 반지름 이상이면 반지름보다 짧은 걸음으로 나누어 옮기므로(`motion::advance`) 반지름보다 길게 움직여도 됩니다. 다만 걸음의 수가 한 Tick의 거리를 반지름으로 나눈 값이므로, 반지름은 0보다 커야 하고 가장 빠른 한 Tick의 거리(달리면서 이동 속도 버프를 받은 경우)는 반지름의 `MAX_PLAYER_STEPS_PER_TICK`배보다 짧아야 합니다. 이 전제는 `MotionTuning::new`가 검사합니다.
+    /// 공격에 밀려나는 플레이어도 한 Tick에 밀려나는 거리가 같은 상한을 지켜야 합니다(`validate_finale`).
     /// 몬스터는 걷는 거리에 겹친 몬스터에게서 밀려나는 거리를 더한 값이 이 전제를 지키는지 검사합니다.
     ///
     /// 맵은 타일에 꼭 맞아야 합니다. 크기, 장애물, 마차가 정수 좌표이고, 몸의 반지름이 타일의 절반보다 짧고,
     /// 채집 지점이 맵 안의 빈 타일이면서 마을의 범위 밖에 있고,
     /// 비어 있는 타일이 모두 마차에 걸어서 이어져야 합니다. 무기 상자의 후보 자리는 `validate_chest_sites`가 따로 검사합니다. 충돌과 몬스터의 이동 경로가 이 전제 위에서 같은 타일 지도를 읽습니다.
     pub fn validate(&self) -> Result<(), String> {
-        if self.tick_hz == 0 {
-            return Err("tick_hz must be at least 1".to_string());
-        }
         if self.max_players == 0 {
             return Err("max_players must be at least 1".to_string());
         }
@@ -1155,10 +1161,22 @@ impl Tuning {
             return Err("every max_hp must be at least 1".to_string());
         }
 
+        // `MotionTuning::new`는 달리기 게이지를 Tick 수로 받으므로, NaN이나 무한대인 시간은 Tick 수로 바뀌기 전에 여기서 거절합니다.
+        for (name, secs) in [
+            ("sprint_secs", self.sprint.sprint_secs),
+            ("refill_secs", self.sprint.refill_secs),
+        ] {
+            if !(secs.is_finite() && secs > 0.0) {
+                return Err(format!(
+                    "sprint {name} must be a finite number longer than 0, but it is {secs}"
+                ));
+            }
+        }
+        // Tick 수, 플레이어의 속도와 반지름, 달리기의 배율과 게이지, 이동 속도 버프의 배율, 걸음의 수의 상한은 `MotionTuning::new`가 검사합니다.
+        // 플레이어의 반지름을 읽는 아래의 검사(`validate_weapons`, `validate_finale`)보다 먼저 부릅니다.
+        MotionTuning::new(self.motion_parts())?;
+
         // 음수 속도는 개체를 목표의 반대쪽으로 걷게 하고, NaN은 아래의 모든 비교를 거짓으로 만들어 검사를 통과하므로 먼저 거절합니다.
-        check_not_negative("player speed", self.player.speed)?;
-        check_not_negative("player crawl_speed", self.player.crawl_speed)?;
-        check_positive("player radius", self.player.radius)?;
         for kind in MonsterKind::ALL {
             let monster = self.monsters.get(kind);
             check_not_negative(&format!("{kind:?} speed"), monster.speed)?;
@@ -1178,36 +1196,6 @@ impl Tuning {
         self.validate_effects()?;
         self.validate_structures()?;
         self.validate_finale()?;
-
-        let sprint = &self.sprint;
-        if !(sprint.speed_multiplier.is_finite() && sprint.speed_multiplier >= 1.0) {
-            return Err(format!(
-                "sprint speed_multiplier must be a finite number of at least 1, but it is {}",
-                sprint.speed_multiplier
-            ));
-        }
-        for (name, secs) in [
-            ("sprint_secs", sprint.sprint_secs),
-            ("refill_secs", sprint.refill_secs),
-        ] {
-            if !(secs.is_finite() && secs > 0.0) {
-                return Err(format!(
-                    "sprint {name} must be a finite number longer than 0, but it is {secs}"
-                ));
-            }
-        }
-        if self
-            .ticks(sprint.sprint_secs)
-            .checked_mul(self.ticks(sprint.refill_secs))
-            .is_none()
-        {
-            return Err(format!(
-                "the sprint gauge ({} s times {} s in ticks) is too big to count",
-                sprint.sprint_secs, sprint.refill_secs
-            ));
-        }
-        // 플레이어의 걸음의 수는 한 Tick의 거리를 반지름으로 나눈 값이므로, 이 비율에 상한이 없으면 Tick 하나가 끝나지 않습니다.
-        MotionTuning::new(self.motion_parts())?;
 
         let dt = self.dt();
         for kind in MonsterKind::ALL {
@@ -1269,10 +1257,8 @@ impl Tuning {
             check_not_negative(name, value)?;
         }
 
-        // 몸의 반지름이 0.5보다 작아야 비어 있는 타일의 중심을 따라 걷는 몸이 이웃한 막힌 타일에 걸리지 않습니다.
-        let radii = [self.player.radius]
-            .into_iter()
-            .chain(MonsterKind::ALL.map(|kind| self.monsters.get(kind).radius));
+        // 몸의 반지름이 0.5보다 작아야 비어 있는 타일의 중심을 따라 걷는 몸이 이웃한 막힌 타일에 걸리지 않습니다. 플레이어의 반지름은 `MotionTuning::new`가 검사합니다.
+        let radii = MonsterKind::ALL.map(|kind| self.monsters.get(kind).radius);
         if radii
             .into_iter()
             .any(|radius| radius.is_nan() || radius >= 0.5)
@@ -1379,6 +1365,7 @@ impl Tuning {
     /// - 경고와 되돌아보는 시간과 예고의 시간은 유한하고 0보다 길어야 하고, 걷는 시간은 유한하고 0 이상이어야 합니다. 예고가 0초이면 보고 피할 수 없습니다.
     /// - 보스가 대상으로 삼는 거리, 원의 반지름, 띠의 폭과 길이와 속도, 밀려나는 시간은 유한하고 0보다 길어야 하고, 밀려나는 거리는 유한하고 0 이상이어야 합니다.
     /// - 돌진이 한 Tick에 달리는 거리는 보스의 걷는 몸의 반지름의 `MAX_PLAYER_STEPS_PER_TICK`배보다 짧아야 합니다. 돌진은 걷는 몸의 반지름보다 짧은 걸음으로 나누어 움직이므로 걸음의 수에 끝이 있어야 합니다.
+    /// - 돌진에 맞은 플레이어가 한 Tick에 밀려나는 거리는 플레이어의 반지름의 `MAX_PLAYER_STEPS_PER_TICK`배보다 짧아야 합니다. 밀려나는 걸음도 걷기와 같이 반지름보다 짧은 걸음으로 나누어 움직이므로(`motion::slide`), 이 거리가 더 길면 걸음의 수가 잘려서 벽을 건너뛸 수 있습니다.
     /// - 졸개는 한 번에 한 마리 이상이고, 야영지의 허수아비나 보스가 아닙니다.
     /// - 순서에 들어 있는 행동만이 아니라 모든 행동의 수치를 검사합니다. 순서는 수치를 바꾸지 않고 고칠 수 있어야 하기 때문입니다.
     fn validate_finale(&self) -> Result<(), String> {
@@ -1417,6 +1404,14 @@ impl Tuning {
             return Err(format!(
                 "boss charge speed {} moves the boss {radii} walking radii in one tick, which must be fewer than {MAX_PLAYER_STEPS_PER_TICK}",
                 boss.charge.speed
+            ));
+        }
+        let push_radii =
+            boss.charge.push_per_tick(self.ticks(boss.charge.push_secs)) / self.player.radius;
+        if push_radii >= MAX_PLAYER_STEPS_PER_TICK {
+            return Err(format!(
+                "boss charge push_tiles {} in {} s moves a player {push_radii} body radii in one tick, which must be fewer than {MAX_PLAYER_STEPS_PER_TICK}",
+                boss.charge.push_tiles, boss.charge.push_secs
             ));
         }
         if boss.summon.count == 0 {
@@ -1534,7 +1529,7 @@ impl Tuning {
     /// - 감속의 비율은 0보다 크고 1 이하입니다. 0이면 기절이고, 1보다 크면 빨라집니다.
     /// - 출혈의 피해는 1 이상이고, 출혈이 계속되는 시간은 간격 이상입니다. 그보다 짧으면 한 번도 피해가 나지 않습니다.
     /// - 공격 속도 버프의 비율은 0보다 크고 1 이하입니다. 0이면 쿨다운이 없어지고, 1보다 크면 버프가 공격을 느리게 합니다.
-    /// - 이동 속도 버프의 비율은 1 이상입니다. 1보다 작으면 버프가 이동을 느리게 하고, 음수이면 뒤로 걷게 합니다.
+    /// - 이동 속도 버프의 비율은 `MotionTuning::new`가 검사합니다. 1 이상이어야 하고, 1보다 작으면 버프가 이동을 느리게 하고, 음수이면 뒤로 걷게 합니다.
     fn validate_effects(&self) -> Result<(), String> {
         let effects = &self.effects;
         check_positive("effects bleed_interval_secs", effects.bleed_interval_secs)?;
@@ -1543,12 +1538,6 @@ impl Tuning {
         if !(haste.is_finite() && haste > 0.0 && haste <= 1.0) {
             return Err(format!(
                 "effects haste_cooldown_factor must be above 0 and at most 1, but it is {haste}"
-            ));
-        }
-        let swift = effects.swift_speed_factor;
-        if !(swift.is_finite() && swift >= 1.0) {
-            return Err(format!(
-                "effects swift_speed_factor must be a finite number of at least 1, but it is {swift}"
             ));
         }
         let rows = WeaponKind::ALL

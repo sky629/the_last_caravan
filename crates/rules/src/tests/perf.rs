@@ -793,24 +793,27 @@ fn village_of(kinds: &[StructureKind]) -> Scenario {
     s
 }
 
-/// 공격 속도 포탑과 이동 속도 포탑의 범위(3타일)에 모두 드는 빈 타일에 플레이어 넷을 세웁니다. 한 명은 그 타일의 중심에, 나머지는 거기서 0.1타일 떨어진 곳에 섭니다.
+/// 공격 속도 포탑과 이동 속도 포탑의 범위에 모두 드는 빈 타일에 플레이어 넷을 세웁니다. 한 명은 그 타일의 중심에, 나머지는 거기서 0.1타일 떨어진 곳에 섭니다.
 /// 막힌 타일에 겹친 몸은 이동할 때 밀려나므로 빈 타일에 세웁니다. 포탑이 모든 자리에 서 있어서 두 포탑의 한가운데가 마차나 다른 포탑의 타일일 수 있으므로, 맵의 빈 타일을 모두 봅니다.
 /// 플레이어는 죽지 않습니다(`village_under_siege_with`).
 fn four_players_in_both_buff_fields(s: &mut Scenario) -> Vec<PlayerId> {
-    let reach = 3.0 - 0.1;
-    let centers = |kind| {
-        s.sim
+    // 중심에서 0.1타일 떨어진 플레이어도 범위 안에 있도록 수치표의 범위보다 0.1타일 좁게 잡습니다.
+    let field = |kind| {
+        let centers = s
+            .sim
             .towers()
             .filter(|tower| tower.kind == kind)
             .map(|tower| tower.tile.center())
-            .collect::<Vec<_>>()
+            .collect::<Vec<_>>();
+        (centers, s.sim.tuning().structures.get(kind).range - 0.1)
     };
     let (haste, swift) = (
-        centers(StructureKind::HasteTower),
-        centers(StructureKind::SwiftTower),
+        field(StructureKind::HasteTower),
+        field(StructureKind::SwiftTower),
     );
-    let within =
-        |towers: &[Vec2], p: Vec2| towers.iter().any(|center| p.distance(*center) <= reach);
+    let within = |(centers, reach): &(Vec<Vec2>, f32), p: Vec2| {
+        centers.iter().any(|center| p.distance(*center) <= *reach)
+    };
     let (cols, rows) = s.sim.tiles().size();
     let spot = (0..cols)
         .flat_map(|x| (0..rows).map(move |y| Tile::new(x, y)))

@@ -4,8 +4,8 @@
 //! `advance`는 `Sim`이 아니라 `Motion`과 타일 지도와 수치(`MotionTuning`)만 읽으므로, `Sim` 없이도 서버와 같은 식을 부를 수 있습니다.
 //! 서버는 `Player`에서 `Motion`을 꺼내(`Player::motion`) 부르고 결과를 되돌려 씁니다(`Player::apply_motion`).
 //!
-//! `Motion`은 이동을 정하는 상태 전체입니다. `Player::motion`이 `Player`와 `Life::Alive`의 모든 필드를 하나씩 받아서 나누므로,
-//! 서버의 상태에 필드를 더하고 이동에 반영할지 정하지 않으면 컴파일되지 않습니다.
+//! `Motion`은 이동을 정하는 상태 전체입니다. `Player::motion`이 `Player`와 `Life::Alive`와 `Interaction`의 모든 필드를 하나씩 받아서 나누고,
+//! 버프는 `PlayerBuffs::moves_faster`가 모든 필드를 받아서 나누므로, 서버의 상태에 필드를 더하고 이동에 반영할지 정하지 않으면 컴파일되지 않습니다.
 //!
 //! 이동이 읽는 입력은 `PlayerInput`의 `move_dir`, `aim`, `sprint`뿐입니다. 부활, 수리, 채집, 건설, 상자 열기가 시작되고 끝나는 때는 서버의 판정이므로
 //! `Work::Busy`로만 나타납니다. 이동 속도 버프가 시작되고 끝나는 때도 서버가 정하고, `Condition::Alive::swift`로만 나타납니다.
@@ -37,7 +37,9 @@ pub struct MotionParts {
     pub refill_ticks: u32,
 }
 
-/// 이동 계산이 읽는 수치 전부입니다. `new`가 이동의 전제를 검사하므로, 이 타입의 값으로는 이동 계산이 끝나지 않거나 벽을 건너뛰는 일이 없습니다.
+/// 이동 계산이 읽는 수치 전부입니다. `new`가 이동의 전제를 검사하므로, 이 타입의 값으로 걷고 기는 한 Tick의 이동은 걸음의 수에 끝이 있고 벽을 건너뛰지 않습니다.
+/// 밀려나는 걸음(`Work::Knocked::step`)은 수치가 아니라 `Motion`이 가지므로 이 검사 밖에 있습니다. `slide`가 걸음의 수를 `MAX_PLAYER_STEPS_PER_TICK`로 자르므로 어떤 `Motion`이든 이동 계산은 끝나지만,
+/// 한 Tick에 반지름의 그 배수 이상을 밀려나는 걸음은 반지름보다 긴 걸음으로 나뉘어 벽을 건너뛸 수 있습니다. 서버는 밀려나는 걸음도 `Tuning::validate`로 검사합니다.
 /// 서버는 `Tuning::motion`으로 만듭니다.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MotionTuning {
@@ -47,7 +49,7 @@ pub struct MotionTuning {
 impl MotionTuning {
     /// 수치가 이동의 전제를 지키는지 검사하고, 어긋난 첫 항목을 설명하는 문장을 돌려줍니다.
     /// 가장 중요한 전제는 「걸음의 수에 끝이 있다」입니다. 플레이어는 한 Tick의 이동이 반지름 이상이면 반지름보다 짧은 같은 길이의 걸음으로 나누어 옮기므로,
-    /// 가장 빠른 한 Tick의 거리(달리면서 이동 속도 버프를 받은 경우)는 반지름의 `MAX_PLAYER_STEPS_PER_TICK`배보다 짧아야 합니다.
+    /// 가장 빠른 한 Tick의 거리(달리면서 이동 속도 버프를 받은 경우)는 반지름의 `MAX_PLAYER_STEPS_PER_TICK`배보다 짧아야 하고, 그러면 `slide`가 걸음의 수를 자르지 않습니다.
     /// 음수 속도는 목표의 반대쪽으로 걷게 하고, NaN은 아래의 모든 비교를 거짓으로 만들어 검사를 통과하므로 먼저 거절합니다.
     pub fn new(parts: MotionParts) -> Result<MotionTuning, String> {
         let MotionParts {
@@ -90,24 +92,25 @@ impl MotionTuning {
                 "the sprint gauge ({sprint_ticks} ticks times {refill_ticks} ticks) must be at least one tick each and small enough to count"
             ));
         }
-        let fastest_tick =
-            (walk_speed * sprint_multiplier * swift_multiplier).max(crawl_speed) / tick_hz as f32;
-        let radii = fastest_tick / radius;
+        let tuning = MotionTuning { parts };
+        let fastest = (walk_speed * sprint_multiplier * swift_multiplier).max(crawl_speed);
+        let radii = tuning.tick_distance(fastest) / radius;
         if radii >= MAX_PLAYER_STEPS_PER_TICK {
             return Err(format!(
                 "player speed must move a player fewer than {MAX_PLAYER_STEPS_PER_TICK} body radii in one tick, but the fastest player moves {radii}"
             ));
         }
-        Ok(MotionTuning { parts })
+        Ok(tuning)
     }
 
     pub fn parts(&self) -> MotionParts {
         self.parts
     }
 
-    /// 한 Tick이 나타내는 시간(초)입니다. `Tuning::dt`와 같은 식입니다.
-    fn dt(&self) -> f32 {
-        1.0 / self.parts.tick_hz as f32
+    /// 속도(초당 타일)로 한 Tick에 움직이는 거리입니다. 걸음의 수를 검사하는 `new`와 걸음을 나누는 `advance`가 이 식 하나를 씁니다.
+    /// 한 Tick이 나타내는 시간(초)은 `Tuning::dt`와 같은 식입니다.
+    fn tick_distance(&self, speed: f32) -> f32 {
+        speed * (1.0 / self.parts.tick_hz as f32)
     }
 }
 
@@ -220,12 +223,21 @@ pub fn advance(motion: &mut Motion, input: &PlayerInput, tiles: &TileMap, t: &Mo
         Condition::Dead => 0.0,
     };
     if speed > 0.0 {
-        *pos = slide_with(*pos, direction * (speed * t.dt()), tiles, t, &mut scratch);
+        *pos = slide_with(
+            *pos,
+            direction * t.tick_distance(speed),
+            tiles,
+            t,
+            &mut scratch,
+        );
     }
 }
 
 /// 원을 `delta`만큼 옮깁니다. `delta`가 반지름 이상이면 반지름보다 짧은 같은 길이의 걸음으로 나누고, 걸음마다 막힌 타일과 맵 경계에 맞추어 보정합니다.
 /// 벽에 비스듬히 부딪히면 벽을 따라 미끄러집니다. `advance`가 걷기와 밀려남에 쓰는 이동이고, 이 함수를 따로 부르면 `Motion` 없이 같은 충돌 규칙으로 옮길 수 있습니다.
+///
+/// 걸음의 수는 `MAX_PLAYER_STEPS_PER_TICK`를 넘지 않으므로 어떤 `delta`로 불러도 정해진 걸음 안에 끝납니다. `delta`가 반지름의 그 배수 이상이면 걸음이 반지름보다 길어져서 얇은 벽을 건너뛸 수 있습니다.
+/// 유한하지 않은 `delta`(NaN, 무한대)는 옮길 수 없는 이동이므로 `from`을 그대로 돌려줍니다.
 pub fn slide(from: Vec2, delta: Vec2, tiles: &TileMap, t: &MotionTuning) -> Vec2 {
     slide_with(from, delta, tiles, t, &mut Vec::new())
 }
@@ -238,12 +250,25 @@ fn slide_with(
     t: &MotionTuning,
     scratch: &mut Vec<Rect>,
 ) -> Vec2 {
+    if !delta.is_finite() {
+        return from;
+    }
     let radius = t.parts().radius;
-    let steps = (delta.length() / radius) as u32 + 1;
+    let steps = slide_steps(delta.length() / radius);
     let step = delta * (1.0 / steps as f32);
     let mut pos = from;
     for _ in 0..steps {
         pos = move_circle(pos, radius, step, tiles, scratch);
     }
     pos
+}
+
+/// 길이가 반지름의 `radii`배인 이동을 나누는 걸음의 수입니다. 걸음이 반지름보다 짧아지도록 `radii`의 정수 부분보다 하나 많게 나누되 `MAX_PLAYER_STEPS_PER_TICK`를 넘지 않습니다.
+/// `radii`가 `u32`로 셀 수 없이 크거나 무한대여도 넘치지 않습니다.
+pub(crate) fn slide_steps(radii: f32) -> u32 {
+    if radii < MAX_PLAYER_STEPS_PER_TICK {
+        radii as u32 + 1
+    } else {
+        MAX_PLAYER_STEPS_PER_TICK as u32
+    }
 }

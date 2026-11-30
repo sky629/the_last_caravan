@@ -568,6 +568,16 @@ fn a_player_who_moves_64_body_radii_in_one_tick_is_rejected_and_the_reason_names
 }
 
 #[test]
+fn a_tick_rate_of_zero_is_rejected_and_the_reason_names_it() {
+    let t = Tuning {
+        tick_hz: 0,
+        ..Tuning::default()
+    };
+    let why = t.validate().expect_err("no ticks in a second");
+    assert!(why.contains("tick_hz"), "{why}");
+}
+
+#[test]
 fn a_player_without_a_positive_radius_is_rejected_and_the_reason_names_it() {
     // 반지름이 걸음의 수를 정하므로, 0은 나눗셈을 깨고 음수는 걸음을 나누지 않게 합니다.
     for bad in [0.0, -0.35, f32::NAN, f32::INFINITY] {

@@ -10,7 +10,9 @@ use crate::ids::PlayerId;
 use crate::input::{AimDir, MoveDir, PlayerInput, PlayerInputs};
 use crate::kind::WeaponKind;
 use crate::math::{Rect, Vec2};
-use crate::motion::{Condition, Motion, MotionParts, MotionTuning, Work, advance, slide};
+use crate::motion::{
+    Condition, Motion, MotionParts, MotionTuning, Work, advance, slide, slide_steps,
+};
 use crate::player::Interaction;
 use crate::tuning::{Buff, Tuning};
 use crate::world::{Tile, TileMap};
@@ -490,7 +492,7 @@ fn the_motion_tuning_of_the_default_tuning_is_valid_and_carries_its_numbers() {
 #[test]
 fn a_motion_tuning_that_breaks_the_premises_of_the_walk_is_refused() {
     let parts = default_parts();
-    let cases: [(&str, MotionParts); 12] = [
+    let cases: [(&str, MotionParts); 15] = [
         (
             "tick_hz",
             MotionParts {
@@ -541,9 +543,23 @@ fn a_motion_tuning_that_breaks_the_premises_of_the_walk_is_refused() {
             },
         ),
         (
+            "sprint speed_multiplier",
+            MotionParts {
+                sprint_multiplier: f32::INFINITY,
+                ..parts
+            },
+        ),
+        (
             "effects swift_speed_factor",
             MotionParts {
                 swift_multiplier: f32::NAN,
+                ..parts
+            },
+        ),
+        (
+            "effects swift_speed_factor",
+            MotionParts {
+                swift_multiplier: 0.9,
                 ..parts
             },
         ),
@@ -576,9 +592,148 @@ fn a_motion_tuning_that_breaks_the_premises_of_the_walk_is_refused() {
                 ..parts
             },
         ),
+        (
+            "fewer than",
+            MotionParts {
+                crawl_speed: 1000.0,
+                ..parts
+            },
+        ),
     ];
     for (named, bad) in cases {
         let why = MotionTuning::new(bad).expect_err(&format!("{bad:?}"));
         assert!(why.contains(named), "{named} in {why}");
+    }
+}
+
+/// 걸음의 수를 검사하는 식과 걸음을 나누는 식은 한 Tick의 거리를 같은 식으로 재야 합니다. 시간으로 나누는 식과 Tick의 길이를 곱하는 식은 마지막 비트가 다른 속도가 있으므로,
+/// 두 식이 갈리는 속도에서 `new`의 판정이 이동 계산이 재는 거리를 따라가는지 봅니다.
+#[test]
+fn the_limit_on_the_steps_is_measured_the_way_the_movement_measures_a_tick() {
+    let base = default_parts();
+    let mut split = 0;
+    for tick_hz in [20_u32, 24, 30, 60, 120] {
+        let parts = MotionParts {
+            tick_hz,
+            sprint_multiplier: 1.0,
+            swift_multiplier: 1.0,
+            ..base
+        };
+        let dt = 1.0 / tick_hz as f32;
+        let mut speed = (64.0 * parts.radius / dt) * 0.999;
+        while speed < (64.0 * parts.radius / dt) * 1.001 {
+            let moved = speed * dt / parts.radius;
+            let divided = speed / tick_hz as f32 / parts.radius;
+            if (moved >= 64.0) != (divided >= 64.0) {
+                split += 1;
+                let refused = MotionTuning::new(MotionParts {
+                    walk_speed: speed,
+                    ..parts
+                })
+                .is_err();
+                assert_eq!(
+                    refused,
+                    moved >= 64.0,
+                    "{speed} tiles a second at {tick_hz} Hz"
+                );
+            }
+            speed = speed.next_up();
+        }
+    }
+    assert!(split > 0, "no speed told the two expressions apart");
+}
+
+#[test]
+fn the_steps_of_a_slide_are_one_more_than_the_radii_and_never_more_than_the_cap() {
+    // 상한 안에서는 반지름으로 나눈 거리의 정수 부분보다 하나 많습니다.
+    let mut radii = 0.0_f32;
+    while radii < 64.0 {
+        assert_eq!(slide_steps(radii), radii as u32 + 1, "{radii} radii");
+        radii = f32::from_bits(radii.to_bits() + 4099).max(radii + 1e-3);
+    }
+    let below_the_cap = 64.0_f32.next_down();
+    assert_eq!(slide_steps(below_the_cap), 64);
+
+    // 상한 이상은 길이가 얼마이든 같은 걸음의 수입니다. 정수로 셀 수 없는 값도 넘치지 않습니다.
+    for radii in [
+        64.0,
+        64.0_f32.next_up(),
+        65.0,
+        4e6,
+        1e12,
+        f32::MAX,
+        f32::INFINITY,
+    ] {
+        assert_eq!(slide_steps(radii), 64, "{radii} radii");
+    }
+}
+
+/// 한 번에 옮기는 길이를 몸의 반지름으로 나눈 값이 상한을 넘는 이동은 정해진 걸음의 수 안에 끝나고, 맵 안의 한 점에서 멈춥니다.
+#[test]
+fn a_slide_of_any_length_ends_at_a_point_inside_the_map() {
+    let s = Scenario::open_field();
+    let t = s.sim.tuning().motion();
+    let from = Vec2::new(10.0, 10.0);
+    let long = [
+        Vec2::new(4e6, 0.0),
+        Vec2::new(1e12, 0.0),
+        Vec2::new(-1e12, 1e12),
+        Vec2::new(0.0, f32::MIN),
+        Vec2::new(f32::MAX, f32::MAX),
+        Vec2::new(f32::MIN, f32::MAX),
+    ];
+    for delta in long {
+        let end = slide(from, delta, s.sim.tiles(), &t);
+        assert!(end.is_finite(), "{delta:?} ends at {end:?}");
+        assert!(s.sim.tiles().bounds().contains(end), "{delta:?}: {end:?}");
+    }
+}
+
+#[test]
+fn a_slide_that_is_not_a_number_or_has_no_end_does_not_move() {
+    let s = Scenario::open_field();
+    let t = s.sim.tuning().motion();
+    let from = Vec2::new(10.0, 10.0);
+    for delta in [
+        Vec2::new(f32::NAN, 0.0),
+        Vec2::new(0.0, f32::NAN),
+        Vec2::new(f32::INFINITY, 0.0),
+        Vec2::new(0.0, f32::NEG_INFINITY),
+        Vec2::new(f32::NAN, f32::INFINITY),
+    ] {
+        assert_eq!(slide(from, delta, s.sim.tiles(), &t), from, "{delta:?}");
+    }
+}
+
+/// 밀려나는 걸음은 `Motion`이 가지므로 수치의 검사 밖에 있습니다. 어떤 값이든 한 Tick은 끝나고, 남은 걸음은 한 걸음 줄어듭니다.
+#[test]
+fn a_knocked_step_of_any_size_still_ends_the_tick() {
+    let mut s = Scenario::open_field();
+    let id = s.player_at(10.0, 10.0);
+    let t = s.sim.tuning().motion();
+    for step in [
+        Vec2::new(1e12, 0.0),
+        Vec2::new(f32::MAX, f32::MIN),
+        Vec2::new(f32::NAN, 1.0),
+        Vec2::new(f32::NEG_INFINITY, 0.0),
+    ] {
+        let mut motion = s.player(id).motion();
+        let Condition::Alive { work, .. } = &mut motion.condition else {
+            panic!("alive");
+        };
+        *work = Work::Knocked {
+            step,
+            ticks_left: 3,
+        };
+        advance(&mut motion, &PlayerInput::default(), s.sim.tiles(), &t);
+        assert!(motion.pos.is_finite(), "{step:?}: {:?}", motion.pos);
+        assert!(s.sim.tiles().bounds().contains(motion.pos), "{step:?}");
+        let Condition::Alive { work, .. } = motion.condition else {
+            panic!("alive");
+        };
+        assert!(
+            matches!(work, Work::Knocked { ticks_left: 2, .. }),
+            "{step:?}: {work:?}"
+        );
     }
 }

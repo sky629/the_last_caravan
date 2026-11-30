@@ -389,14 +389,26 @@ impl Player {
                         ticks_left: *ticks_left,
                     },
                     Some(
-                        Interaction::Reviving { .. }
-                        | Interaction::Repairing { .. }
-                        | Interaction::Gathering { .. }
-                        | Interaction::Building { .. }
-                        | Interaction::Opening { .. },
+                        Interaction::Reviving {
+                            target: _,
+                            elapsed_ticks: _,
+                        }
+                        | Interaction::Repairing {
+                            target: _,
+                            since_pulse_ticks: _,
+                        }
+                        | Interaction::Gathering {
+                            node: _,
+                            since_pulse_ticks: _,
+                        }
+                        | Interaction::Building { tower: _ }
+                        | Interaction::Opening {
+                            chest: _,
+                            elapsed_ticks: _,
+                        },
                     ) => Work::Busy,
                 },
-                swift: buffs.has_swift(),
+                swift: buffs.moves_faster(),
             },
             Life::Downed {
                 bleed_left_ticks: _,
@@ -422,9 +434,13 @@ impl Player {
         self.facing = *facing;
         if let (
             Life::Alive {
-                stamina,
+                hp: _,
+                cooldown_ticks: _,
                 interaction,
-                ..
+                build_refusal: _,
+                carried: _,
+                stamina,
+                buffs: _,
             },
             Condition::Alive {
                 stamina: moved_stamina,
@@ -436,12 +452,47 @@ impl Player {
             *stamina = *moved_stamina;
             match (interaction, work) {
                 (
-                    Some(Interaction::Knocked { ticks_left, .. }),
+                    Some(Interaction::Knocked {
+                        step: _,
+                        ticks_left,
+                    }),
                     Work::Knocked {
-                        ticks_left: left, ..
+                        step: _,
+                        ticks_left: left,
                     },
                 ) => *ticks_left = *left,
-                (_, Work::Free | Work::Busy | Work::Knocked { .. }) => {}
+                (
+                    None
+                    | Some(
+                        Interaction::Reviving {
+                            target: _,
+                            elapsed_ticks: _,
+                        }
+                        | Interaction::Repairing {
+                            target: _,
+                            since_pulse_ticks: _,
+                        }
+                        | Interaction::Gathering {
+                            node: _,
+                            since_pulse_ticks: _,
+                        }
+                        | Interaction::Building { tower: _ }
+                        | Interaction::Opening {
+                            chest: _,
+                            elapsed_ticks: _,
+                        }
+                        | Interaction::Knocked {
+                            step: _,
+                            ticks_left: _,
+                        },
+                    ),
+                    Work::Free
+                    | Work::Busy
+                    | Work::Knocked {
+                        step: _,
+                        ticks_left: _,
+                    },
+                ) => {}
             }
         }
     }
