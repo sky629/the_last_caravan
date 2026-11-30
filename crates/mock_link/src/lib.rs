@@ -1,19 +1,22 @@
 //! 모의 연결입니다. 실제 서버(`GameServer`)와 실제 클라이언트 코어(`Session`)를 소켓 없이 한 프로세스에서 잇고, 메시지를 `Lagged`로 늦춥니다.
 //!
-//! 시간은 가상입니다. 서버와 접속 방식은 1ms마다 진행하고, 클라이언트의 화면 프레임은 정한 fps로 정확한 시각에 돕니다.
-//! 첫 프레임의 시각(`phase_ms`)으로 클라이언트가 입력을 보내는 때와 서버 Tick 사이의 어긋남을 정하므로, 시험은 어긋남마다 같은 조건을 확인할 수 있습니다.
+//! 시간은 가상입니다. 서버와 접속 방식은 1ms마다 진행하고, 클라이언트의 화면 프레임은 `Frames`가 정한 시각에 돕니다.
+//! 첫 프레임의 시각(`Frames::phase_ms`)으로 클라이언트가 입력을 보내는 때와 서버 Tick 사이의 어긋남을 정하므로, 시험은 어긋남마다 같은 조건을 확인할 수 있습니다.
+//! 실제 화면처럼 프레임의 시각은 정해진 때에서 조금씩 흔들리고(`Frames::jitter_ms`), 정한 때에 프레임 하나가 길어질 수 있습니다(`Frames::long`).
 //! 프레임 하나는 Bevy 클라이언트의 한 프레임과 같은 순서입니다(`net::controls_then_playback`). 도착한 이벤트를 세션에 넘기고,
 //! 앞 프레임에 그린 내 위치에서 조준한 조작으로 입력을 보내고, 재생 시각을 앞으로 보내고, 그릴 모습을 만듭니다.
 //!
-//! 기록하는 것은 첫 클라이언트(나)의 셋입니다. 프레임마다 화면에 그린 내 위치(`drawn`), 입력을 보낸 순간의 예측한 위치(`sent`),
+//! 기록하는 것은 첫 클라이언트(나)의 셋입니다. 프레임마다 화면에 그린 내 위치와 그때의 예측(`drawn`), 입력을 보낸 순간의 예측한 위치(`sent`),
 //! 받은 스냅샷마다 서버의 내 상태(`received`)입니다. 다른 클라이언트는 방을 함께 쓰기 위해서만 있습니다.
 
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use caravan_client_core::{Controls, JoinRequest, Lag, Lagged, Session};
 use caravan_protocol::{
-    ClientEvent, ClientMsg, ClientTransport, LoopbackClient, LoopbackConnector, PlayerName,
-    RoomCode, ServerLimits, ServerMsg, Snapshot, WireInteraction, WireLife, WirePhase, loopback,
+    ClientEvent, ClientMsg, ClientTransport, InputMsg, LoopbackClient, LoopbackConnector,
+    PlayerName, RoomCode, ServerLimits, ServerMsg, Snapshot, WireInteraction, WireLife, WirePhase,
+    loopback,
 };
 use caravan_rules::{Seed, Tuning, Vec2};
 use caravan_server::{GameServer, PredictableRandom, RoomSeeds};
@@ -23,12 +26,14 @@ use caravan_server::{GameServer, PredictableRandom, RoomSeeds};
 pub struct Drawn {
     pub at: f64,
     pub pos: Vec2,
+    /// 그 프레임까지 보낸 입력을 모두 계산한 예측한 위치입니다. 모으고 있는 입력은 들어 있지 않습니다.
+    pub predicted: Vec2,
 }
 
 /// 클라이언트가 입력 하나를 보낸 순간입니다.
 #[derive(Clone, Copy, Debug)]
 pub struct Sent {
-    pub seq: u32,
+    pub input: InputMsg,
     pub at: f64,
     /// 이 입력까지 모두 계산한 예측한 위치입니다.
     pub predicted: Vec2,
@@ -80,6 +85,55 @@ pub struct Comparison {
     pub disturbed: bool,
 }
 
+/// 화면 프레임이 도는 때입니다. 프레임은 초당 `fps`번 돌고, 첫 프레임은 서버가 켜진 뒤 `phase_ms`에 돕니다.
+/// 프레임마다 시각이 정해진 때에서 앞뒤로 `jitter_ms` 안쪽만큼 흔들립니다. 흔들림은 `Setup::seed`에서 정해지는 의사 난수입니다.
+/// `long`의 (시각, 길이)마다, 첫 스냅샷을 받은 뒤 그 시각(초)이 지나서 처음 돈 프레임의 다음 프레임이 그 길이(초)만큼 뒤에 돕니다. 그 뒤의 프레임은 다시 `fps`의 간격입니다.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Frames {
+    pub fps: f64,
+    pub phase_ms: f64,
+    pub jitter_ms: f64,
+    pub long: Vec<(f64, f64)>,
+}
+
+impl Frames {
+    pub fn new(fps: f64, phase_ms: f64, jitter_ms: f64) -> Frames {
+        Frames {
+            fps,
+            phase_ms,
+            jitter_ms,
+            long: Vec::new(),
+        }
+    }
+}
+
+/// 서버와 클라이언트를 잇는 조건입니다.
+#[derive(Clone, Debug)]
+pub struct Setup {
+    pub tuning: Tuning,
+    pub limits: ServerLimits,
+    pub lag: Lag,
+    pub frames: Frames,
+    /// 메시지의 지연과 프레임 시각의 흔들림을 정하는 씨앗입니다.
+    pub seed: u32,
+    /// 방에 들어가는 클라이언트의 수입니다. 첫 클라이언트가 나입니다.
+    pub players: usize,
+}
+
+impl Setup {
+    /// 기본 한도의 서버에 나 혼자 들어가는 조건입니다.
+    pub fn new(tuning: Tuning, lag: Lag, frames: Frames, seed: u32) -> Setup {
+        Setup {
+            tuning,
+            limits: ServerLimits::default(),
+            lag,
+            frames,
+            seed,
+            players: 1,
+        }
+    }
+}
+
 struct Client {
     link: Lagged<LoopbackClient>,
     session: Session,
@@ -88,8 +142,59 @@ struct Client {
     drawn: Option<Vec2>,
 }
 
-/// 조작을 정하는 함수입니다. 클라이언트의 순서(0이 나)와 첫 스냅샷을 받은 뒤 지난 시간(초)을 받습니다.
-pub type Script<'a> = &'a dyn Fn(usize, f64) -> Controls;
+/// 조작을 정하는 함수입니다. 클라이언트의 순서(0이 나), 내가 첫 스냅샷을 받은 뒤 지난 시간(초), 그 클라이언트의 세션을 받습니다.
+pub type Script<'a> = &'a dyn Fn(usize, f64, &Session) -> Controls;
+
+/// 다음 프레임이 도는 때를 정합니다.
+struct Clock {
+    frame_secs: f64,
+    jitter_secs: f64,
+    /// 다음 프레임이 흔들리기 전에 정해진 시각입니다.
+    planned: f64,
+    /// 다음 프레임의 시각입니다.
+    next: f64,
+    long: VecDeque<(f64, f64)>,
+    /// 흔들림을 정하는 의사 난수(xorshift32)의 상태입니다. 0이 되지 않게 시작합니다.
+    noise: u32,
+}
+
+impl Clock {
+    fn new(frames: &Frames, seed: u32) -> Clock {
+        let mut clock = Clock {
+            frame_secs: 1.0 / frames.fps,
+            jitter_secs: frames.jitter_ms / 1000.0,
+            planned: frames.phase_ms / 1000.0,
+            next: 0.0,
+            long: frames.long.iter().copied().collect(),
+            noise: seed.wrapping_mul(2_654_435_761).max(1),
+        };
+        clock.next = clock.shaken(0.0);
+        clock
+    }
+
+    /// 프레임 하나가 `now`에 돌았고, 내가 첫 스냅샷을 받은 뒤 `elapsed`초가 지났습니다. 다음 프레임의 시각을 정합니다.
+    fn after_frame(&mut self, now: f64, elapsed: Option<f64>) {
+        let long = self
+            .long
+            .front()
+            .is_some_and(|(at, _)| elapsed.is_some_and(|elapsed| elapsed >= *at));
+        let gap = match long.then(|| self.long.pop_front()).flatten() {
+            Some((_, secs)) => secs,
+            None => self.frame_secs,
+        };
+        self.planned += gap;
+        self.next = self.shaken(now);
+    }
+
+    /// 정해진 시각을 흔든 시각입니다. 앞의 프레임(`now`)보다 이르지 않습니다.
+    fn shaken(&mut self, now: f64) -> f64 {
+        self.noise ^= self.noise << 13;
+        self.noise ^= self.noise >> 17;
+        self.noise ^= self.noise << 5;
+        let unit = f64::from(self.noise) / f64::from(u32::MAX);
+        (self.planned + self.jitter_secs * (2.0 * unit - 1.0)).max(now)
+    }
+}
 
 pub struct Link {
     server: GameServer,
@@ -100,9 +205,7 @@ pub struct Link {
     ms: u64,
     /// 지금 가상 시각(초)입니다.
     now: f64,
-    phase_secs: f64,
-    frame_secs: f64,
-    frames_run: u64,
+    clock: Clock,
     last_frame: f64,
     /// 내가 첫 스냅샷을 받은 시각입니다. 조작의 시간은 여기서 셉니다.
     began: Option<f64>,
@@ -113,28 +216,21 @@ pub struct Link {
 }
 
 impl Link {
-    /// 서버를 `tuning`으로 켜고, 클라이언트 `players`명을 `lag`만큼 늦춘 접속으로 같은 방에 들입니다. 나는 첫 스냅샷을 받을 때까지 진행합니다.
-    /// 화면은 초당 `fps` 프레임이고, 첫 프레임은 서버가 켜진 뒤 `phase_ms`에 돕니다. 흔들림은 `seed`에서 정합니다.
-    pub fn join(
-        tuning: Tuning,
-        lag: Lag,
-        fps: f64,
-        phase_ms: f64,
-        seed: u32,
-        players: usize,
-    ) -> Link {
+    /// 서버를 `setup.tuning`과 `setup.limits`로 켜고, 클라이언트 `setup.players`명을 `setup.lag`만큼 늦춘 접속으로 같은 방에 들입니다.
+    /// 나는 첫 스냅샷을 받을 때까지 진행합니다.
+    pub fn join(setup: Setup) -> Link {
         let (transport, mut connector) = loopback();
         let start = Instant::now();
         let server = GameServer::new(
             Box::new(transport),
-            tuning,
-            ServerLimits::default(),
+            setup.tuning,
+            setup.limits,
             RoomSeeds::Fixed(Seed(1)),
             Box::new(PredictableRandom::new(1)),
             start,
         )
         .expect("the tuning is valid");
-        let clients = (0..players)
+        let clients = (0..setup.players)
             .map(|index| {
                 let request = JoinRequest {
                     name: PlayerName::parse(&format!("MOCK{index}")).expect("a valid name"),
@@ -143,8 +239,8 @@ impl Link {
                 Client {
                     link: Lagged::new(
                         connector.connect(),
-                        lag,
-                        seed.wrapping_add(index as u32 * 7919),
+                        setup.lag,
+                        setup.seed.wrapping_add(index as u32 * 7919),
                     ),
                     session: Session::new(request, "mock".to_string(), None),
                     you: None,
@@ -159,9 +255,7 @@ impl Link {
             start,
             ms: 0,
             now: 0.0,
-            phase_secs: phase_ms / 1000.0,
-            frame_secs: 1.0 / fps,
-            frames_run: 0,
+            clock: Clock::new(&setup.frames, setup.seed),
             last_frame: 0.0,
             began: None,
             newest_tick: 0,
@@ -169,7 +263,7 @@ impl Link {
             sent: Vec::new(),
             received: Vec::new(),
         };
-        let idle = |_: usize, _: f64| Controls::default();
+        let idle = |_: usize, _: f64, _: &Session| Controls::default();
         while link.began.is_none() {
             link.advance(&idle);
             assert!(link.now < 10.0, "the client did not get into the room");
@@ -182,6 +276,11 @@ impl Link {
         self.now - self.began.unwrap_or(self.now)
     }
 
+    /// 나의 세션입니다.
+    pub fn session(&self) -> &Session {
+        &self.clients[0].session
+    }
+
     /// 첫 스냅샷을 받은 뒤 `secs`초가 될 때까지 `script`의 조작으로 진행합니다.
     pub fn run_until(&mut self, secs: f64, script: Script) {
         while self.elapsed() < secs {
@@ -192,11 +291,11 @@ impl Link {
     /// 다음 일(서버의 1ms나 화면의 프레임) 하나까지 진행합니다.
     fn advance(&mut self, script: Script) {
         let next_ms = (self.ms + 1) as f64 / 1000.0;
-        let next_frame = self.phase_secs + self.frames_run as f64 * self.frame_secs;
-        if next_frame < next_ms {
-            self.now = next_frame;
-            self.frames_run += 1;
+        if self.clock.next < next_ms {
+            self.now = self.clock.next;
             self.frame(script);
+            let elapsed = self.began.map(|began| self.now - began);
+            self.clock.after_frame(self.now, elapsed);
         } else {
             self.ms += 1;
             self.now = next_ms;
@@ -230,9 +329,8 @@ impl Link {
                 }
             }
             let client = &mut self.clients[index];
-            let sent = client
-                .session
-                .input_due(self.now, &script(index, elapsed), client.drawn);
+            let controls = script(index, elapsed, &client.session);
+            let sent = client.session.input_due(self.now, &controls, client.drawn);
             client.session.advance(dt);
             let me = client.you.and_then(|you| {
                 client
@@ -242,16 +340,19 @@ impl Link {
             });
             client.drawn = me;
             if index == 0 {
-                if let Some(pos) = me
+                let predicted = client.session.predicted_position();
+                if let (Some(pos), Some(predicted)) = (me, predicted)
                     && self.began.is_some()
                 {
-                    self.drawn.push(Drawn { at: self.now, pos });
+                    self.drawn.push(Drawn {
+                        at: self.now,
+                        pos,
+                        predicted,
+                    });
                 }
-                if let (Some(ClientMsg::Input(input)), Some(predicted)) =
-                    (&sent, client.session.predicted_position())
-                {
+                if let (Some(ClientMsg::Input(input)), Some(predicted)) = (&sent, predicted) {
                     self.sent.push(Sent {
-                        seq: input.seq,
+                        input: *input,
                         at: self.now,
                         predicted,
                         known_tick: self.newest_tick,
@@ -317,16 +418,16 @@ impl Link {
         self.sent
             .iter()
             .filter_map(|sent| {
+                let seq = sent.input.seq;
                 let index = self
                     .received
                     .iter()
-                    .position(|received| received.ack >= sent.seq)?;
+                    .position(|received| received.ack >= seq)?;
                 let served = &self.received[index];
-                let exact = served.ack == sent.seq
-                    && index > 0
-                    && self.received[index - 1].ack + 1 == sent.seq;
+                let exact =
+                    served.ack == seq && index > 0 && self.received[index - 1].ack + 1 == seq;
                 exact.then(|| Comparison {
-                    seq: sent.seq,
+                    seq,
                     sent_at: sent.at,
                     served_tick: served.tick,
                     gap: sent.predicted.distance(served.pos),
@@ -338,8 +439,9 @@ impl Link {
             .collect()
     }
 
-    /// `from`초부터 `to`초까지(첫 스냅샷을 받은 뒤의 시간) 프레임마다 화면의 내 위치가 `direction`으로 움직인 거리입니다.
-    pub fn frame_steps(&self, from: f64, to: f64, direction: Vec2) -> Vec<f32> {
+    /// `from`초부터 `to`초까지(첫 스냅샷을 받은 뒤의 시간) 프레임마다 화면의 내 위치가 `direction`으로 움직인 속도(초당 타일)입니다.
+    /// 프레임에 움직인 거리를 그 프레임의 시간으로 나누므로, 흔들린 프레임 시각 때문에 길거나 짧은 프레임의 걸음은 고르지 않은 것으로 세지 않습니다.
+    pub fn frame_speeds(&self, from: f64, to: f64, direction: Vec2) -> Vec<f32> {
         let began = self.began.unwrap_or(0.0);
         let drawn: Vec<&Drawn> = self
             .drawn
@@ -348,7 +450,9 @@ impl Link {
             .collect();
         drawn
             .windows(2)
-            .map(|pair| (pair[1].pos - pair[0].pos).dot(direction))
+            .map(|pair| {
+                (pair[1].pos - pair[0].pos).dot(direction) / (pair[1].at - pair[0].at) as f32
+            })
             .collect()
     }
 

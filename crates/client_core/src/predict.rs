@@ -8,13 +8,17 @@
 //! 결과 화면에서는 서버가 플레이어를 움직이지 않으므로 다시 계산하지 않고 서버의 상태를 그대로 씁니다.
 //!
 //! 프레임마다 보내기 전에 모으고 있는 입력(`InputSender::in_progress`)도 계산해서 더한 값이 그 프레임의 예측(`target`)입니다.
-//! 모으는 입력의 이동 방향은 지난 입력 뒤로 키를 누른 시간에 비례하므로, 예측은 입력을 보내는 50ms를 기다리지 않고 프레임마다 움직입니다.
+//! 모으는 입력의 이동 방향은 그 입력 간격 안에서 키를 누른 시간에 비례하므로, 예측은 입력을 보내는 50ms를 기다리지 않고 프레임마다 움직입니다.
+//! 밀려나는 걸음처럼 키와 관계없이 서버가 한 Tick에 옮기는 거리는 그 간격에서 지난 시간의 비율만큼만 더하므로, 밀려나는 동안에도 예측이 프레임마다 고르게 움직입니다.
 //!
 //! 화면에 그리는 위치(`shown`)는 예측을 따라갑니다. 예측이 걸은 만큼 걷고, 예측이 고쳐져서 벌어진 차이는 `CORRECTION_SECS`의 시간 상수로 줄입니다.
-//! 한 프레임에 줄이는 차이는 그 프레임에 예측이 걸은 거리의 절반을 넘지 않으므로, 걷는 동안 화면의 걸음이 평균의 0.5배에서 1.5배 안에 있고 뒤로 가지 않습니다.
+//! 예측이 걷는 프레임에 줄이는 차이는 그 프레임에 예측이 걸은 거리의 절반을 넘지 않으므로, 걷는 동안 화면의 걸음이 평균의 0.5배에서 1.5배 안에 있고 뒤로 가지 않습니다.
+//! 예측이 서 있는 프레임에는 차이를 걷는 속도보다 느리게 줄이지 않으므로, 멈추면 차이가 정해진 시간 안에 0이 되어 화면의 위치가 예측과 같아집니다.
+//! 그 프레임에는 서버가 나를 옮길 수 있는 가장 빠른 속도(`Live::fastest`)보다 빠르게 줄이지도 않으므로, 밀려난 차이는 밀려나는 속도로 이어서 줄어듭니다.
+//! 벽에 막힌 계산의 반올림처럼 기어가는 속도의 절반(`STANDING_SHARE_OF_CRAWL`)보다 느린 예측의 움직임은 걸음으로 세지 않고, 그 프레임은 서 있는 프레임입니다.
 //! 화면의 위치는 예측에서 남은 차이만큼을 `slide`로 옮긴 곳이므로 막힌 타일 안에 있지 않고, 예측과의 사이에 막힌 타일을 두지 않습니다.
 //! 화면의 위치에 포탑이 서면 다음 프레임에 그 포탑의 예측 쪽 면으로 옮겨집니다.
-//! 차이가 `SNAP_TILES` 이상이거나 세계가 다시 놓이면 따라가지 않고 예측으로 건너뜁니다.
+//! 세계가 다시 놓이거나, 차이가 확인되지 않은 시간 동안 서버와 예측이 서로 반대쪽으로 가장 빠르게 움직여도 벌어질 수 없는 거리이면 순간이동이므로, 따라가지 않고 예측으로 건너뜁니다.
 //!
 //! 화면이 쓰는 내 위치와 보는 방향은 `show`가 `Frame`의 내 플레이어에 덮어쓰는 값뿐입니다(`Session::frame`).
 //! 카메라, 조준, 건설 미리 보기, 캐릭터의 그림과 그림자, 이름표가 모두 `Frame`에서 내 위치를 읽으므로 같은 값을 씁니다.
@@ -22,20 +26,19 @@
 use std::collections::VecDeque;
 
 use caravan_protocol::{INPUT_WINDOW_SECS, InputMsg, Snapshot, Welcome, WirePhase, WorldInfo};
-use caravan_rules::{Motion, MotionTuning, PlayerInput, TileMap, Vec2, advance, slide};
+use caravan_rules::{
+    Condition, Motion, MotionTuning, MoveDir, PlayerInput, TileMap, Vec2, Work, advance, slide,
+};
 
-use crate::input::{Controls, InputSender, shorten};
+use crate::input::{Controls, InProgress, InputSender};
 use crate::interp::{Frame, Setting};
 
-/// 화면의 위치가 예측과 이만큼(타일) 벌어지면 따라가지 않고 건너뜁니다. 서버가 캐릭터를 다른 자리로 옮긴 경우입니다.
-/// 왕복 150ms에서 달리던 캐릭터를 서버가 멈춰 세울 때 생기는 차이(2타일 안쪽)보다 크고, 화면의 절반보다 작습니다.
-const SNAP_TILES: f32 = 3.0;
 /// 화면의 위치가 예측과의 차이를 줄이는 시간 상수(초)입니다. 이 시간마다 차이가 `1/e`로 줄어듭니다.
 const CORRECTION_SECS: f32 = 0.12;
 /// 한 프레임에 줄이는 차이는 그 프레임에 예측이 걸은 거리의 이 비율을 넘지 않습니다. 화면의 걸음이 평균의 `1 ± 이 값`배 안에 있게 합니다.
 const MAX_SHARE_OF_STEP: f32 = 0.5;
-/// 예측이 움직이지 않는 프레임에 차이를 줄이는 속도(초당 타일)입니다.
-const SETTLING_SPEED: f32 = 6.0;
+/// 예측이 한 프레임에 기어가는 속도의 이 비율보다 느리게 움직이면 그 프레임은 서 있는 프레임입니다. 스스로 움직이는 가장 느린 속도보다 느린 움직임은 걸음이 아닙니다.
+const STANDING_SHARE_OF_CRAWL: f32 = 0.5;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Predictor {
@@ -66,6 +69,15 @@ struct Live {
     facing: Vec2,
     /// 다음 프레임에 화면의 위치가 따라가지 않고 예측으로 건너뜁니다. 처음이거나 세계가 다시 놓였습니다.
     jump: bool,
+    /// 화면의 위치가 예측에 마지막으로 닿은 뒤 받은 스냅샷에서 서버가 나를 밀어낸 가장 빠른 속도(초당 타일)입니다. 닿으면 0입니다.
+    pushed_at: f32,
+}
+
+impl Live {
+    /// 서버가 나를 옮길 수 있는 가장 빠른 속도(초당 타일)입니다. 스스로 움직이는 가장 빠른 속도(입장 안내의 수치)와, 따라잡는 중인 밀려남의 속도(스냅샷의 밀려나는 걸음) 가운데 큰 값입니다.
+    fn fastest(&self, motion: &MotionTuning) -> f32 {
+        motion.fastest_speed().max(self.pushed_at)
+    }
 }
 
 impl Predictor {
@@ -113,6 +125,13 @@ impl Predictor {
                 advance(&mut settled, input, &tiles, &self.motion);
             }
         }
+        let pushed = match base.condition {
+            Condition::Alive {
+                work: Work::Knocked { step, .. },
+                ..
+            } => step.length() * self.motion.parts().tick_hz as f32,
+            _ => 0.0,
+        };
         self.live = Some(match self.live.take() {
             Some(live) => Live {
                 jump: live.jump || live.setting != setting,
@@ -120,6 +139,7 @@ impl Predictor {
                 moving,
                 tiles,
                 settled,
+                pushed_at: live.pushed_at.max(pushed),
                 ..live
             },
             None => Live {
@@ -130,6 +150,7 @@ impl Predictor {
                 shown: base.pos,
                 facing: base.facing,
                 jump: true,
+                pushed_at: pushed,
             },
         });
     }
@@ -174,45 +195,73 @@ impl Predictor {
     }
 
     /// 보낸 입력에 모으고 있는 입력 `partial`까지 계산한 이동 상태입니다.
-    fn target(&self, partial: Option<&InputMsg>) -> Option<Motion> {
+    /// 모으는 입력의 이동 방향은 그 간격에 키를 누른 시간만큼이지만, 밀려나는 걸음은 입력과 관계없이 한 Tick에 한 걸음입니다.
+    /// 그래서 이동 키를 누르지 않은 같은 입력으로 계산한 걸음을 서버가 옮기는 걸음으로 보고, 그 걸음 가운데 간격에서 아직 지나지 않은 몫을 되돌립니다.
+    fn target(&self, partial: Option<&InProgress>) -> Option<Motion> {
         let live = self.live.as_ref()?;
         let mut motion = live.settled;
         if live.moving
             && let Some(partial) = partial
         {
-            advance(
-                &mut motion,
-                &partial.into_rules(),
-                &live.tiles,
-                &self.motion,
-            );
+            let input = partial.input.into_rules();
+            advance(&mut motion, &input, &live.tiles, &self.motion);
+            let mut unmoved = live.settled;
+            let still = PlayerInput {
+                move_dir: MoveDir::default(),
+                ..input
+            };
+            advance(&mut unmoved, &still, &live.tiles, &self.motion);
+            let carried = unmoved.pos - live.settled.pos;
+            if carried != Vec2::ZERO {
+                motion.pos = slide(
+                    motion.pos,
+                    carried * (partial.elapsed - 1.0),
+                    &live.tiles,
+                    &self.motion,
+                );
+            }
         }
         Some(motion)
     }
 
     /// 화면의 위치를 한 프레임 옮깁니다. `before`와 `after`는 이 프레임의 조작을 더하기 전과 뒤의 예측이고, 둘의 차이가 이 프레임에 예측이 걸은 거리입니다.
     fn follow(&mut self, before: Motion, after: Motion, dt_secs: f32) {
+        let parts = self.motion.parts();
+        // 서버가 아직 확인하지 않은 Tick의 수입니다. 보낸 입력과 모으고 있는 입력 하나입니다.
+        let unconfirmed_secs = (self.pending.len() + 1) as f32 / parts.tick_hz as f32;
         let Some(live) = &mut self.live else {
             return;
         };
         live.facing = after.facing;
-        if live.jump || live.shown.distance(before.pos) >= SNAP_TILES {
+        let gap = live.shown - before.pos;
+        let distance = gap.length();
+        let fastest = live.fastest(&self.motion);
+        if live.jump || distance > 2.0 * fastest * unconfirmed_secs {
             live.shown = after.pos;
             live.jump = false;
+            live.pushed_at = 0.0;
             return;
         }
-        let step = after.pos - before.pos;
-        let gap = live.shown - before.pos;
-        let walked = step.length();
-        let most = if walked > 0.0 {
-            walked * MAX_SHARE_OF_STEP
+        let walked = (after.pos - before.pos).length();
+        let eased = distance * (1.0 - (-dt_secs / CORRECTION_SECS).exp());
+        let closing = if walked >= parts.crawl_speed * dt_secs * STANDING_SHARE_OF_CRAWL {
+            eased.min(walked * MAX_SHARE_OF_STEP)
         } else {
-            SETTLING_SPEED * dt_secs
+            eased.max(parts.walk_speed * dt_secs).min(fastest * dt_secs)
         };
-        let pull = shorten(gap * (1.0 - (-dt_secs / CORRECTION_SECS).exp()), most);
+        if closing >= distance {
+            live.shown = after.pos;
+            live.pushed_at = 0.0;
+            return;
+        }
         // 화면의 위치는 예측에서 남은 차이만큼 떨어진 곳이고, 예측에서 그곳까지 `slide`로 옮겨서 정합니다. 화면의 위치에서 옮기면
         // 예측과 화면의 위치 사이에 새로 선 포탑 건너편에 화면의 위치가 남아서 예측을 따라가지 못합니다. 예측에서 옮기면 포탑의 예측 쪽 면에 놓입니다.
-        live.shown = slide(after.pos, gap - pull, &live.tiles, &self.motion);
+        live.shown = slide(
+            after.pos,
+            gap * (1.0 - closing / distance),
+            &live.tiles,
+            &self.motion,
+        );
     }
 
     /// 화면의 내 플레이어를 예측한 위치와 보는 방향으로 바꿉니다. 꺼져 있거나, 예측이 아직 없거나,
@@ -605,33 +654,53 @@ mod tests {
         }
     }
 
+    /// 서 있는 동안 고쳐진 예측은 스스로 움직이는 가장 빠른 속도보다 빠르지 않게 따라가고, 정해진 시간 안에 화면의 위치가 예측과 같아져서 더는 바뀌지 않습니다.
     #[test]
-    fn a_correction_while_standing_closes_at_most_six_tiles_a_second() {
+    fn a_correction_while_standing_is_closed_no_faster_than_the_fastest_speed_and_ends_exactly_on_the_prediction()
+     {
         let mut walker = Walker::new();
-        walker.frame(&idle());
+        for _ in 0..20 {
+            walker.frame(&idle());
+        }
+        let fastest = walker.predictor.motion.fastest_speed();
         walker.server_says(|snapshot, me| snapshot.players[me].pos.x += 2.0);
         let mut last = walker.shown();
-        for _ in 0..60 {
+        let mut reached = None;
+        for frame in 0..60 {
             let next = walker.frame(&idle());
-            assert!(next.distance(last) <= SETTLING_SPEED / 60.0 + 1e-5);
+            assert!(
+                next.distance(last) <= fastest / 60.0 + ROUNDING,
+                "frame {frame}: {} tiles",
+                next.distance(last)
+            );
+            if reached.is_none() && next == walker.target(&idle()) {
+                reached = Some(frame);
+            }
             last = next;
         }
-        assert!(walker.gap(&idle()) < GRID);
+        let reached = reached.expect("the shown position reached the prediction");
+        assert!(reached < 24, "it took {reached} frames");
+        assert_eq!(walker.shown(), walker.target(&idle()), "and stays on it");
     }
 
+    /// 서버와 예측이 확인되지 않은 시간 동안 서로 반대쪽으로 가장 빠르게 움직여도 벌어질 수 없는 차이는 순간이동이므로 한 프레임에 건너뛰고, 그보다 작은 차이는 따라갑니다.
+    /// 프레임의 시간이 0이므로 따라가는 프레임은 화면의 위치를 옮기지 않습니다.
     #[test]
-    fn a_gap_of_three_tiles_or_more_is_crossed_at_once_and_a_smaller_one_is_not() {
-        for (offset, jumps) in [(3.2, true), (-3.2, true), (2.8, false)] {
+    fn a_gap_too_wide_to_open_at_the_fastest_speed_in_the_unconfirmed_time_is_crossed_at_once_and_a_narrower_one_is_not()
+     {
+        for (share, jumps) in [(1.1, true), (-1.1, true), (0.9, false), (-0.9, false)] {
             let mut walker = Walker::new();
-            for _ in 0..10 {
+            for _ in 0..4 {
                 walker.frame(&steady());
             }
-            moved_along(&mut walker, offset);
-            walker.frame(&steady());
+            let unconfirmed = (walker.predictor.pending.len() + 1) as f32 / 20.0;
+            let widest = 2.0 * walker.predictor.motion.fastest_speed() * unconfirmed;
+            moved_along(&mut walker, widest * share);
+            walker.frame_of(&steady(), 0.0);
             assert_eq!(
-                walker.gap(&steady()) < 0.01,
+                walker.gap(&steady()) == 0.0,
                 jumps,
-                "offset {offset}: gap {}",
+                "{share} of {widest} tiles: gap {}",
                 walker.gap(&steady())
             );
         }
@@ -786,6 +855,66 @@ mod tests {
             "{steps} pushed steps from {started:?} reach {replayed:?}"
         );
         assert_eq!(replayed.x, started.x, "the push has no sideways part");
+    }
+
+    /// 서버가 나를 밀어내는 동안 모으는 입력에는 밀려나는 걸음 가운데 그 입력 간격에서 지난 시간의 몫만 들어갑니다.
+    /// 그래서 예측이 프레임마다 밀려나는 속도로 고르게 움직이고, 입력 간격의 처음에 한 걸음을 한꺼번에 건너뛰지 않습니다.
+    #[test]
+    fn while_the_server_pushes_me_the_prediction_moves_at_the_push_speed_in_every_frame() {
+        for fps in [60.0, 144.0, 30.0] {
+            let mut walker = Walker::new();
+            walker.frame_of(&idle(), 1.0 / fps);
+            walker.server_says(|snapshot, me| {
+                if let WireLife::Alive { interaction, .. } = &mut snapshot.players[me].life {
+                    *interaction = Some(WireInteraction::Knocked {
+                        step: WireVec2::new(0.0, -0.25),
+                        ticks_left: 30,
+                    });
+                }
+            });
+            let expected = 0.25 * 20.0 / fps as f32;
+            let mut last = walker.target(&idle());
+            for frame in 0..(fps as usize / 4) {
+                walker.frame_of(&idle(), 1.0 / fps);
+                let next = walker.target(&idle());
+                let step = last.y - next.y;
+                assert!(
+                    (step - expected).abs() < expected * 0.01,
+                    "{fps} fps frame {frame}: the prediction was pushed {step} instead of {expected} tiles"
+                );
+                last = next;
+            }
+        }
+    }
+
+    /// 달리다가 Shift를 떼면 그 입력 간격의 남은 시간도 달리고 다음 간격부터 걷습니다. 화면이 이미 그린 걸음을 되돌리지 않으므로,
+    /// 예측과 화면의 위치가 뒤로 가지 않고 화면의 걸음이 걷는 걸음보다 짧아지지 않습니다. Shift를 떼는 때를 입력 간격 안에서 여러 곳으로 바꿉니다.
+    #[test]
+    fn letting_go_of_shift_never_takes_back_a_step_already_drawn() {
+        for fps in [60.0_f64, 144.0, 50.0, 30.0] {
+            for fifth in 0..5 {
+                let mut walker = Walker::new();
+                let sprinting = held(false, true, true);
+                let mut sprint_secs = 0.3 + 0.01 * f64::from(fifth);
+                while sprint_secs > 0.0 {
+                    let dt = (1.0 / fps).min(sprint_secs);
+                    walker.frame_of(&sprinting, dt);
+                    sprint_secs -= dt;
+                }
+                let walk = walk_speed(&walker) / fps as f32;
+                let (mut shown, mut target) = (walker.shown(), walker.target(&steady()));
+                for frame in 0..(fps as usize / 4) {
+                    walker.frame_of(&steady(), 1.0 / fps);
+                    let shown_step = along(walker.shown()) - along(shown);
+                    let target_step = along(walker.target(&steady())) - along(target);
+                    assert!(
+                        shown_step >= walk - ROUNDING && target_step >= walk - ROUNDING,
+                        "{fps} fps, Shift up {fifth}0 ms into the interval, frame {frame}: the shown position walked {shown_step} and the prediction {target_step} against {walk} tiles"
+                    );
+                    (shown, target) = (walker.shown(), walker.target(&steady()));
+                }
+            }
+        }
     }
 
     /// 서버가 내 플레이어를 움직이지 않는 동안(일을 하는 중, 결과 화면) 걷는 키를 누르면, 예측이 서버의 자리에 머물고 화면도 그 자리로 갑니다.

@@ -1,7 +1,7 @@
 //! 조작을 입력 메시지로 바꾸고, 서버 Tick마다 하나씩 내보냅니다.
 //!
 //! 키보드와 마우스를 읽는 일은 Bevy 쪽이 하고, 이 파일은 읽은 값을 `InputMsg`로 바꾸는 규칙과 보내는 때를 정합니다.
-//! 입력 메시지에는 위치도 피해량도 없고 방향과 버튼뿐입니다. 이동 방향은 지난 입력 뒤로 키를 누른 시간만큼의 길이를 가집니다(`InputSender`).
+//! 입력 메시지에는 위치도 피해량도 없고 방향과 버튼뿐입니다. 입력 하나는 입력 간격 하나 동안의 조작이고, 이동 방향은 그 간격 안에서 키를 누른 시간만큼의 길이를 가집니다(`Interval`).
 
 use caravan_protocol::{INPUT_PROBE_SECS, INPUT_WINDOW_SECS, InputMsg, WireVec2};
 use caravan_rules::Vec2;
@@ -44,8 +44,7 @@ impl Controls {
     /// `me`는 내 캐릭터가 화면에 그려진 지면 위치입니다. 조준 방향은 그 위치에서 커서가 가리키는 위치로 향합니다.
     /// 내 위치를 모르거나 커서가 창 밖이면 조준 방향은 0이고, 서버는 지금 보는 방향을 유지합니다.
     pub fn to_input(&self, seq: u32, me: Option<Vec2>) -> InputMsg {
-        let screen_dir = Vec2::new(axis(self.right, self.left), axis(self.up, self.down));
-        let move_dir = iso::screen_dir_to_ground(screen_dir);
+        let move_dir = self.ground_dir();
         let aim = match (self.aim_at, me) {
             (Some(target), Some(me)) => (target - me).normalize_or_zero(),
             _ => Vec2::ZERO,
@@ -66,52 +65,155 @@ impl Controls {
             drop_weapon: self.drop_weapon,
         }
     }
+
+    /// 누른 방향 키의 지면 방향입니다. 길이가 0이 아니면 길이 1입니다.
+    fn ground_dir(&self) -> Vec2 {
+        let screen_dir = Vec2::new(axis(self.right, self.left), axis(self.up, self.down));
+        iso::screen_dir_to_ground(screen_dir)
+    }
 }
 
 fn axis(positive: bool, negative: bool) -> f32 {
     f32::from(positive) - f32::from(negative)
 }
 
-/// 누르고 있는 동안 이어지는 조작입니다. 이동 방향과 눌러 둔 버튼(`interact`, `build`, `sprint`)을 담고, 조준과 누른 순간과 공격은 담지 않습니다.
-/// 누른 순간과 공격은 각자의 `*_latched`가 기억합니다.
+/// 누르고 있는 동안 이어지는 버튼(`interact`, `build`, `sprint`)입니다.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Hold {
-    move_dir: WireVec2,
+struct Buttons {
     interact: bool,
     build: bool,
     sprint: bool,
 }
 
-impl Hold {
-    fn of(input: &InputMsg) -> Hold {
-        Hold {
-            move_dir: input.move_dir,
+impl Buttons {
+    fn of(input: &InputMsg) -> Buttons {
+        Buttons {
             interact: input.interact,
             build: input.build,
             sprint: input.sprint,
         }
     }
 
+    fn held_in(controls: &Controls) -> Buttons {
+        Buttons {
+            interact: controls.interact,
+            build: controls.build,
+            sprint: controls.sprint,
+        }
+    }
+
+    /// 둘 가운데 하나라도 누른 버튼입니다.
+    fn or(self, other: Buttons) -> Buttons {
+        Buttons {
+            interact: self.interact || other.interact,
+            build: self.build || other.build,
+            sprint: self.sprint || other.sprint,
+        }
+    }
+
     fn put_in(self, input: &mut InputMsg) {
-        input.move_dir = self.move_dir;
         input.interact = self.interact;
         input.build = self.build;
         input.sprint = self.sprint;
     }
 }
 
+/// 누르고 있는 동안 이어지는 조작입니다. 이동 방향과 눌러 둔 버튼을 담고, 조준과 누른 순간과 공격은 담지 않습니다.
+/// 누른 순간과 공격은 각자의 `*_latched`가 기억합니다.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Hold {
+    move_dir: WireVec2,
+    buttons: Buttons,
+}
+
+impl Hold {
+    fn of(input: &InputMsg) -> Hold {
+        Hold {
+            move_dir: input.move_dir,
+            buttons: Buttons::of(input),
+        }
+    }
+
+    fn put_in(self, input: &mut InputMsg) {
+        input.move_dir = self.move_dir;
+        self.buttons.put_in(input);
+    }
+}
+
+/// 입력 하나에 모으는 입력 간격입니다. 서버는 입력 하나를 한 Tick의 이동에 쓰므로, 입력 하나는 입력 간격 하나(`from`부터 보낼 시각까지) 동안의 조작입니다.
+/// 프레임마다 그 프레임의 시간 가운데 이 간격에 든 몫만큼 누른 키를 더하고, 보낼 시각을 지난 프레임은 보낼 시각에서 나누어 그 뒤의 몫을 다음 간격에 넣습니다.
+/// 그래서 키를 누르고 있는 동안 간격 안의 이동 방향은 간격의 처음에 0에서 시작해서 보낼 시각에 길이 1이 되도록 고르게 자랍니다.
+///
+/// 프레임이 오래 멈춰서 보낼 시각에서 입력 간격 하나가 넘게 지났으면, 그동안 누른 시간 가운데 이 간격에 든 몫만 보내고 나머지는 버립니다. 다음 간격은 지금 시작합니다.
+/// 클라이언트는 밀린 입력을 몰아서 보내지 않고 서버는 입력 하나에 한 Tick만 움직이므로, 넘친 시간을 다음 간격들에 넘기면 키를 누르고 있는 동안 모든 간격이 처음부터 가득 차서
+/// 화면의 캐릭터가 두 입력 사이에 멈춰 있다가 입력을 보낼 때마다 한 걸음씩 옮겨집니다. 서버는 그동안 입력이 오지 않은 Tick에 직전의 입력을 다시 쓰므로(`MemberInput::for_tick`)
+/// 버린 시간만큼 걷고, 그 걸음은 서버만 아는 일로 예측에 들어옵니다.
+///
+/// 누른 시간은 `f64`로 더하므로, 간격 내내 한 방향을 누르면 입력 간격으로 나눈 값을 `f32`로 바꾼 이동 방향이 그 방향과 비트까지 같습니다.
+/// 그래서 같은 키를 누르고만 있는 동안의 입력은 프레임 속도와 관계없이 순서 번호만 다르고, 서버는 이 입력들을 조작으로 세지 않습니다(`MemberInput::accept`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Interval {
+    from: f64,
+    /// 누른 지면 방향에 누른 시간(초)을 곱해서 더한 값입니다.
+    held_secs: [f64; 2],
+    /// 간격 안에서 한 프레임이라도 누르고 있던 버튼입니다. 한 입력에는 버튼마다 값이 하나뿐이므로, 간격 안에서 누른 버튼은 그 입력 전체에 누른 것으로 실립니다.
+    /// 그래서 간격의 중간에 버튼을 떼도 이미 그린 그 간격의 이동이 바뀌지 않고, 간격보다 짧게 누른 버튼도 사라지지 않습니다.
+    buttons: Buttons,
+}
+
+impl Interval {
+    fn starting(at: f64) -> Interval {
+        Interval {
+            from: at,
+            held_secs: [0.0; 2],
+            buttons: Buttons::default(),
+        }
+    }
+
+    /// `from`부터 `to`까지 `controls`를 누르고 있었습니다.
+    fn hold(&mut self, controls: &Controls, from: f64, to: f64) {
+        let secs = to - from;
+        if secs <= 0.0 {
+            return;
+        }
+        let dir = controls.ground_dir();
+        self.held_secs[0] += f64::from(dir.x) * secs;
+        self.held_secs[1] += f64::from(dir.y) * secs;
+        self.buttons = self.buttons.or(Buttons::held_in(controls));
+    }
+
+    /// 이 간격을 이 프레임의 조작 `controls`로 끝낸 입력입니다. 조준과 누른 순간은 `controls`의 것이고, 이동 방향은 모은 시간이고, 버튼은 간격 안에서 누른 것과 이 프레임에 누른 것입니다.
+    /// 화면이 모으고 있는 입력을 그릴 때와 입력을 보낼 때가 이 함수 하나를 쓰므로, 화면이 미리 그린 이동과 서버가 그 입력으로 계산하는 이동이 같습니다.
+    fn input(&self, controls: &Controls, seq: u32, me: Option<Vec2>, period_secs: f64) -> InputMsg {
+        let mut input = controls.to_input(seq, me);
+        input.move_dir = WireVec2::new(
+            (self.held_secs[0] / period_secs) as f32,
+            (self.held_secs[1] / period_secs) as f32,
+        );
+        self.buttons
+            .or(Buttons::held_in(controls))
+            .put_in(&mut input);
+        input
+    }
+}
+
+/// 보내기 전에 모으고 있는 입력입니다.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InProgress {
+    /// 지금 간격을 끝내면 보낼 입력입니다.
+    pub input: InputMsg,
+    /// 간격이 시작된 뒤 지난 시간을 입력 간격으로 나눈 값입니다(0 이상 1 이하). 키와 관계없이 서버가 한 Tick에 옮기는 거리를 이 비율만큼 그립니다.
+    pub elapsed: f32,
+}
+
 /// 입력에 순서 번호를 붙이고, 서버 Tick 간격마다 하나씩 내보냅니다.
 /// 서버는 일정 시간 동안 메시지가 없는 접속을 닫으므로, 아무것도 누르지 않아도 중립 입력을 보내서 접속이 살아 있음을 알립니다.
-///
-/// 입력의 이동 방향은 지난 입력을 보낸 뒤로 누르고 있던 방향을 프레임마다 그 프레임의 시간(입력 간격 단위)만큼 더한 값입니다(`intent`).
-/// 입력 간격 내내 한 방향을 누르면 길이가 1이고, 간격의 중간에 키를 누르거나 떼면 누른 시간만큼 짧습니다. 서버는 입력 하나를 한 Tick의 이동에 쓰므로
-/// 서버가 걷는 거리가 키를 누른 시간과 같아지고, 프레임마다 모으고 있는 입력(`in_progress`)으로 계산한 예측이 입력을 보낸 뒤의 예측으로 끊기지 않고 이어집니다.
-/// 프레임과 입력 간격이 맞지 않아서 길이가 1을 넘은 만큼은 다음 입력으로 넘깁니다.
+/// 입력 하나는 입력 간격 하나 동안 모은 조작입니다(`Interval`).
 ///
 /// 서버가 처리했다고 알려 온 순서 번호(`confirm`)보다 `INPUT_WINDOW_SECS`초 분량(Tick 수)을 넘게 앞서서 입력을 보내지 않습니다.
 /// 네트워크가 멈추면 서버의 확인이 오지 않으므로 입력이 그 분량에서 멈추고, 네트워크가 풀릴 때 한꺼번에 도착하는 입력의 수에 끝이 있습니다.
-/// 확인이 밀려서 기다리는 동안에도 `INPUT_PROBE_SECS`마다 입력을 하나씩 보냅니다. 자리에 있는 사람이 없어서 멈춘 방은 스냅샷을 보내지 않으므로
-/// 확인이 오지 않는데, 이 입력이 접속이 살아 있음을 알리고 멈춘 방을 깨웁니다. 확인이 따라오면 그때의 조작으로 다시 Tick마다 보냅니다.
+/// 확인이 밀려서 기다리는 동안에는 누른 시간을 모으지 않고, `INPUT_PROBE_SECS`마다 그때의 조작으로 입력을 하나씩 보냅니다. 자리에 있는 사람이 없어서 멈춘 방은 스냅샷을 보내지 않으므로
+/// 확인이 오지 않는데, 이 입력이 접속이 살아 있음을 알리고 멈춘 방을 깨웁니다. 확인이 따라오면 다시 Tick마다 보냅니다.
 /// 서버는 앞서 받은 입력과 내용이 달라진 입력만 조작으로 보고 멈춘 방을 깨웁니다(`MemberInput::accept`). 그래서 기다리는 동안 이동 방향이나 눌러 둔 버튼이
 /// 마지막으로 보낸 입력과 달라졌다가 입력을 보낼 때는 같아진 조작이 있으면, 달라졌던 값을 기억했다가 그 입력에 싣습니다. 입력을 보내는 때와 수는 바뀌지 않습니다.
 #[derive(Clone, Debug, PartialEq)]
@@ -123,10 +225,10 @@ pub struct InputSender {
     next_seq: u32,
     /// 서버가 처리했다고 알려 온 가장 큰 순서 번호입니다. 보낸 번호를 넘지 않습니다.
     confirmed_seq: u32,
-    /// 다음 입력을 보낼 시각입니다 (앱이 시작된 뒤 지난 초).
+    /// 다음 입력을 보낼 시각입니다 (앱이 시작된 뒤 지난 초). 모으고 있는 간격이 끝나는 시각입니다.
     next_at: f64,
-    /// 다음 입력에 실을 이동 방향입니다. 누르고 있던 지면 방향에 누른 시간을 입력 간격으로 나눈 값을 곱해서 더합니다. 확인을 기다리는 동안에는 모으지 않습니다.
-    intent: Vec2,
+    /// 다음에 보낼 입력에 모으고 있는 간격입니다. 확인을 기다리는 동안에는 프레임마다 비웁니다.
+    interval: Interval,
     /// `poll`이 마지막으로 불린 시각입니다. 이 프레임의 시간을 이 값에서 구합니다.
     polled_at: Option<f64>,
     /// 입력을 마지막으로 보낸 시각입니다. 확인을 기다리는 동안 다음 입력을 보낼 시각을 정합니다.
@@ -159,7 +261,7 @@ impl InputSender {
             next_seq: 1,
             confirmed_seq: 0,
             next_at: 0.0,
-            intent: Vec2::ZERO,
+            interval: Interval::starting(0.0),
             polled_at: None,
             last_sent_at: f64::NEG_INFINITY,
             last_hold: Hold::default(),
@@ -208,37 +310,25 @@ impl InputSender {
         self.cycle_latched |= controls.cycle_tower;
         self.drop_latched |= controls.drop_weapon;
         let waiting = self.waiting_for_confirmation();
-        let frame_secs = self.polled_at.map_or(0.0, |at| (now_secs - at).max(0.0));
+        let frame_from = self.polled_at.map_or(now_secs, |at| at.min(now_secs));
         self.polled_at = Some(now_secs);
+        let due_at = self.next_at;
         if waiting {
-            self.intent = Vec2::ZERO;
-        } else {
-            let held = controls.to_input(self.next_seq, None).move_dir;
-            self.intent =
-                self.intent + Vec2::new(held.x, held.y) * (frame_secs / self.period_secs) as f32;
-        }
-        if waiting && self.changed_hold.is_none() {
-            let hold = Hold::of(&controls.to_input(self.next_seq, None));
-            if hold != self.last_hold {
-                self.changed_hold = Some(hold);
+            self.interval = Interval::starting(now_secs);
+            if self.changed_hold.is_none() {
+                let hold = Hold::of(&controls.to_input(self.next_seq, None));
+                if hold != self.last_hold {
+                    self.changed_hold = Some(hold);
+                }
             }
-        }
-        let due_at = if waiting {
-            self.last_sent_at + f64::from(INPUT_PROBE_SECS)
-        } else {
-            self.next_at
-        };
-        if now_secs < due_at {
+            if now_secs < self.last_sent_at + f64::from(INPUT_PROBE_SECS) {
+                return None;
+            }
+        } else if now_secs < due_at {
+            self.interval.hold(controls, frame_from, now_secs);
             return None;
         }
-        self.last_sent_at = now_secs;
-        // 프레임이 오래 멈췄다가 돌아와도 밀린 입력을 몰아서 보내지 않습니다.
-        self.next_at = if self.next_at + self.period_secs > now_secs {
-            self.next_at + self.period_secs
-        } else {
-            now_secs + self.period_secs
-        };
-        let held = Controls {
+        let latched = Controls {
             attack: self.attack_latched,
             switch_weapon: self.switch_latched,
             interact_pressed: self.interact_latched,
@@ -248,17 +338,20 @@ impl InputSender {
             drop_weapon: self.drop_latched,
             ..*controls
         };
-        let mut input = held.to_input(self.next_seq, me);
-        if !waiting {
-            let step = self.take_intent();
-            input.move_dir = WireVec2::new(step.x, step.y);
-        }
+        let mut input = if waiting {
+            latched.to_input(self.next_seq, me)
+        } else {
+            self.interval.hold(controls, frame_from, due_at);
+            self.interval
+                .input(&latched, self.next_seq, me, self.period_secs)
+        };
         if let Some(changed) = self.changed_hold.take()
             && Hold::of(&input) == self.last_hold
         {
             changed.put_in(&mut input);
         }
         self.last_hold = Hold::of(&input);
+        self.last_sent_at = now_secs;
         self.next_seq += 1;
         self.attack_latched = false;
         self.switch_latched = false;
@@ -267,50 +360,36 @@ impl InputSender {
         self.confirm_latched = false;
         self.cycle_latched = false;
         self.drop_latched = false;
+        // 다음 간격은 보낼 시각에서 시작합니다. 프레임이 오래 멈춰서 그 간격도 지났으면 지금 시작하고, 밀린 입력을 몰아서 보내지 않습니다.
+        let next_from = if due_at + self.period_secs > now_secs {
+            due_at
+        } else {
+            now_secs
+        };
+        self.next_at = next_from + self.period_secs;
+        self.interval = Interval::starting(next_from);
+        if !waiting {
+            self.interval
+                .hold(controls, frame_from.max(next_from), now_secs);
+        }
         Some(input)
     }
 
-    /// 입력에 실을 이동 방향을 정하고, 실은 만큼을 `intent`에서 뺍니다. 길이가 1에 가까우면 길이 1의 방향이고, 1을 넘은 만큼은 다음 입력에 남깁니다.
-    /// 남기는 양은 입력 하나의 몫까지입니다. 프레임이 오래 멈췄다가 돌아와도 그동안의 걸음을 다음 입력들에 몰아서 싣지 않습니다.
-    fn take_intent(&mut self) -> Vec2 {
-        let length = self.intent.length();
-        if length <= 1.0 - UNIT_SLACK {
-            let step = self.intent;
-            self.intent = Vec2::ZERO;
-            return step;
-        }
-        let step = self.intent * (1.0 / length);
-        self.intent = if length > 1.0 {
-            shorten(self.intent - step, 1.0)
-        } else {
-            Vec2::ZERO
-        };
-        step
-    }
-
-    /// 지금 모으고 있는 입력입니다. 다음에 보낼 입력과 같이 지금의 조작으로 만들고, 이동 방향만 지금까지 모은 `intent`입니다.
+    /// 지금 모으고 있는 입력입니다. 다음에 보낼 입력과 같은 함수(`Interval::input`)로 만듭니다. 조준과 버튼은 이 프레임의 조작까지 넣습니다.
     /// 예측이 보낸 입력까지 계산한 상태에 이 입력을 더해서 프레임마다 그릴 내 위치를 정합니다. 확인을 기다리는 동안에는 모으지 않으므로 없습니다.
-    pub fn in_progress(&self, controls: &Controls, me: Option<Vec2>) -> Option<InputMsg> {
+    pub fn in_progress(&self, controls: &Controls, me: Option<Vec2>) -> Option<InProgress> {
         if self.waiting_for_confirmation() {
             return None;
         }
-        let mut input = controls.to_input(self.next_seq, me);
-        let step = shorten(self.intent, 1.0);
-        input.move_dir = WireVec2::new(step.x, step.y);
-        Some(input)
-    }
-}
-
-/// `intent`의 길이가 1에서 이만큼 모자라도 길이 1로 봅니다. 프레임의 시간을 더할 때 생기는 반올림 오차보다 크고, 프레임 하나의 몫보다 훨씬 작습니다.
-const UNIT_SLACK: f32 = 1.0 / 1024.0;
-
-/// 길이가 `limit`을 넘으면 같은 방향으로 `limit`까지 줄인 벡터입니다.
-pub(crate) fn shorten(v: Vec2, limit: f32) -> Vec2 {
-    let length = v.length();
-    if length > limit {
-        v * (limit / length)
-    } else {
-        v
+        let elapsed = self.polled_at.map_or(0.0, |at| {
+            ((at - self.interval.from) / self.period_secs).clamp(0.0, 1.0)
+        });
+        Some(InProgress {
+            input: self
+                .interval
+                .input(controls, self.next_seq, me, self.period_secs),
+            elapsed: elapsed as f32,
+        })
     }
 }
 
@@ -973,9 +1052,9 @@ mod tests {
         let whole = right.to_input(1, None).move_dir;
         sender.poll(1.0, &right, None);
         sender.poll(1.01, &right, None);
-        let early = sender.in_progress(&right, None).unwrap().move_dir;
+        let early = sender.in_progress(&right, None).unwrap().input.move_dir;
         sender.poll(1.04, &right, None);
-        let later = sender.in_progress(&right, None).unwrap().move_dir;
+        let later = sender.in_progress(&right, None).unwrap().input.move_dir;
 
         assert!(close(early, whole.x * 0.2, whole.y * 0.2), "{early:?}");
         assert!(close(later, whole.x * 0.8, whole.y * 0.8), "{later:?}");
@@ -1091,5 +1170,130 @@ mod tests {
             .expect("a second after the last input");
 
         assert!(is_an_operation_after(&next, &last));
+    }
+
+    /// 정해진 간격에서 앞뒤로 2ms 안쪽만큼 흔들리는 프레임의 시간(초)입니다. 실제 화면처럼 같은 수열이 되풀이되지 않습니다.
+    fn shaken_frames(fps: f64, count: usize) -> Vec<f64> {
+        let mut noise = 2_654_435_761_u32;
+        (0..count)
+            .map(|_| {
+                noise ^= noise << 13;
+                noise ^= noise >> 17;
+                noise ^= noise << 5;
+                let unit = f64::from(noise) / f64::from(u32::MAX);
+                1.0 / fps + 0.002 * (2.0 * unit - 1.0)
+            })
+            .collect()
+    }
+
+    /// W를 누르고만 있는 동안 보내는 입력의 이동 방향은 프레임의 시간이 흔들려도 W의 지면 방향과 비트까지 같습니다.
+    /// W는 지면에서 북동쪽이어서 두 성분이 1이나 0이 아니므로, 누른 시간을 `f32`로 더하면 마지막 비트가 입력마다 달라집니다.
+    #[test]
+    fn holding_one_key_sends_its_direction_bit_for_bit_whatever_the_frame_times() {
+        let up = Controls {
+            up: true,
+            ..Controls::default()
+        };
+        let whole = up.to_input(1, None).move_dir;
+        for fps in [60.0, 144.0, 50.0, 30.0] {
+            let mut sender = InputSender::new(TICK_HZ);
+            let mut now = 1.0;
+            sender.poll(now, &up, None);
+            let mut sent = Vec::new();
+            for dt in shaken_frames(fps, (fps * 3.0) as usize) {
+                now += dt;
+                if let Some(input) = sender.poll(now, &up, None) {
+                    sender.confirm(input.seq);
+                    sent.push(input.move_dir);
+                }
+            }
+            assert!(sent.len() > 50, "{fps} fps sent {}", sent.len());
+            assert!(
+                sent.iter().all(|dir| *dir == whole),
+                "{fps} fps: {:?} against {whole:?}",
+                sent.iter().find(|dir| **dir != whole)
+            );
+        }
+    }
+
+    /// 키를 누르고 있는 동안 프레임 하나가 길어져도, 그 뒤의 입력 간격은 처음에 비어 있다가 키를 누른 시간만큼 자랍니다.
+    /// 긴 프레임에서 입력 간격 하나가 넘게 지난 시간은 버리므로, 다음 간격들이 처음부터 가득 차서 입력을 보낼 때만 걸음이 그려지는 일이 없습니다.
+    #[test]
+    fn after_a_long_frame_every_interval_starts_empty_and_grows_with_the_time_the_key_is_held() {
+        let right = Controls {
+            right: true,
+            ..Controls::default()
+        };
+        for long in [0.067, 0.1, 0.25, 1.0] {
+            let mut sender = InputSender::new(TICK_HZ);
+            let mut now = 1.0;
+            sender.poll(now, &right, None);
+            for _ in 0..30 {
+                now += FRAME_SECS;
+                if let Some(input) = sender.poll(now, &right, None) {
+                    sender.confirm(input.seq);
+                }
+            }
+            now += long;
+            if let Some(input) = sender.poll(now, &right, None) {
+                sender.confirm(input.seq);
+            }
+            for frame in 0..60 {
+                now += FRAME_SECS;
+                let sent = sender.poll(now, &right, None);
+                if let Some(input) = sent {
+                    sender.confirm(input.seq);
+                    let length = input.move_dir.x.hypot(input.move_dir.y);
+                    assert!(
+                        (length - 1.0).abs() < 1e-5,
+                        "{long} s, frame {frame}: {length}"
+                    );
+                }
+                let progress = sender.in_progress(&right, None).expect("collecting");
+                let held = progress.input.move_dir.x.hypot(progress.input.move_dir.y);
+                assert!(
+                    (held - progress.elapsed).abs() < 1e-5,
+                    "{long} s, frame {frame}: the interval holds {held} of a step after {} of it",
+                    progress.elapsed
+                );
+                if sent.is_some() {
+                    assert!(
+                        progress.elapsed < 0.34,
+                        "{long} s, frame {frame}: a new interval starts {} full",
+                        progress.elapsed
+                    );
+                }
+            }
+        }
+    }
+
+    /// 입력 간격의 중간에 Shift를 떼도, 그 간격에 모으고 있는 입력과 그 간격의 입력은 달리는 입력입니다. 다음 간격부터 걷는 입력입니다.
+    /// 그래서 화면이 그 간격 동안 달리는 걸음으로 그린 이동을 서버도 달리는 걸음으로 계산합니다.
+    #[test]
+    fn a_button_let_go_in_the_middle_of_an_interval_is_held_for_that_whole_interval() {
+        let sprinting = Controls {
+            right: true,
+            sprint: true,
+            ..Controls::default()
+        };
+        let walking = Controls {
+            right: true,
+            ..Controls::default()
+        };
+        let mut sender = InputSender::new(TICK_HZ);
+        sender.poll(1.00, &walking, None);
+        sender.poll(1.01, &sprinting, None);
+        sender.poll(1.02, &walking, None);
+
+        let progress = sender.in_progress(&walking, None).expect("collecting");
+        assert!(progress.input.sprint, "the interval still sprints");
+        let sent = sender
+            .poll(1.06, &walking, None)
+            .expect("the interval is due");
+        assert!(sent.sprint, "and so does its input");
+        let next = sender
+            .poll(1.11, &walking, None)
+            .expect("the next one is due");
+        assert!(!next.sprint, "the next interval walks");
     }
 }

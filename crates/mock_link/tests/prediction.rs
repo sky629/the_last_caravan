@@ -3,37 +3,12 @@
 //! 클라이언트가 입력을 보내는 때와 서버 Tick 사이의 어긋남(첫 프레임의 시각)을 Tick 간격 안에서 여러 값으로 바꾸고, 흔들림의 씨앗도 여러 개로 돌립니다.
 //! 어긋남 하나에서만 성립하는 조건은 시험을 통과하지 못합니다.
 
+mod common;
+
 use caravan_client_core::{Controls, Lag};
-use caravan_mock_link::{Comparison, Link};
-use caravan_rules::{Start, Tuning, Vec2};
-
-const GRID: f32 = 1.0 / 128.0;
-const FRAME_RATES: [f64; 3] = [60.0, 144.0, 50.0];
-/// 첫 프레임의 시각(ms)입니다. 서버 Tick 간격(50ms)을 여덟으로 나눕니다.
-const PHASES_MS: [f64; 8] = [0.0, 6.25, 12.5, 18.75, 25.0, 31.25, 37.5, 43.75];
-const SEEDS: [u32; 3] = [1, 2, 3];
-
-/// 낮에 시작하는 원정입니다. 몬스터와 상자는 없습니다.
-fn quiet() -> Tuning {
-    let mut tuning = Tuning::default();
-    tuning.camp.start = Start::AtOnce;
-    tuning.guards.per_node = 0;
-    tuning.guards.per_chest = 0;
-    tuning.loot.chests_per_day = 0;
-    tuning
-}
-
-/// 화면의 방향 키입니다. 화면 위는 지면의 북동쪽, 오른쪽은 남동쪽입니다.
-fn keys(up: bool, down: bool, left: bool, right: bool, sprint: bool) -> Controls {
-    Controls {
-        up,
-        down,
-        left,
-        right,
-        sprint,
-        ..Controls::default()
-    }
-}
+use caravan_mock_link::{Comparison, Frames, Link, Setup};
+use caravan_rules::Vec2;
+use common::{FRAME_RATES, GRID, JITTERS_MS, PHASES_MS, SEEDS, keys, quiet};
 
 /// 시작 자리(32, 29.5)에서 북쪽의 마차에 부딪히고, 북동쪽으로 마차를 따라 미끄러지고, 동쪽으로 달려서 게이지가 다 떨어지고 맵의 동쪽 끝에 닿고,
 /// 걷고 대각선으로 달리고 걷는 조작입니다. 키를 바꾸는 시각은 입력의 간격과 맞지 않습니다.
@@ -78,9 +53,9 @@ fn tally(link: &Link) -> Tally {
     }
 }
 
-fn run_course(lag: Lag, fps: f64, phase_ms: f64, seed: u32) -> Link {
-    let mut link = Link::join(quiet(), lag, fps, phase_ms, seed, 1);
-    link.run_until(13.0, &|_, t| course(t));
+fn run_course(lag: Lag, frames: Frames, seed: u32) -> Link {
+    let mut link = Link::join(Setup::new(quiet(), lag, frames, seed));
+    link.run_until(13.0, &|_, t, _| course(t));
     link
 }
 
@@ -96,73 +71,83 @@ fn the_prediction_is_where_the_server_puts_me_whenever_nothing_only_the_server_k
     let mut failures = Vec::new();
     for (name, lag, seeds) in cases {
         for fps in FRAME_RATES {
-            let mut worst = (0.0_f32, 0.0_f32);
-            let mut fewest_clean = f64::MAX;
-            let (mut reuses, mut merges) = (0, 0);
-            for phase in PHASES_MS {
-                for &seed in seeds {
-                    let link = run_course(lag, fps, phase, seed);
-                    let tally = tally(&link);
-                    worst = (
-                        worst.0.max(tally.worst_clean),
-                        worst.1.max(tally.worst_disturbed),
-                    );
-                    let share = tally.clean as f64 / tally.compared as f64;
-                    fewest_clean = fewest_clean.min(share);
-                    reuses += tally.reuses;
-                    merges += tally.merges;
-                    if tally.compared < 200 || tally.worst_clean > GRID || share < 0.6 {
-                        failures.push(format!(
-                            "{name} {fps} fps phase {phase} ms seed {seed}: {} compared, {} clean, worst clean {}",
-                            tally.compared, tally.clean, tally.worst_clean
-                        ));
+            for jitter in JITTERS_MS {
+                let mut worst = (0.0_f32, 0.0_f32);
+                let mut fewest_clean = f64::MAX;
+                let (mut reuses, mut merges) = (0, 0);
+                for phase in PHASES_MS {
+                    for &seed in seeds {
+                        let link = run_course(lag, Frames::new(fps, phase, jitter), seed);
+                        let tally = tally(&link);
+                        worst = (
+                            worst.0.max(tally.worst_clean),
+                            worst.1.max(tally.worst_disturbed),
+                        );
+                        let share = tally.clean as f64 / tally.compared as f64;
+                        fewest_clean = fewest_clean.min(share);
+                        reuses += tally.reuses;
+                        merges += tally.merges;
+                        if tally.compared < 200 || tally.worst_clean > GRID || share < 0.6 {
+                            failures.push(format!(
+                                "{name} {fps} fps jitter {jitter} ms phase {phase} ms seed {seed}: {} compared, {} clean, worst clean {}",
+                                tally.compared, tally.clean, tally.worst_clean
+                            ));
+                        }
                     }
                 }
+                println!(
+                    "{name} at {fps} fps with frames shaken by {jitter} ms over {} phases and {} seeds: worst gap {:.6} tiles with nothing only the server knows, {:.4} after a server-only tick; at least {:.0}% of the inputs clean; {reuses} reused and {merges} merged ticks",
+                    PHASES_MS.len(),
+                    seeds.len(),
+                    worst.0,
+                    worst.1,
+                    fewest_clean * 100.0
+                );
             }
-            println!(
-                "{name} at {fps} fps over {} phases and {} seeds: worst gap {:.6} tiles with nothing only the server knows, {:.4} after a server-only tick; at least {:.0}% of the inputs clean; {reuses} reused and {merges} merged ticks",
-                PHASES_MS.len(),
-                seeds.len(),
-                worst.0,
-                worst.1,
-                fewest_clean * 100.0
-            );
         }
     }
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
 /// 서버가 입력을 다시 쓰거나 합친 Tick은 예측이 미리 알 수 없는 한 걸음의 차이를 만듭니다. 그 Tick의 스냅샷을 받은 뒤에 보낸 입력부터는 예측이 다시 서버와 같습니다.
-/// 스냅샷을 받은 뒤 처음으로 서버와 같다고 확인된 입력까지의 시간은 입력 간격(50ms)과 프레임 하나를 넘지 않습니다.
+/// 스냅샷을 받은 뒤 처음으로 서버와 같다고 확인된 입력까지의 시간은 입력 간격(50ms)과 프레임 하나(흔들림까지)를 넘지 않습니다.
 #[test]
 fn after_a_reused_or_merged_tick_the_prediction_is_the_server_again_from_the_next_input() {
     let mut events = 0;
     let mut slowest: f64 = 0.0;
     for fps in FRAME_RATES {
-        for phase in PHASES_MS {
-            for seed in SEEDS {
-                let link = run_course(Lag::new(150, 50), fps, phase, seed);
-                let comparisons = link.comparisons();
-                for tick in link.server_only_ticks() {
-                    let Some(received) = link.received.iter().find(|r| r.tick == tick) else {
-                        continue;
-                    };
-                    let Some(sent) = link.sent.iter().find(|sent| sent.known_tick >= tick) else {
-                        continue;
-                    };
-                    let Some(comparison) = comparisons
-                        .iter()
-                        .find(|c| c.seq == sent.seq && !c.disturbed)
-                    else {
-                        continue;
-                    };
-                    events += 1;
-                    assert!(
-                        comparison.gap <= GRID,
-                        "{fps} fps phase {phase} seed {seed}: the input after tick {tick} is {} tiles off",
-                        comparison.gap
-                    );
-                    slowest = slowest.max(sent.at - received.at);
+        for jitter in JITTERS_MS {
+            for phase in PHASES_MS {
+                for seed in SEEDS {
+                    let link = run_course(Lag::new(150, 50), Frames::new(fps, phase, jitter), seed);
+                    let comparisons = link.comparisons();
+                    for tick in link.server_only_ticks() {
+                        let Some(received) = link.received.iter().find(|r| r.tick == tick) else {
+                            continue;
+                        };
+                        let Some(sent) = link.sent.iter().find(|sent| sent.known_tick >= tick)
+                        else {
+                            continue;
+                        };
+                        let Some(comparison) = comparisons
+                            .iter()
+                            .find(|c| c.seq == sent.input.seq && !c.disturbed)
+                        else {
+                            continue;
+                        };
+                        events += 1;
+                        assert!(
+                            comparison.gap <= GRID,
+                            "{fps} fps jitter {jitter} ms phase {phase} seed {seed}: the input after tick {tick} is {} tiles off",
+                            comparison.gap
+                        );
+                        let wait = sent.at - received.at;
+                        assert!(
+                            wait <= 0.05 + 1.0 / fps + 2.0 * jitter / 1000.0,
+                            "{fps} fps jitter {jitter} ms phase {phase} seed {seed}: {wait} s"
+                        );
+                        slowest = slowest.max(wait);
+                    }
                 }
             }
         }
@@ -175,12 +160,11 @@ fn after_a_reused_or_merged_tick_the_prediction_is_the_server_again_from_the_nex
         events > 100,
         "the uneven link reused or merged inputs: {events}"
     );
-    assert!(slowest <= 0.05 + 1.0 / 50.0, "{slowest} s");
 }
 
-/// 동쪽(화면의 오른쪽 위)으로 3초 동안 걷거나 달린 뒤의 결과입니다. 걷기 시작한 뒤 0.5초부터 2.5초까지 프레임마다 동쪽으로 움직인 거리를 평균에 대한 비율로 셉니다.
+/// 동쪽(화면의 오른쪽 위)으로 3초 동안 걷거나 달린 뒤의 결과입니다. 걷기 시작한 뒤 0.5초부터 2.5초까지 프레임마다 동쪽으로 움직인 속도를 평균에 대한 비율로 셉니다.
 struct Evenness {
-    /// 프레임마다 움직인 거리의 평균(타일)입니다.
+    /// 프레임마다 움직인 속도의 평균(초당 타일)입니다.
     mean: f32,
     lowest: f32,
     highest: f32,
@@ -189,9 +173,9 @@ struct Evenness {
     corrections: usize,
 }
 
-fn walk_east(lag: Lag, fps: f64, phase: f64, seed: u32, sprint: bool) -> Evenness {
-    let mut link = Link::join(quiet(), lag, fps, phase, seed, 1);
-    let walk = move |_: usize, t: f64| {
+fn walk_east(lag: Lag, frames: Frames, seed: u32, sprint: bool) -> Evenness {
+    let mut link = Link::join(Setup::new(quiet(), lag, frames, seed));
+    let walk = move |_: usize, t: f64, _: &_| {
         if t < 1.0 {
             Controls::default()
         } else {
@@ -199,7 +183,7 @@ fn walk_east(lag: Lag, fps: f64, phase: f64, seed: u32, sprint: bool) -> Evennes
         }
     };
     link.run_until(4.0, &walk);
-    let steps = link.frame_steps(1.5, 3.5, Vec2::new(1.0, 0.0));
+    let steps = link.frame_speeds(1.5, 3.5, Vec2::new(1.0, 0.0));
     let mean = steps.iter().sum::<f32>() / steps.len() as f32;
     let (reuses, merges) = link.reuses_and_merges();
     Evenness {
@@ -212,52 +196,55 @@ fn walk_east(lag: Lag, fps: f64, phase: f64, seed: u32, sprint: bool) -> Evennes
     }
 }
 
-/// 고르지 않은 왕복 150ms에서 한 방향으로 걷는 동안, 화면의 내 위치는 뒤로 가는 프레임이 없고 프레임마다 평균의 0.5배에서 1.5배를 움직입니다.
-/// 서버가 입력을 다시 쓰거나 합쳐서 예측이 한 걸음 고쳐지는 프레임도 들어갑니다.
+/// 고르지 않은 왕복 150ms에서 한 방향으로 걷는 동안, 화면의 내 위치는 뒤로 가는 프레임이 없고 프레임마다 평균의 0.5배에서 1.5배의 속도로 움직입니다.
+/// 서버가 입력을 다시 쓰거나 합쳐서 예측이 한 걸음 고쳐지는 프레임도 들어갑니다. 프레임의 시각이 흔들리는 화면에서도 같습니다.
 #[test]
 fn walking_one_way_on_an_uneven_150_ms_link_moves_my_player_evenly_on_the_screen() {
     let mut failures = Vec::new();
     for sprint in [false, true] {
         for fps in FRAME_RATES {
-            let (mut lowest, mut highest, mut corrections) = (f32::MAX, f32::MIN, 0);
-            for phase in PHASES_MS {
-                for seed in SEEDS {
-                    let even = walk_east(Lag::new(150, 50), fps, phase, seed, sprint);
-                    let tuning = quiet();
-                    let speed = tuning.player.speed
-                        * if sprint {
-                            tuning.sprint.speed_multiplier
-                        } else {
-                            1.0
-                        };
-                    // 서버가 입력을 다시 쓰거나 합친 Tick은 걸음 하나를 더하거나 덜므로, 2초(40 Tick)의 평균은 걸음 몇 개만큼 달라질 수 있습니다.
-                    let expected = speed / fps as f32;
-                    assert!(
-                        (even.mean - expected).abs() < expected * 0.1,
-                        "sprint {sprint} {fps} fps phase {phase} seed {seed}: a mean step of {} instead of {expected}",
-                        even.mean
-                    );
-                    lowest = lowest.min(even.lowest);
-                    highest = highest.max(even.highest);
-                    corrections += even.corrections;
-                    if even.frames < 2 * fps as usize - 2
-                        || even.backward > 0
-                        || even.lowest < 0.5
-                        || even.highest > 1.5
-                    {
-                        failures.push(format!(
-                            "sprint {sprint} {fps} fps phase {phase} seed {seed}: {} frames, {} backward, {:.3} to {:.3} of the mean",
-                            even.frames, even.backward, even.lowest, even.highest
-                        ));
+            for jitter in JITTERS_MS {
+                let (mut lowest, mut highest, mut corrections) = (f32::MAX, f32::MIN, 0);
+                for phase in PHASES_MS {
+                    for seed in SEEDS {
+                        let frames = Frames::new(fps, phase, jitter);
+                        let even = walk_east(Lag::new(150, 50), frames, seed, sprint);
+                        let tuning = quiet();
+                        let speed = tuning.player.speed
+                            * if sprint {
+                                tuning.sprint.speed_multiplier
+                            } else {
+                                1.0
+                            };
+                        // 서버가 입력을 다시 쓰거나 합친 Tick은 걸음 하나를 더하거나 덜므로, 2초(40 Tick)의 평균은 걸음 몇 개만큼 달라질 수 있습니다.
+                        // 평균이 걷거나 달리는 속도이므로, 서 있는 캐릭터가 이 시험을 통과하지 못합니다.
+                        assert!(
+                            (even.mean - speed).abs() < speed * 0.1,
+                            "sprint {sprint} {fps} fps jitter {jitter} ms phase {phase} seed {seed}: a mean speed of {} instead of {speed}",
+                            even.mean
+                        );
+                        lowest = lowest.min(even.lowest);
+                        highest = highest.max(even.highest);
+                        corrections += even.corrections;
+                        if even.frames < 2 * fps as usize - 2
+                            || even.backward > 0
+                            || even.lowest < 0.5
+                            || even.highest > 1.5
+                        {
+                            failures.push(format!(
+                                "sprint {sprint} {fps} fps jitter {jitter} ms phase {phase} seed {seed}: {} frames, {} backward, {:.3} to {:.3} of the mean",
+                                even.frames, even.backward, even.lowest, even.highest
+                            ));
+                        }
                     }
                 }
+                println!(
+                    "{} at {fps} fps with frames shaken by {jitter} ms on rtt 150 jitter 50 over {} phases and {} seeds: frame speeds {lowest:.3} to {highest:.3} of the mean, {corrections} reused or merged ticks",
+                    if sprint { "sprinting" } else { "walking" },
+                    PHASES_MS.len(),
+                    SEEDS.len()
+                );
             }
-            println!(
-                "{} at {fps} fps on rtt 150 jitter 50 over {} phases and {} seeds: frame steps {lowest:.3} to {highest:.3} of the mean, {corrections} reused or merged ticks",
-                if sprint { "sprinting" } else { "walking" },
-                PHASES_MS.len(),
-                SEEDS.len()
-            );
         }
     }
     assert!(failures.is_empty(), "{failures:#?}");
@@ -269,7 +256,7 @@ fn walking_one_way_on_an_uneven_150_ms_link_moves_my_player_evenly_on_the_screen
 #[test]
 fn a_build_the_server_starts_stops_the_prediction_and_the_new_tower_blocks_it_as_on_the_server() {
     let walking = keys(true, false, false, true, false);
-    let script = move |_: usize, t: f64| {
+    let script = move |_: usize, t: f64, _: &_| {
         let mut controls = if t < 1.0 {
             Controls::default()
         } else {
@@ -282,8 +269,12 @@ fn a_build_the_server_starts_stops_the_prediction_and_the_new_tower_blocks_it_as
         controls
     };
     for lag in [Lag::new(150, 0), Lag::new(150, 50)] {
-        for phase in PHASES_MS {
-            let mut link = Link::join(quiet(), lag, 60.0, phase, 1, 1);
+        for (phase, jitter) in PHASES_MS
+            .into_iter()
+            .flat_map(|phase| JITTERS_MS.map(|jitter| (phase, jitter)))
+        {
+            let frames = Frames::new(60.0, phase, jitter);
+            let mut link = Link::join(Setup::new(quiet(), lag, frames, 1));
             link.run_until(8.0, &script);
             let busy = |r: &&caravan_mock_link::Received| {
                 r.state.condition == caravan_mock_link::Condition::Busy
@@ -330,7 +321,7 @@ fn a_build_the_server_starts_stops_the_prediction_and_the_new_tower_blocks_it_as
             let last = link.received.last().expect("snapshots arrived");
             let finally = link.drawn.last().expect("a frame was drawn").pos;
             println!(
-                "build at phase {phase} ms: the server stopped me at x {:.3} and the screen had reached x {farthest:.3} ({overshoot:.3} tiles more); frames that moved more than 0.11 tiles {big_moves:?}; {during} inputs compared during the work and {after} after it, worst gap {worst_clean:.6}; the screen ends {:.6} from the server at x {:.3}",
+                "build at phase {phase} ms, frames shaken by {jitter} ms: the server stopped me at x {:.3} and the screen had reached x {farthest:.3} ({overshoot:.3} tiles more); frames that moved more than 0.11 tiles {big_moves:?}; {during} inputs compared during the work and {after} after it, worst gap {worst_clean:.6}; the screen ends {:.6} from the server at x {:.3}",
                 began.pos.x,
                 finally.distance(last.pos),
                 last.pos.x
@@ -373,7 +364,7 @@ fn a_downed_player_crawls_on_the_path_the_server_takes() {
     tuning.monsters.grunt.attack_damage = 100;
     tuning.monsters.grunt.attack_cooldown_secs = 1_000.0;
     tuning.wagon.max_hp = u32::MAX;
-    let script = |index: usize, t: f64| {
+    let script = |index: usize, t: f64, _: &_| {
         let turn = (t * 2.0) as u32;
         if index == 1 {
             let x = if turn.is_multiple_of(2) { 40.0 } else { 36.0 };
@@ -391,8 +382,15 @@ fn a_downed_player_crawls_on_the_path_the_server_takes() {
         }
     };
     for lag in [Lag::new(0, 0), Lag::new(150, 0), Lag::new(150, 50)] {
-        for phase in PHASES_MS {
-            let mut link = Link::join(tuning.clone(), lag, 60.0, phase, 1, 2);
+        for (phase, jitter) in PHASES_MS
+            .into_iter()
+            .flat_map(|phase| JITTERS_MS.map(|jitter| (phase, jitter)))
+        {
+            let frames = Frames::new(60.0, phase, jitter);
+            let mut link = Link::join(Setup {
+                players: 2,
+                ..Setup::new(tuning.clone(), lag, frames, 1)
+            });
             link.run_until(8.0, &script);
             let downed: Vec<u64> = link
                 .received
@@ -408,7 +406,7 @@ fn a_downed_player_crawls_on_the_path_the_server_takes() {
                 .collect();
             let worst = crawls.iter().copied().fold(0.0, f32::max);
             println!(
-                "crawling at phase {phase} ms: {} snapshots downed, {} inputs compared while downed, worst gap {worst:.6}",
+                "crawling at phase {phase} ms, frames shaken by {jitter} ms: {} snapshots downed, {} inputs compared while downed, worst gap {worst:.6}",
                 downed.len(),
                 crawls.len()
             );
