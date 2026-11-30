@@ -88,7 +88,7 @@ pub enum Disconnect {
     Closed,
     /// 서버가 보낸 메시지 하나가 클라이언트가 받는 크기의 한도를 넘었습니다.
     TooLarge { bytes: usize, limit: usize },
-    /// 서버가 보낸 바이트를 메시지로 해석하지 못했습니다. `detail`은 해석기가 알려 준 설명입니다.
+    /// 서버가 보낸 바이트를 메시지로 해석하지 못했거나, 해석한 스냅샷에 믿을 수 없는 값이 있었습니다(`check_snapshot`). `detail`은 해석기나 확인이 알려 준 설명입니다.
     BadMessage { detail: String },
     /// 접속 방식 아래의 라이브러리, 운영체제, 브라우저가 알려 준 오류입니다. 번역할 수 없으므로 화면에 그대로 보입니다.
     Transport(String),

@@ -7,6 +7,7 @@
 //!     |                        +--(상한을 넘은 Welcome)--> Failed
 //!     +--Disconnected--> Unreachable   (접속이 한 번도 열리지 않았습니다)
 //! InRoom --SeatTakenOver--> TakenOver   (같은 표식의 다른 접속이 자리를 이어받았습니다)
+//! InRoom --(확인을 통과하지 못한 Snapshot)--> Disconnected   (해석하지 못한 메시지와 같은 사유입니다)
 //! (그 밖의 모든 상태) --Disconnected--> Disconnected   (Rejected, Failed, Unreachable, TakenOver는 사유를 유지합니다)
 //! ```
 //!
@@ -221,10 +222,15 @@ impl Session {
                 None
             }
             (Session::InRoom(joined), ClientEvent::Message(ServerMsg::Snapshot(snapshot))) => {
-                // 예측은 스냅샷의 위치와 밀려나는 걸음으로 이동을 계산하므로, 스냅샷도 쓰기 전에 확인하고 믿을 수 없는 것은 버립니다.
-                // 여기를 통과한 값은 화면 코드와 예측이 다시 확인하지 않습니다.
-                if check_snapshot(&snapshot, &joined.welcome.world).is_ok() {
-                    joined.take_snapshot(*snapshot);
+                // 예측은 스냅샷의 위치와 밀려나는 걸음으로 이동을 계산하므로, 스냅샷도 쓰기 전에 확인합니다. 여기를 통과한 값은 화면 코드와 예측이 다시 확인하지 않습니다.
+                // 믿을 수 없는 스냅샷은 해석하지 못한 메시지처럼 접속을 끝내고 그 이유를 화면에 보입니다. 버리고 이어 가면 화면이 아무 말 없이 멈춥니다.
+                match check_snapshot(&snapshot, &joined.welcome.world) {
+                    Ok(()) => joined.take_snapshot(*snapshot),
+                    Err(detail) => {
+                        *self = Session::Disconnected {
+                            reason: Disconnect::BadMessage { detail },
+                        }
+                    }
                 }
                 None
             }
@@ -1107,11 +1113,12 @@ mod tests {
         );
     }
 
+    /// 확인을 통과하지 못한 스냅샷은 화면에도 예측에도 들어가지 않고 접속을 끝내며, 화면에 보이는 이유는 해석하지 못한 메시지와 같습니다.
     #[test]
-    fn a_snapshot_with_a_value_that_is_not_finite_reaches_neither_the_screen_nor_the_prediction() {
+    fn a_snapshot_with_a_value_that_is_not_finite_ends_the_session_as_a_bad_message() {
         let (mut session, sim, me, _) = in_a_party();
         walk_down(&mut session, me, 12);
-        let before = session.clone();
+        let mut finite = session.clone();
         let knocked = |step: f32| {
             let mut snapshot = Snapshot::from_sim(&sim);
             snapshot.tick += 1;
@@ -1129,17 +1136,23 @@ mod tests {
 
         session.on_event(message(knocked(f32::NAN)));
 
-        assert_eq!(session, before, "the snapshot is dropped");
         assert!(
-            session
-                .predicted_position()
-                .is_some_and(|pos| pos.is_finite())
+            matches!(
+                &session,
+                Session::Disconnected {
+                    reason: Disconnect::BadMessage { detail }
+                } if detail.contains("not a finite number")
+            ),
+            "{session:?}"
         );
-        session.on_event(message(knocked(0.25)));
+        assert!(session.is_over(), "the flow goes back to the start screen");
+        let before = finite.clone();
+        finite.on_event(message(knocked(0.25)));
         assert_ne!(
-            session, before,
+            finite, before,
             "the same snapshot with a finite push is taken"
         );
+        assert!(finite.joined().is_some(), "and the room goes on");
     }
 
     #[test]
