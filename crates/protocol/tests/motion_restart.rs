@@ -344,10 +344,23 @@ fn a_player_who_is_downed_crawls_and_then_dies_on_the_same_path_the_server_takes
             Verdict::ServerDecided => decided += 1,
             Verdict::Same => {}
         }
-        match room.sim.player(downed).unwrap().life {
+        let life = &room.sim.player(downed).unwrap().life;
+        let wire = Snapshot::from_sim(&room.sim)
+            .players
+            .iter()
+            .find(|player| player.id == downed.0)
+            .unwrap()
+            .motion;
+        match life {
             Life::Downed { .. } => crawled += 1,
             Life::Dead => dead_for += 1,
             Life::Alive { .. } => {}
+        }
+        if !matches!(life, Life::Alive { .. }) {
+            assert_eq!(
+                wire.stamina_points, 0,
+                "tick {tick}: only a living player has a gauge"
+            );
         }
     }
     assert_eq!(
