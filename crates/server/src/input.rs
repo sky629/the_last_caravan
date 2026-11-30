@@ -1,21 +1,29 @@
-//! 플레이어 한 명의 입력을 모아서 Tick마다 규칙에 넘길 `PlayerInput` 하나로 만듭니다.
+//! 플레이어 한 명의 입력을 도착한 순서대로 줄에 세우고, Tick마다 하나씩 규칙에 넘깁니다.
 //!
 //! 클라이언트의 입력은 Tick과 맞지 않는 때에 도착하고, 순서가 바뀌거나 빠지거나 멈출 수 있습니다.
 //! 이 파일은 그 불규칙한 입력을 Tick마다 하나씩 규칙에 넘기는 규칙적인 흐름으로 바꿉니다.
+//! 입력 하나가 Tick 하나에 쓰이므로, 입력이 몰려서 도착해도 한 Tick에 움직이는 거리는 입력 하나의 몫입니다.
 //! 메시지의 값은 믿을 수 없으므로, 규칙의 `MoveDir::new`와 `AimDir::new`로 검사하고 고친 뒤에만 규칙에 들어갑니다.
+
+use std::collections::VecDeque;
 
 use caravan_protocol::InputMsg;
 use caravan_rules::{AimDir, MoveDir, PlayerInput};
+
+/// 처리를 기다리는 입력을 줄에 이만큼까지 둡니다. 줄이 이보다 길어지면 가장 오래된 입력 둘을 하나로 합쳐서 따라잡습니다.
+/// 줄이 길어진 채로 남으면 그 사람의 조작이 서버의 판정과 다른 사람의 화면에서 그만큼 계속 늦기 때문입니다.
+/// 2이면 한 Tick 동안 입력이 늦거나 두 개가 함께 도착하는 흔들림을 합치지 않고 받고, 줄 때문에 더해지는 늦음은 한 Tick을 넘지 않습니다.
+const QUEUE_CAP: usize = 2;
 
 /// 플레이어 한 명의 입력 상태입니다.
 pub(crate) struct MemberInput {
     /// 지금까지 받아들인 입력 가운데 가장 큰 순서 번호입니다. 아직 받아들인 입력이 없으면 `None`입니다.
     newest_seq: Option<u32>,
-    /// 지난 Tick 이후 받아들인 입력을 하나로 합친 값입니다. 새 입력이 없었으면 `None`입니다.
-    merged: Option<PlayerInput>,
-    /// 가장 최근에 받아들인 입력에서 누른 순간(`switch_weapon`, `interact_pressed`, `toggle_ready`, `confirm`, `cycle_tower`, `drop_weapon`)을 지운 것입니다. 새 입력이 없는 Tick에 다시 사용합니다.
+    /// 받아들였지만 아직 규칙에 넘기지 않은 입력입니다. 앞이 가장 오래된 입력이고, `QUEUE_CAP`개를 넘지 않습니다.
+    queue: VecDeque<PlayerInput>,
+    /// 가장 최근에 받아들인 입력에서 누른 순간(`switch_weapon`, `interact_pressed`, `toggle_ready`, `confirm`, `cycle_tower`, `drop_weapon`)을 지운 것입니다. 줄이 빈 Tick에 다시 사용합니다.
     held: PlayerInput,
-    /// 새 입력 없이 지나간 Tick의 수입니다.
+    /// 줄이 빈 채로 지나간 Tick의 수입니다.
     silent_ticks: u32,
 }
 
@@ -24,7 +32,7 @@ impl MemberInput {
     pub fn new() -> MemberInput {
         MemberInput {
             newest_seq: None,
-            merged: None,
+            queue: VecDeque::with_capacity(QUEUE_CAP + 1),
             held: PlayerInput::default(),
             silent_ticks: 0,
         }
@@ -32,6 +40,9 @@ impl MemberInput {
 
     /// 입력 메시지 하나를 받습니다. 이미 받아들인 순서 번호보다 크지 않은 입력은 버립니다.
     /// 접속 방식에 따라 입력의 도착 순서가 바뀔 수 있으므로, 늦게 도착한 옛 입력이 새 입력을 덮어쓰면 안 됩니다.
+    ///
+    /// 받아들인 입력은 줄의 끝에 서고, 줄이 `QUEUE_CAP`개를 넘으면 가장 오래된 둘이 하나로 합쳐집니다(`merge`).
+    /// 합친 입력의 순서 번호는 둘 가운데 더 새로운 입력의 번호입니다. 그래서 합친 입력을 처리하면 합쳐진 입력 가운데 가장 새 번호를 처리했다고 알립니다.
     ///
     /// 받아들인 입력이 사람의 조작이면 참을 돌려줍니다. 조작은 앞서 받아들인 입력에서 이동, 조준, 버튼 가운데 무엇이든 바뀐 것입니다.
     /// 클라이언트는 가만히 있어도 Tick마다 입력을 보내므로, 입력이 왔다는 사실만으로는 조작을 알 수 없습니다.
@@ -43,25 +54,41 @@ impl MemberInput {
         self.newest_seq = Some(msg.seq);
         let input = to_rules(msg);
         let operated = without_seq(input) != without_seq(self.held);
-        self.merged = Some(match self.merged {
-            Some(older) => merge(older, input),
-            None => input,
-        });
+        self.queue.push_back(input);
+        self.fold_to(QUEUE_CAP);
         self.held = input.held();
         operated
     }
 
-    /// 이번 Tick에 규칙에 넘길 입력을 정하고, 다음 Tick을 위해 모은 입력을 비웁니다.
+    /// 줄에 서 있는 입력을 모두 하나로 합칩니다. 자리에 있는 사람이 없어서 멈췄던 방이 다시 움직이는 Tick에 부릅니다.
+    /// 방이 멈춘 동안에는 `for_tick`이 불리지 않아서 줄이 줄지 않으므로, 줄에는 방을 깨운 입력보다 오래된 입력이 남아 있습니다.
+    /// 그 입력이 방을 깨운 입력을 한 Tick 늦추지 않게 합니다.
+    pub fn catch_up(&mut self) {
+        self.fold_to(1);
+    }
+
+    /// 줄이 `len`개 이하가 될 때까지 가장 오래된 둘을 하나로 합칩니다.
+    fn fold_to(&mut self, len: usize) {
+        while self.queue.len() > len {
+            let (Some(older), Some(newer)) = (self.queue.pop_front(), self.queue.pop_front())
+            else {
+                break;
+            };
+            self.queue.push_front(merge(older, newer));
+        }
+    }
+
+    /// 이번 Tick에 규칙에 넘길 입력을 정합니다.
     ///
-    /// - 지난 Tick 이후 받아들인 입력이 있으면 그것들을 합친 값입니다.
-    /// - 없으면 가장 최근 입력을 다시 씁니다. 키를 누르고 있는 동안 입력이 한두 Tick 늦어도 캐릭터가 멈추지 않습니다.
+    /// - 줄에 입력이 있으면 가장 오래된 하나입니다. 입력이 몰려 도착해도 한 Tick에 둘을 처리하지 않습니다.
+    /// - 줄이 비었으면 가장 최근 입력을 다시 씁니다. 키를 누르고 있는 동안 입력이 한두 Tick 늦어도 캐릭터가 멈추지 않습니다.
     ///   다시 쓰는 입력에는 키를 누른 순간(Q, F)이 없으므로, 한 번 누른 키가 Tick마다 되풀이되지 않습니다.
-    /// - 그렇게 `stale_ticks`번을 넘겨서 입력이 없으면 아무것도 누르지 않은 입력입니다.
+    /// - 그렇게 `stale_ticks`번을 넘겨서 줄이 비어 있으면 아무것도 누르지 않은 입력입니다.
     ///   백그라운드에서 실행이 제한된 브라우저 탭의 캐릭터가 마지막 키를 누른 채로 계속 달리지 않게 합니다.
     pub fn for_tick(&mut self, stale_ticks: u32) -> PlayerInput {
-        if let Some(merged) = self.merged.take() {
+        if let Some(input) = self.queue.pop_front() {
             self.silent_ticks = 0;
-            return merged;
+            return input;
         }
         self.silent_ticks = self.silent_ticks.saturating_add(1);
         if self.silent_ticks > stale_ticks {
@@ -100,20 +127,41 @@ fn to_rules(msg: &InputMsg) -> PlayerInput {
     }
 }
 
-/// 같은 Tick 안에 도착한 두 입력을 합칩니다. 이동, 조준, `interact`, `build`, `sprint`는 더 새로운 입력을 따릅니다.
-/// `interact`와 `build`와 `sprint`는 누르고 있는 동안 이어지는 상태이므로, Tick 안에서 눌렀다 뗐다면 뗀 것으로 봅니다.
+/// 줄에서 이웃한 두 입력을 하나로 합칩니다. 순서 번호, 이동, 조준, `interact`, `build`, `sprint`는 더 새로운 입력을 따릅니다.
+/// `interact`와 `build`와 `sprint`는 누르고 있는 동안 이어지는 상태이므로, 합친 사이에 눌렀다 뗐다면 뗀 것으로 봅니다.
 /// `attack`, `switch_weapon`, `interact_pressed`, `toggle_ready`, `confirm`, `cycle_tower`, `drop_weapon`은 하나라도 눌렸으면 눌린 것으로 봅니다. Tick보다 짧게 누른 클릭과 키가 사라지지 않게 합니다.
-/// 누른 순간인 조작을 더하면 `PlayerInput::held`가 그 값을 지우게 하고, 여기에도 `||`를 한 줄 더합니다.
+/// 새 입력의 필드를 이름으로 모두 꺼내므로, 입력에 필드를 더하면 여기서 컴파일되지 않고 그 필드를 합치는 방법을 정하게 됩니다.
+/// 누른 순간인 조작을 더할 때는 `PlayerInput::held`가 그 값을 지우게 하고, 여기에도 `||`를 한 줄 더합니다.
 fn merge(older: PlayerInput, newer: PlayerInput) -> PlayerInput {
+    let PlayerInput {
+        seq,
+        move_dir,
+        aim,
+        attack,
+        interact,
+        interact_pressed,
+        build,
+        sprint,
+        switch_weapon,
+        toggle_ready,
+        confirm,
+        cycle_tower,
+        drop_weapon,
+    } = newer;
     PlayerInput {
-        attack: older.attack || newer.attack,
-        switch_weapon: older.switch_weapon || newer.switch_weapon,
-        interact_pressed: older.interact_pressed || newer.interact_pressed,
-        toggle_ready: older.toggle_ready || newer.toggle_ready,
-        confirm: older.confirm || newer.confirm,
-        cycle_tower: older.cycle_tower || newer.cycle_tower,
-        drop_weapon: older.drop_weapon || newer.drop_weapon,
-        ..newer
+        seq,
+        move_dir,
+        aim,
+        interact,
+        build,
+        sprint,
+        attack: older.attack || attack,
+        interact_pressed: older.interact_pressed || interact_pressed,
+        switch_weapon: older.switch_weapon || switch_weapon,
+        toggle_ready: older.toggle_ready || toggle_ready,
+        confirm: older.confirm || confirm,
+        cycle_tower: older.cycle_tower || cycle_tower,
+        drop_weapon: older.drop_weapon || drop_weapon,
     }
 }
 
@@ -176,84 +224,163 @@ mod tests {
     }
 
     #[test]
-    fn a_key_released_within_the_tick_is_released_but_a_short_click_still_counts() {
-        let mut input = MemberInput::new();
-        input.accept(&msg(1, true, true));
-        input.accept(&msg(2, false, false));
-
-        let tick = input.for_tick(10);
-
-        assert!(!tick.interact, "F was already released when the tick came");
-        assert!(tick.attack, "a click shorter than a tick is not lost");
-    }
-
-    #[test]
-    fn a_key_pressed_within_the_tick_is_pressed() {
+    fn inputs_that_arrive_together_are_used_one_per_tick_in_the_order_they_came() {
         let mut input = MemberInput::new();
         input.accept(&msg(1, false, false));
         input.accept(&msg(2, false, true));
 
-        let tick = input.for_tick(10);
+        let first = input.for_tick(10);
+        let second = input.for_tick(10);
 
-        assert!(tick.interact);
-        assert!(!tick.attack);
+        assert_eq!((first.seq, first.interact), (1, false));
+        assert_eq!((second.seq, second.interact), (2, true));
     }
 
     #[test]
-    fn the_sprint_key_follows_the_newest_input_like_the_other_held_keys() {
+    fn when_the_queue_overflows_the_oldest_two_inputs_merge_and_a_short_click_still_counts() {
+        let mut input = MemberInput::new();
+        input.accept(&msg(1, true, true));
+        input.accept(&msg(2, false, false));
+        input.accept(&msg(3, false, false));
+
+        let merged = input.for_tick(10);
+        assert!(
+            !merged.interact,
+            "F was already released in the newer of the two"
+        );
+        assert!(merged.attack, "a click shorter than a tick is not lost");
+        assert_eq!(merged.seq, 2, "the merged input stands for both");
+
+        assert_eq!(input.for_tick(10).seq, 3, "the newest input is not merged");
+    }
+
+    #[test]
+    fn a_merged_pair_takes_every_held_state_from_the_newer_input() {
+        let held = |seq, on: bool| InputMsg {
+            seq,
+            move_dir: caravan_protocol::WireVec2::new(if on { 1.0 } else { 0.0 }, 0.0),
+            aim: caravan_protocol::WireVec2::new(0.0, if on { 1.0 } else { 0.0 }),
+            interact: on,
+            build: on,
+            sprint: on,
+            ..InputMsg::default()
+        };
+
+        let mut released = MemberInput::new();
+        released.accept(&held(1, true));
+        released.accept(&held(2, false));
+        released.accept(&held(3, false));
+        let merged = released.for_tick(10);
+        assert_eq!(merged.move_dir.get(), caravan_rules::Vec2::ZERO);
+        assert_eq!(merged.aim.get(), None);
+        assert!(!merged.interact && !merged.build && !merged.sprint);
+
+        let mut pressed = MemberInput::new();
+        pressed.accept(&held(1, false));
+        pressed.accept(&held(2, true));
+        pressed.accept(&held(3, false));
+        let merged = pressed.for_tick(10);
+        assert_eq!(merged.move_dir.get(), caravan_rules::Vec2::new(1.0, 0.0));
+        assert_eq!(merged.aim.get(), Some(caravan_rules::Vec2::new(0.0, 1.0)));
+        assert!(merged.interact && merged.build && merged.sprint);
+    }
+
+    #[test]
+    fn a_held_state_goes_on_in_the_ticks_without_a_new_input() {
         let mut input = MemberInput::new();
         input.accept(&InputMsg {
             seq: 1,
             sprint: true,
+            build: true,
             ..InputMsg::default()
         });
+
         assert!(input.for_tick(10).sprint, "the message reaches the rules");
-
-        input.accept(&InputMsg {
-            seq: 2,
-            sprint: true,
-            ..InputMsg::default()
-        });
-        input.accept(&InputMsg {
-            seq: 3,
-            sprint: false,
-            ..InputMsg::default()
-        });
-        assert!(!input.for_tick(10).sprint, "Shift was already released");
-
-        input.accept(&InputMsg {
-            seq: 4,
-            sprint: true,
-            ..InputMsg::default()
-        });
-        input.for_tick(10);
+        let reused = input.for_tick(10);
         assert!(
-            input.for_tick(10).sprint,
+            reused.sprint && reused.build,
             "held on a tick without a message"
         );
     }
 
     #[test]
-    fn the_build_key_follows_the_newest_input_like_the_interact_key() {
+    fn the_queue_never_holds_more_than_its_cap_and_a_long_burst_is_used_in_that_many_ticks() {
+        let mut input = MemberInput::new();
+        for seq in 1..=20 {
+            input.accept(&InputMsg {
+                seq,
+                switch_weapon: seq == 5,
+                toggle_ready: seq == 13,
+                cycle_tower: seq == 20,
+                ..InputMsg::default()
+            });
+            assert!(input.queue.len() <= QUEUE_CAP, "after input {seq}");
+        }
+
+        let first = input.for_tick(10);
+        let second = input.for_tick(10);
+        let third = input.for_tick(10);
+
+        assert_eq!(first.seq, 19, "the older inputs merged into one");
+        assert!(first.switch_weapon && first.toggle_ready && !first.cycle_tower);
+        assert_eq!(second.seq, 20);
+        assert!(second.cycle_tower && !second.switch_weapon && !second.toggle_ready);
+        assert_eq!(third.seq, 20, "the queue is empty, so the last input again");
+        assert!(!third.cycle_tower);
+    }
+
+    #[test]
+    fn catching_up_merges_the_whole_queue_and_keeps_its_presses() {
+        let mut input = MemberInput::new();
+        input.accept(&q(1));
+        input.accept(&msg(2, false, false));
+        assert_eq!(input.queue.len(), 2);
+
+        input.catch_up();
+
+        assert_eq!(input.queue.len(), 1);
+        let merged = input.for_tick(10);
+        assert_eq!(merged.seq, 2);
+        assert!(merged.switch_weapon, "the press is not lost");
+        assert!(
+            !input.for_tick(10).switch_weapon,
+            "and it is not pressed again"
+        );
+
+        input.catch_up();
+        assert_eq!(input.for_tick(10).seq, 2, "an empty queue stays empty");
+    }
+
+    #[test]
+    fn after_the_stale_limit_the_input_is_neutral_and_keeps_the_sequence_number() {
         let mut input = MemberInput::new();
         input.accept(&InputMsg {
-            seq: 1,
-            build: true,
+            seq: 7,
+            move_dir: caravan_protocol::WireVec2::new(1.0, 0.0),
+            attack: true,
             ..InputMsg::default()
         });
-        input.accept(&InputMsg {
-            seq: 2,
-            build: false,
-            ..InputMsg::default()
-        });
-        assert!(!input.for_tick(10).build, "B was already released");
+        assert_eq!(input.for_tick(2).seq, 7);
 
-        input.accept(&InputMsg {
-            seq: 3,
-            build: true,
-            ..InputMsg::default()
-        });
-        assert!(input.for_tick(10).build);
+        for _ in 0..2 {
+            let reused = input.for_tick(2);
+            assert!(reused.attack && reused.move_dir.get().x > 0.0);
+        }
+        let stale = input.for_tick(2);
+        assert_eq!(
+            stale,
+            PlayerInput {
+                seq: 7,
+                ..PlayerInput::default()
+            }
+        );
+
+        input.accept(&msg(8, false, true));
+        assert!(
+            input.for_tick(2).interact,
+            "a new input ends the neutral run"
+        );
+        assert!(input.for_tick(2).interact, "and the count starts over");
     }
 
     fn q(seq: u32) -> InputMsg {
@@ -281,16 +408,6 @@ mod tests {
             "a tick without a message does not press it again"
         );
         assert!(second.attack, "the held click is still reused");
-    }
-
-    #[test]
-    fn a_press_of_q_that_was_followed_by_another_input_in_the_same_tick_is_kept() {
-        let mut input = MemberInput::new();
-        input.accept(&q(1));
-        input.accept(&msg(2, false, false));
-
-        assert!(input.for_tick(10).switch_weapon);
-        assert!(!input.for_tick(10).switch_weapon);
     }
 
     #[test]
@@ -332,18 +449,6 @@ mod tests {
             "a late tick does not press it again"
         );
         assert!(second.interact, "but F is still held");
-    }
-
-    #[test]
-    fn a_tap_of_f_that_ended_inside_the_tick_is_kept_as_a_press_but_not_as_a_hold() {
-        let mut input = MemberInput::new();
-        input.accept(&f(1));
-        input.accept(&msg(2, false, false));
-
-        let tick = input.for_tick(10);
-
-        assert!(tick.interact_pressed);
-        assert!(!tick.interact, "F was already released when the tick came");
     }
 
     #[test]
@@ -397,20 +502,6 @@ mod tests {
     }
 
     #[test]
-    fn a_press_of_r_or_enter_followed_by_another_input_in_the_same_tick_is_kept() {
-        let mut input = MemberInput::new();
-        input.accept(&r(1));
-        input.accept(&enter(2));
-        input.accept(&msg(3, false, false));
-
-        let tick = input.for_tick(10);
-
-        assert!(tick.toggle_ready && tick.confirm);
-        let next = input.for_tick(10);
-        assert!(!next.toggle_ready && !next.confirm);
-    }
-
-    #[test]
     fn a_late_or_repeated_message_with_r_or_enter_does_not_press_it() {
         let mut input = MemberInput::new();
         input.accept(&msg(5, false, false));
@@ -451,17 +542,6 @@ mod tests {
     }
 
     #[test]
-    fn a_press_of_g_that_was_followed_by_another_input_in_the_same_tick_is_kept_once() {
-        let mut input = MemberInput::new();
-        input.accept(&g(1));
-        input.accept(&g(2));
-        input.accept(&msg(3, false, false));
-
-        assert!(input.for_tick(10).drop_weapon);
-        assert!(!input.for_tick(10).drop_weapon);
-    }
-
-    #[test]
     fn a_late_or_repeated_message_with_g_does_not_press_it() {
         let mut input = MemberInput::new();
         input.accept(&msg(5, false, false));
@@ -474,16 +554,6 @@ mod tests {
             !input.for_tick(10).drop_weapon,
             "neither is newer than seq 5"
         );
-    }
-
-    #[test]
-    fn two_presses_of_q_in_one_tick_count_once() {
-        let mut input = MemberInput::new();
-        input.accept(&q(1));
-        input.accept(&q(2));
-
-        assert!(input.for_tick(10).switch_weapon);
-        assert!(!input.for_tick(10).switch_weapon);
     }
 
     #[test]
@@ -504,5 +574,36 @@ mod tests {
             !input.for_tick(10).cycle_tower,
             "a tick without a message does not press it again"
         );
+    }
+
+    #[test]
+    fn every_key_pressed_in_the_inputs_that_the_queue_merges_is_pressed_once() {
+        type Press = (&'static str, fn(&PlayerInput) -> bool, InputMsg);
+        let e = InputMsg {
+            seq: 1,
+            cycle_tower: true,
+            ..InputMsg::default()
+        };
+        let presses: [Press; 6] = [
+            ("Q", |input| input.switch_weapon, q(1)),
+            ("F", |input| input.interact_pressed, f(1)),
+            ("R", |input| input.toggle_ready, r(1)),
+            ("Enter", |input| input.confirm, enter(1)),
+            ("E", |input| input.cycle_tower, e),
+            ("G", |input| input.drop_weapon, g(1)),
+        ];
+        for (key, is_pressed, press) in presses {
+            let mut input = MemberInput::new();
+            input.accept(&press);
+            input.accept(&InputMsg { seq: 2, ..press });
+            input.accept(&msg(3, false, false));
+            input.accept(&msg(4, false, false));
+
+            assert!(is_pressed(&input.for_tick(10)), "{key} reaches the rules");
+            assert!(
+                !is_pressed(&input.for_tick(10)) && !is_pressed(&input.for_tick(10)),
+                "two merged presses of {key} count once"
+            );
+        }
     }
 }

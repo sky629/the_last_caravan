@@ -70,6 +70,8 @@ pub(crate) struct Room {
     /// 결과 화면이 열려 있는 동안의 결과입니다. 결과 화면이 열린 Tick에 이름을 붙여서 한 번 만들고, 결과 화면이 끝나면 비웁니다.
     /// 결과 화면 중에 나간 사람의 이름도 이 결과에 남아 있고, 결과 화면 중에 들어오거나 돌아온 접속에 이 값을 보냅니다.
     report: Option<WireReport>,
+    /// 지난 Tick에 자리에 있는 사람이 없어서 게임을 진행하지 않았으면 참입니다. 게임을 다시 진행하는 Tick에 자리마다 입력의 줄을 하나로 합칩니다.
+    paused: bool,
 }
 
 impl Room {
@@ -82,6 +84,7 @@ impl Room {
             sent_roster: Vec::new(),
             roster_revision: 0,
             report: None,
+            paused: false,
         }
     }
 
@@ -191,7 +194,8 @@ impl Room {
     /// 3. 야영지에서 조작 없이 한도를 넘긴 사람을 자리를 비운 것으로 하고, 자리에 있는지를 규칙에 알리고, 바뀐 명단을 보냅니다.
     ///    조작이 없어 자리를 비운 사람은 준비도 풀립니다. 돌아올 때 준비하지 않은 상태여야 하기 때문입니다.
     /// 4. 자리에 있는 사람이 없으면 여기서 끝냅니다. 게임을 진행하지 않으므로 Tick 번호와 세계가 그대로이고 스냅샷도 보내지 않습니다.
-    /// 5. 플레이어마다 입력을 하나씩 정해서 게임을 Tick 하나만큼 진행합니다. 결과 화면이 이 Tick에 열렸으면 결과를 만들어 접속이 있는 모든 자리에 먼저 보내고,
+    /// 5. 플레이어마다 입력을 하나씩 정해서 게임을 Tick 하나만큼 진행합니다. 멈췄던 방이 이 Tick에 다시 진행하면 입력을 정하기 전에 자리마다 입력의 줄을 하나로 합칩니다.
+    ///    결과 화면이 이 Tick에 열렸으면 결과를 만들어 접속이 있는 모든 자리에 먼저 보내고,
     ///    같은 스냅샷을 접속이 있는 모든 자리에 보냅니다.
     pub fn tick(&mut self) -> RoomTick {
         for seat in self.seats.values_mut() {
@@ -220,7 +224,13 @@ impl Room {
         }
         let mut outs = self.publish_roster(None);
         if !self.anyone_here() {
+            self.paused = true;
             return RoomTick { outs, ended };
+        }
+        if std::mem::take(&mut self.paused) {
+            for seat in self.seats.values_mut() {
+                seat.input.catch_up();
+            }
         }
         let stale_ticks = self.times.input_stale_ticks;
         let inputs: PlayerInputs = self

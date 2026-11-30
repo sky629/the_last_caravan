@@ -9,7 +9,7 @@ use caravan_protocol::{
     ClientMsg, ClientTransport, InputMsg, ServerLimits, Snapshot, WireLife, WirePhase,
     WireStructureKind, WireVec2, WireWeaponKind,
 };
-use caravan_rules::{Loadout, Tile, Tuning, WeaponKind as RulesWeapon};
+use caravan_rules::{Loadout, Tile, Tuning, Vec2, WeaponKind as RulesWeapon};
 use common::{
     Rig, assert_near, input_with, last_snapshot, player, position, press_ready, rig,
     rig_in_expedition, rig_with, rig_with_limits,
@@ -123,13 +123,66 @@ fn an_input_that_is_not_newer_than_the_last_accepted_one_is_dropped() {
 }
 
 #[test]
-fn inputs_between_two_ticks_merge_so_a_short_click_is_not_lost() {
+fn inputs_that_arrive_together_are_processed_one_per_tick_in_the_order_they_came() {
     let mut rig = rig();
     let (mut a, a_id) = rig.join_ok("test");
 
-    // 클릭이 Tick 하나보다 짧아서, 다음 Tick이 오기 전에 누르고 뗍니다. 이동 방향은 더 새로운 입력을 따릅니다.
+    a.send(&input_with(1, (1.0, 0.0), false));
+    a.send(&input_with(2, (0.0, 1.0), false));
+    rig.run_ticks(1);
+    let snapshot = last_snapshot(&mut a);
+    assert_near(
+        position(&snapshot, a_id).x,
+        START_X + STEP,
+        "the first input walked east",
+    );
+    assert_near(
+        position(&snapshot, a_id).y,
+        START_Y,
+        "the second is waiting",
+    );
+    assert_eq!(player(&snapshot, a_id).last_input_seq, 1);
+
+    rig.run_ticks(1);
+    let snapshot = last_snapshot(&mut a);
+    assert_near(position(&snapshot, a_id).x, START_X + STEP, "no more east");
+    assert_near(
+        position(&snapshot, a_id).y,
+        START_Y + STEP,
+        "the second input walked north",
+    );
+    assert_eq!(player(&snapshot, a_id).last_input_seq, 2);
+}
+
+#[test]
+fn a_player_walks_as_many_steps_as_inputs_even_when_they_arrive_in_one_tick() {
+    let mut rig = rig();
+    let (mut a, a_id) = rig.join_ok("test");
+
+    a.send(&input_with(1, (1.0, 0.0), false));
+    a.send(&input_with(2, (1.0, 0.0), false));
+    rig.run_ticks(1);
+    a.send(&input_with(3, (0.0, 0.0), false));
+    rig.run_ticks(6);
+
+    let snapshot = last_snapshot(&mut a);
+    assert_near(
+        position(&snapshot, a_id).x,
+        START_X + 2.0 * STEP,
+        "two steps east for two inputs east, not one step for the tick they came in",
+    );
+    assert_eq!(player(&snapshot, a_id).last_input_seq, 3);
+}
+
+#[test]
+fn a_short_click_in_the_inputs_the_queue_merges_still_swings_and_the_axes_come_from_the_newest() {
+    let mut rig = rig();
+    let (mut a, a_id) = rig.join_ok("test");
+
+    // 줄에는 둘까지 서므로, 셋이 한꺼번에 오면 가장 오래된 둘이 합쳐집니다. 클릭이 합쳐진 입력 안에서 떼어져도 휘두르고, 이동 방향은 더 새로운 입력을 따릅니다.
     a.send(&input_with(1, (1.0, 0.0), true));
     a.send(&input_with(2, (0.0, 1.0), false));
+    a.send(&input_with(3, (0.0, 1.0), false));
     rig.run_ticks(1);
     let snapshot = last_snapshot(&mut a);
     let swing = player(&snapshot, a_id)
@@ -461,21 +514,6 @@ fn a_weapon_dropped_with_g_that_is_not_a_starting_weapon_lies_in_the_snapshot_wh
 }
 
 #[test]
-fn a_q_pressed_and_released_between_two_ticks_still_switches_the_weapon() {
-    let mut rig = rig_with(armed());
-    let (mut a, a_id) = rig.join_ok("test");
-
-    a.send(&press_q(1));
-    a.send(&input_with(2, (0.0, 0.0), false));
-    rig.run_ticks(1);
-
-    assert_eq!(
-        player(&last_snapshot(&mut a), a_id).loadout.held,
-        WireWeaponKind::Bow
-    );
-}
-
-#[test]
 fn a_late_or_repeated_input_with_q_does_not_switch_the_weapon() {
     let mut rig = rig_with(armed());
     let (mut a, a_id) = rig.join_ok("test");
@@ -527,21 +565,6 @@ fn one_press_of_e_chooses_the_next_tower_kind_once_and_the_ticks_without_a_messa
         player(&last_snapshot(&mut b), a_id).build_kind,
         WireStructureKind::SlowTower,
         "the held input did not press E again"
-    );
-}
-
-#[test]
-fn an_e_pressed_and_released_between_two_ticks_still_chooses_the_next_tower_kind() {
-    let mut rig = rig_in_expedition(Tuning::default());
-    let (mut a, a_id) = rig.join_ok("test");
-
-    a.send(&press_e(1));
-    a.send(&input_with(2, (0.0, 0.0), false));
-    rig.run_ticks(1);
-
-    assert_eq!(
-        player(&last_snapshot(&mut a), a_id).build_kind,
-        WireStructureKind::SlowTower
     );
 }
 
@@ -613,25 +636,14 @@ fn one_press_of_r_makes_the_player_ready_once_and_the_ticks_without_a_message_do
 }
 
 #[test]
-fn an_r_pressed_and_released_between_two_ticks_still_makes_the_player_ready() {
-    let mut rig = rig();
-    let (mut a, a_id) = rig.join_ok("test");
-    let (_b, _) = rig.join_ok("test");
-
-    a.send(&press_ready(1));
-    a.send(&input_with(2, (0.0, 0.0), false));
-    rig.run_ticks(1);
-
-    assert_eq!(ready_ids(&last_snapshot(&mut a)), vec![a_id]);
-}
-
-#[test]
 fn the_enter_key_confirms_the_result_once_and_the_ticks_without_a_message_do_not_press_it_again() {
     let mut rig = rig_with(quick_defeat());
     let (mut a, a_id) = rig.join_ok("test");
     let (mut b, _) = rig.join_ok("test");
     a.send(&press_ready(1));
     b.send(&press_ready(1));
+    // 입력 하나가 Tick 하나에 쓰이므로, 준비 키를 Tick마다 보내는 입력과 같은 Tick에 보내면 이후의 입력이 한 Tick씩 늦게 처리됩니다.
+    rig.run_ticks(1);
     let mut result = None;
     let mut seq = 2;
     for _ in 0..120 {
@@ -654,5 +666,122 @@ fn the_enter_key_confirms_the_result_once_and_the_ticks_without_a_message_do_not
         confirmed_ids(&last_snapshot(&mut b)),
         vec![a_id],
         "the result is still open because B has not confirmed"
+    );
+}
+
+/// 첫 플레이어가 서 있는 (32, 29.5)에서 손이 닿는 진열대가 활의 것(32, 28.5) 하나뿐인 야영지입니다. 진열대는 3타일씩 떨어져 서고, 검의 진열대는 (29, 28.5)입니다.
+fn bow_rack_beside_the_first_player() -> Tuning {
+    let mut tuning = Tuning::default();
+    tuning.map.camp.first_rack = Vec2::new(29.0, 28.5);
+    tuning.map.camp.rack_step = Vec2::new(3.0, 0.0);
+    tuning
+}
+
+#[test]
+fn a_burst_of_twenty_inputs_is_used_in_two_ticks_and_keeps_the_presses_in_it() {
+    let mut rig = rig_with(bow_rack_beside_the_first_player());
+    let (mut a, a_id) = rig.join_ok("test");
+    let (mut b, _) = rig.join_ok("test");
+
+    // 네트워크가 멈췄다가 풀려서 입력 스무 개가 한꺼번에 도착합니다. Q와 R과 F는 서로 다른 입력에서 누르고, 모두 뒤의 입력들에서 뗍니다.
+    for seq in 1..=20 {
+        a.send(&ClientMsg::Input(InputMsg {
+            seq,
+            move_dir: WireVec2::new(1.0, 0.0),
+            switch_weapon: seq == 5,
+            toggle_ready: seq == 9,
+            interact: seq == 13,
+            interact_pressed: seq == 13,
+            ..InputMsg::default()
+        }));
+    }
+    rig.run_ticks(1);
+
+    let snapshot = last_snapshot(&mut b);
+    assert_eq!(
+        player(&snapshot, a_id).last_input_seq,
+        19,
+        "the oldest nineteen were merged into this tick's input"
+    );
+    assert_near(
+        position(&snapshot, a_id).x,
+        START_X + STEP,
+        "one step for the merged input",
+    );
+    let loadout = player(&snapshot, a_id).loadout;
+    assert_eq!(
+        (loadout.held, loadout.spare),
+        (WireWeaponKind::Bow, Some(WireWeaponKind::Sword)),
+        "F took the bow from the rack and Q switched to it"
+    );
+    assert_eq!(ready_ids(&snapshot), vec![a_id], "R made the player ready");
+
+    rig.run_ticks(1);
+    let snapshot = last_snapshot(&mut b);
+    assert_eq!(player(&snapshot, a_id).last_input_seq, 20);
+    assert_near(
+        position(&snapshot, a_id).x,
+        START_X + 2.0 * STEP,
+        "the twentieth input is the second step",
+    );
+
+    // 줄이 비었으므로 다음 입력은 오는 Tick에 바로 쓰입니다.
+    a.send(&input_with(21, (0.0, 0.0), false));
+    rig.run_ticks(3);
+    let snapshot = last_snapshot(&mut b);
+    assert_eq!(player(&snapshot, a_id).last_input_seq, 21);
+    assert_near(
+        position(&snapshot, a_id).x,
+        START_X + 2.0 * STEP,
+        "the player stopped on the tick the input arrived",
+    );
+    let loadout = player(&snapshot, a_id).loadout;
+    assert_eq!(
+        (loadout.held, loadout.spare),
+        (WireWeaponKind::Bow, Some(WireWeaponKind::Sword)),
+        "the held inputs did not press Q or F again"
+    );
+    assert_eq!(
+        ready_ids(&snapshot),
+        vec![a_id],
+        "the held inputs did not press R again"
+    );
+}
+
+#[test]
+fn a_burst_of_twenty_inputs_keeps_the_tower_kind_press_and_the_build_key_held_through_it() {
+    let mut tuning = Tuning::default();
+    tuning.wagon.start_stash = 1000;
+    let mut rig = rig_in_expedition(tuning);
+    let (mut a, a_id) = rig.join_ok("test");
+
+    for seq in 1..=20 {
+        a.send(&ClientMsg::Input(InputMsg {
+            seq,
+            aim: WireVec2::new(0.0, -1.0),
+            build: true,
+            cycle_tower: seq == 6,
+            ..InputMsg::default()
+        }));
+    }
+    rig.run_ticks(1);
+
+    let snapshot = last_snapshot(&mut a);
+    assert_eq!(player(&snapshot, a_id).last_input_seq, 19);
+    assert_eq!(
+        player(&snapshot, a_id).build_kind,
+        WireStructureKind::SlowTower,
+        "E was pressed once"
+    );
+    let [tower] = &snapshot.towers[..] else {
+        panic!(
+            "B was held, so one tower is being built: {:?}",
+            snapshot.towers
+        );
+    };
+    assert_eq!(
+        tower.kind,
+        WireStructureKind::SlowTower,
+        "B built the kind that E chose in the same tick"
     );
 }
