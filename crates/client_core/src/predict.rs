@@ -12,12 +12,15 @@
 //! 밀려나는 걸음처럼 키와 관계없이 서버가 한 Tick에 옮기는 거리는 그 간격에서 지난 시간의 비율만큼만 더하므로, 밀려나는 동안에도 예측이 프레임마다 고르게 움직입니다.
 //!
 //! 화면에 그리는 위치(`shown`)는 예측을 따라갑니다. 예측이 걸은 만큼 걷고, 예측이 고쳐져서 벌어진 차이는 `CORRECTION_SECS`의 시간 상수로 줄입니다.
-//! 예측이 걷는 프레임에 줄이는 차이는 그 프레임에 예측이 걸은 거리의 절반을 넘지 않으므로, 걷는 동안 화면의 걸음이 예측의 걸음의 0.5배에서 1.5배 안에 있고 뒤로 가지 않습니다.
+//! 예측이 움직이는 프레임에 화면의 걸음은 예측의 걸음과, 그 프레임의 시간 동안 걷는 속도로 걷는 거리 가운데 긴 것의 1.5배를 넘지 않습니다.
+//! 그래서 예측이 걷는 속도 이상으로 움직이는 동안에는 화면의 걸음이 예측의 걸음의 0.5배에서 1.5배 안에 있고 뒤로 가지 않습니다.
+//! 예측이 그보다 느리게 움직이는 프레임(기기, 벽을 따라 미끄러짐, 입력 간격보다 긴 프레임)에는 화면이 걷는 속도의 1.5배까지 움직여서 차이를 줄입니다.
+//! 긴 프레임에서 예측은 입력 간격 하나만큼만 걷고 서버는 그동안 직전의 입력을 다시 쓰므로, 그 차이는 화면이 멈춰 있던 그 프레임 안에서 거의 다 줄어듭니다.
 //! 예측이 서 있는 프레임에는 차이를 걷는 속도보다 느리게 줄이지 않으므로, 멈추면 차이가 정해진 시간 안에 0이 되어 화면의 위치가 예측과 같아집니다.
 //! 그 프레임에는 서버가 나를 옮길 수 있는 가장 빠른 속도(`Live::fastest`)보다 빠르게 줄이지도 않으므로, 밀려난 차이는 밀려나는 속도로 이어서 줄어듭니다.
 //! 화면의 위치는 예측에서 남은 차이만큼을 `slide`로 옮긴 곳이므로 막힌 타일 안에 있지 않고, 예측과의 사이에 막힌 타일을 두지 않습니다.
 //! 화면의 위치에 포탑이 서면 다음 프레임에 그 포탑의 예측 쪽 면으로 옮겨집니다.
-//! 세계가 다시 놓이거나, 차이가 확인되지 않은 시간 동안 서버와 예측이 서로 반대쪽으로 가장 빠르게 움직여도 벌어질 수 없는 거리이면 순간이동이므로, 따라가지 않고 예측으로 건너뜁니다.
+//! 세계가 다시 놓이거나 차이가 `TELEPORT_TILES`보다 크면 따라가지 않고 예측으로 건너뜁니다.
 //!
 //! 화면이 쓰는 내 위치와 보는 방향은 `show`가 `Frame`의 내 플레이어에 덮어쓰는 값뿐입니다(`Session::frame`).
 //! 카메라, 조준, 건설 미리 보기, 캐릭터의 그림과 그림자, 이름표가 모두 `Frame`에서 내 위치를 읽으므로 같은 값을 씁니다.
@@ -35,8 +38,13 @@ use crate::interp::{Frame, Setting};
 
 /// 화면의 위치가 예측과의 차이를 줄이는 시간 상수(초)입니다. 이 시간마다 차이가 `1/e`로 줄어듭니다.
 const CORRECTION_SECS: f32 = 0.12;
-/// 한 프레임에 줄이는 차이는 그 프레임에 예측이 걸은 거리의 이 비율을 넘지 않습니다. 화면의 걸음이 예측의 걸음의 `1 ± 이 값`배 안에 있게 합니다.
+/// 예측이 움직이는 프레임에 화면의 걸음은 예측의 걸음과, 그 프레임의 시간 동안 걷는 속도로 걷는 거리 가운데 긴 것의 `1 + 이 값`배를 넘지 않습니다.
+/// 예측이 걷는 속도 이상으로 움직이면 화면의 걸음이 예측의 걸음의 `1 ± 이 값`배 안에 있게 합니다.
 const MAX_SHARE_OF_STEP: f32 = 0.5;
+/// 화면의 위치와 예측의 차이가 이 거리(타일)보다 크면 따라가지 않고 예측으로 건너뜁니다.
+/// 같은 세계에서 서버는 내 캐릭터를 걸음과 밀어내기로만 옮기므로 서버만 아는 일이 여는 차이는 이보다 작고, 가장 큰 것은 보스의 돌진에 밀려난 차이(왕복 300ms에서 약 3.5타일)입니다.
+/// 이보다 큰 차이는 서버와 예측이 1초 가까이 서로 다른 입력을 처리한 뒤(네트워크가 오래 멈춘 뒤)에 생기고, 걷는 동안 따라가면 2.5초가 넘게 걸립니다.
+const TELEPORT_TILES: f32 = 5.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Predictor {
@@ -236,25 +244,24 @@ impl Predictor {
     /// 화면의 위치를 한 프레임 옮깁니다. `before`와 `after`는 이 프레임의 조작을 더하기 전과 뒤의 예측이고, 둘의 차이가 이 프레임에 예측이 걸은 거리입니다.
     fn follow(&mut self, before: Motion, after: Motion, dt_secs: f32) {
         let parts = self.motion.parts();
-        // 서버가 아직 확인하지 않은 Tick의 수입니다. 보낸 입력과 모으고 있는 입력 하나입니다.
-        let unconfirmed_secs = (self.pending.len() + 1) as f32 / parts.tick_hz as f32;
         let Some(live) = &mut self.live else {
             return;
         };
         live.facing = after.facing;
         let gap = live.shown - before.pos;
         let distance = gap.length();
-        let fastest = live.fastest(&self.motion);
-        if live.jump || distance > 2.0 * fastest * unconfirmed_secs {
+        if live.jump || distance > TELEPORT_TILES {
             live.shown = after.pos;
             live.jump = false;
             live.pushed_at = 0.0;
             return;
         }
+        let fastest = live.fastest(&self.motion);
         let walked = (after.pos - before.pos).length();
         let eased = distance * (1.0 - (-dt_secs / CORRECTION_SECS).exp());
         let closing = if walked > 0.0 {
-            eased.min(walked * MAX_SHARE_OF_STEP)
+            let pace = walked.max(parts.walk_speed * dt_secs);
+            eased.min(pace * (1.0 + MAX_SHARE_OF_STEP) - walked)
         } else {
             eased.max(parts.walk_speed * dt_secs).min(fastest * dt_secs)
         };
@@ -698,30 +705,32 @@ mod tests {
         assert_eq!(walker.shown(), walker.target(&idle()), "and stays on it");
     }
 
-    /// 서버와 예측이 확인되지 않은 시간 동안 서로 반대쪽으로 가장 빠르게 움직여도 벌어질 수 없는 차이는 순간이동이므로 한 프레임에 건너뛰고, 그보다 작은 차이는 따라갑니다.
-    /// 프레임의 시간이 0이므로 따라가는 프레임은 화면의 위치를 옮기지 않습니다.
+    /// 서버만 아는 일이 여는 차이는 서버가 확인하지 않은 입력이 거의 없어도 따라가고, 네트워크가 오래 멈춘 뒤처럼 그보다 훨씬 큰 차이는 한 프레임에 건너뜁니다.
+    /// 따라가는 차이는 서버만 아는 일 가운데 가장 큰 차이(보스의 돌진에 밀려난 차이, 왕복 300ms에서 약 3.5타일)보다 조금 큰 4타일이고, 건너뛰는 차이는 8타일입니다.
+    /// 걷는 방향의 앞과 뒤로 고쳐진 경우를 모두 봅니다. 프레임의 시간이 0이므로 따라가는 프레임은 화면의 위치를 옮기지 않습니다.
     #[test]
-    fn a_gap_too_wide_to_open_at_the_fastest_speed_in_the_unconfirmed_time_is_crossed_at_once_and_a_narrower_one_is_not()
-     {
-        for (share, jumps) in [(1.1, true), (-1.1, true), (0.9, false), (-0.9, false)] {
+    fn a_correction_as_wide_as_a_push_is_followed_and_a_far_wider_one_is_crossed_at_once() {
+        for (offset, jumps) in [(4.0, false), (-4.0, false), (8.0, true), (-8.0, true)] {
             let mut walker = Walker::new();
             for _ in 0..4 {
                 walker.frame(&steady());
             }
-            let unconfirmed = (walker.predictor.pending.len() + 1) as f32 / 20.0;
-            let widest = 2.0 * walker.predictor.motion.fastest_speed() * unconfirmed;
-            moved_along(&mut walker, widest * share);
+            assert!(
+                walker.predictor.pending.len() <= 2,
+                "almost nothing is unconfirmed"
+            );
+            moved_along(&mut walker, offset);
             walker.frame_of(&steady(), 0.0);
             assert_eq!(
                 walker.gap(&steady()) == 0.0,
                 jumps,
-                "{share} of {widest} tiles: gap {}",
+                "a correction of {offset} tiles: gap {}",
                 walker.gap(&steady())
             );
         }
     }
 
-    /// 원정이 시작되면 서버가 캐릭터를 다른 자리로 옮깁니다. 차이가 3타일보다 작아도 세계가 다시 놓였으므로 건너뜁니다.
+    /// 원정이 시작되면 서버가 캐릭터를 다른 자리로 옮깁니다. 차이가 작아도 세계가 다시 놓였으므로 건너뜁니다.
     #[test]
     fn when_the_world_is_set_again_the_shown_position_jumps_even_for_a_small_gap() {
         let mut walker = Walker::new();
@@ -820,8 +829,14 @@ mod tests {
         let mut walker = Walker::new();
         walker.frame(&idle());
         walker.server_says(|snapshot, me| snapshot.players[me].pos = WireVec2::new(36.6, 29.5));
-        walker.frame(&idle());
-        assert!(walker.shown().x > 36.0);
+        for _ in 0..90 {
+            walker.frame(&idle());
+        }
+        assert_eq!(
+            walker.shown(),
+            walker.target(&idle()),
+            "the shown position is at x 36.6"
+        );
         walker.server_says(|snapshot, me| {
             snapshot.players[me].pos = WireVec2::new(33.65, 29.5);
             snapshot.towers.push(WireTower {
