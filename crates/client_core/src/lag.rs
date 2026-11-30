@@ -110,6 +110,13 @@ impl<T: ClientTransport> Lagged<T> {
         }
     }
 
+    /// 아직 넘기지 않은 메시지를 기다리지 않고 모두 감싼 접속 방식에 넘깁니다. 접속을 버리기 직전에 부르면, 방을 나간다는 메시지처럼 마지막에 보낸 메시지가 버려지지 않습니다.
+    pub fn flush(&mut self) {
+        for (_, msg) in self.outgoing.drain(..) {
+            self.inner.send(&msg);
+        }
+    }
+
     /// 지금 보내거나 받은 메시지가 상대에게 닿는 시각입니다. 앞선 메시지(`after`)보다 이르지 않습니다.
     fn due(&mut self, after: Option<f64>) -> f64 {
         self.noise ^= self.noise << 13;
@@ -298,6 +305,26 @@ mod tests {
             arrivals(Lag::parse("150:50").unwrap(), 7, 50),
             arrivals(Lag::new(150, 50), 7, 50)
         );
+    }
+
+    #[test]
+    fn flushing_hands_every_message_that_is_still_waiting_to_the_wrapped_transport_at_once() {
+        let wire = Wire::default();
+        let mut lagged = Lagged::new(wire.clone(), Lag::new(150, 0), 1);
+        lagged.set_now(1.0);
+        lagged.send(&input(1));
+        lagged.send(&input(2));
+        assert!(wire.sent.borrow().is_empty(), "both are still on the way");
+
+        lagged.flush();
+
+        assert_eq!(
+            *wire.sent.borrow(),
+            vec![1, 2],
+            "in the order they were sent"
+        );
+        lagged.set_now(2.0);
+        assert_eq!(wire.sent.borrow().len(), 2, "nothing is sent twice");
     }
 
     #[test]
