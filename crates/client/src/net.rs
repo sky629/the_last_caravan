@@ -193,6 +193,7 @@ pub fn advance_playback(
 /// 방 안의 키입니다. Esc는 나가기 확인 창을 열고 닫고, 창이 떠 있을 때의 Enter는 시작 화면으로 돌아갑니다(입장하는 중의 Esc는 확인 없이 돌아갑니다).
 /// 창이 떠 있는 프레임의 Enter는 창의 것이므로 `read_controls`가 읽은 결과 화면의 확인에서 지웁니다(`Flow::on_room_frame`). 이 시스템은 `read_controls`와 `send_input` 사이에 있습니다.
 /// 야영지에서 C는 링크나 방 코드를 복사합니다. L은 화면의 언어를 바꾸고 기억하며, H는 조작법 창을 열고 닫습니다. 서버가 쓰지 않는 키이므로 게임은 그대로 진행됩니다.
+/// F9는 내 캐릭터의 예측을 끄고 켜는 개발용 키입니다. 예측이 있는 화면과 없는 화면을 견주는 데 쓰고, 켜졌는지는 로그에 한 줄로 남깁니다.
 pub fn read_room_keys(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time<Real>>,
@@ -211,6 +212,14 @@ pub fn read_room_keys(
     }
     if keys.just_pressed(KeyCode::KeyH) {
         flow.0.toggle_help();
+    }
+    if keys.just_pressed(KeyCode::F9)
+        && let Some(on) = flow.0.session_mut().and_then(Session::toggle_prediction)
+    {
+        info!(
+            "prediction of my character {}",
+            if on { "on" } else { "off" }
+        );
     }
     if invite_requested(&keys, frame.0.as_ref())
         && let Some(command) = flow.0.copy_invite()
@@ -649,6 +658,35 @@ mod tests {
 
         tap(&mut app, KeyCode::KeyH);
         assert_eq!(help_shown(&app), Some(false));
+    }
+
+    /// 내 캐릭터의 예측을 끄거나 켜고, 켜졌으면 참을 돌려줍니다.
+    fn toggle_prediction(app: &mut App) -> Option<bool> {
+        app.world_mut()
+            .resource_mut::<ClientFlow>()
+            .0
+            .session_mut()
+            .and_then(Session::toggle_prediction)
+    }
+
+    #[test]
+    fn f9_in_the_room_turns_the_prediction_of_my_character_off_and_on_and_changes_nothing_else() {
+        let store = MemoryStore::default();
+        let mut app = room_app(&store);
+
+        tap(&mut app, KeyCode::F9);
+        assert_eq!(toggle_prediction(&mut app), Some(true), "F9 turned it off");
+        tap(&mut app, KeyCode::F9);
+        tap(&mut app, KeyCode::F9);
+        assert_eq!(
+            toggle_prediction(&mut app),
+            Some(false),
+            "the second F9 turned it on again"
+        );
+
+        assert_eq!(lang_of(&app), Lang::En);
+        assert_eq!(help_shown(&app), Some(false));
+        assert!(store.saves().is_empty(), "the choice is not remembered");
     }
 
     #[test]
