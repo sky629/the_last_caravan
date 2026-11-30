@@ -69,7 +69,7 @@ pub use iso::{
     TILE_HEIGHT_PX, TILE_WIDTH_PX, circle_to_screen_radii, depth, ground_to_screen,
     screen_dir_to_ground, screen_to_ground, tile_centers,
 };
-pub use lag::{Lag, Lagged, MAX_ROUND_TRIP_MS};
+pub use lag::{Lag, Lagged};
 pub use launch::{DEFAULT_SERVER, LaunchError, LaunchOptions};
 pub use leave::{LeavePrompt, PromptStep, RoomKey};
 pub use memory::Memory;

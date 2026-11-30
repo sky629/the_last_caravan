@@ -58,7 +58,7 @@ forbid() {
     forbid caravan_ws_client bevy tokio tokio-tungstenite mio $APPS caravan_ws_server $ROOTS $TESTS
     forbid caravan_dedicated bevy ewebsock caravan_client_core caravan_ws_client caravan_client $TESTS
     forbid caravan_client caravan_server tokio tokio-tungstenite caravan_ws_server caravan_dedicated $TESTS
-    forbid caravan_mock_link bevy $SOCKETS $ADAPTERS $ROOTS
+    forbid caravan_mock_link bevy $SOCKETS $ADAPTERS $ROOTS caravan_parity
     forbid caravan_parity bevy $SOCKETS caravan_protocol $APPS $ADAPTERS $ROOTS caravan_mock_link
 }
 

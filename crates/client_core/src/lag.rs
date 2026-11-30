@@ -10,8 +10,9 @@ use std::collections::VecDeque;
 use caravan_protocol::{ClientEvent, ClientMsg, ClientTransport};
 
 /// 왕복 시간의 상한(밀리초)입니다. 실행 옵션의 값(`Lag::parse`)에 적용됩니다.
-/// 클라이언트는 확인받지 못한 입력을 1초 분량(`INPUT_WINDOW_SECS`)까지만 보내 두고 그 뒤로는 1초에 하나씩만 보내므로, 왕복이 1초에 이르면 캐릭터가 조작을 따라오지 못해서 그보다 긴 지연은 해 볼 수 없습니다.
-pub const MAX_ROUND_TRIP_MS: u32 = 1000;
+/// 클라이언트는 확인받지 못한 입력을 1초 분량(`INPUT_WINDOW_SECS`)까지만 보내 두고 그 뒤로는 1초에 하나씩만 보내므로, 왕복이 1초에 가까워지면 예측과 관계없이 캐릭터가 멈칫합니다.
+/// 모의 연결에서 걷는 동안 멈춘 프레임이 왕복 900ms에서는 없었고 950ms에서는 열 가운데 하나였습니다. 감싼 쪽이 시각을 프레임마다 알리면 한 방향마다 프레임 하나까지 더 늦으므로, 상한은 그보다 여유를 둔 값입니다.
+pub const MAX_ROUND_TRIP_MS: u32 = 800;
 
 /// 늦추는 정도입니다. 한 방향의 지연은 왕복의 절반을 가운데로 흔들림의 폭 안에 있습니다. 기본값은 지연이 없는 것입니다.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

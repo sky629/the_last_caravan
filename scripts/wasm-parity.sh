@@ -11,7 +11,7 @@
 # 실행: sh scripts/wasm-parity.sh
 # 필요한 것: cargo와 node. node가 wasm 모듈을 직접 실행하므로 브라우저와 wasm-bindgen은 필요하지 않습니다.
 # 환경 변수: CARGO_TARGET_DIR(빌드의 출력 폴더, 기본 target)
-# 종료 코드: 두 해시가 같으면 0이고, 다르거나 도구가 없거나 빌드와 실행에 실패하면 1입니다.
+# 종료 코드: 두 해시가 같으면 0이고, 다르거나 도구가 없거나 빌드와 실행에 실패하면 0이 아닌 값입니다.
 
 set -eu
 

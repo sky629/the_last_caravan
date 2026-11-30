@@ -1719,7 +1719,7 @@ mod tests {
         assert_eq!(commands, vec![]);
         assert_eq!(
             Lang::En.say(form(&flow).notice.as_ref().unwrap()),
-            "lag must be a round trip or round trip:jitter in milliseconds, with a round trip of 0-1000 and a jitter no longer than the round trip (for example 150 or 150:50), got fast"
+            "lag must be a round trip or round trip:jitter in milliseconds, with a round trip of 0-800 and a jitter no longer than the round trip (for example 150 or 150:50), got fast"
         );
 
         flow.switch_lang();
@@ -1731,7 +1731,7 @@ mod tests {
         );
         assert_eq!(
             Lang::Ko.say(form(&flow).notice.as_ref().unwrap()),
-            "lag 값은 왕복 시간이거나 왕복 시간:흔들림이어야 하고 단위는 밀리초입니다. 왕복 시간은 0~1000이고 흔들림은 왕복 시간을 넘을 수 없습니다 (예: 150, 150:50, 입력: fast)"
+            "lag 값은 왕복 시간이거나 왕복 시간:흔들림이어야 하고 단위는 밀리초입니다. 왕복 시간은 0~800이고 흔들림은 왕복 시간을 넘을 수 없습니다. 예를 들면 150이나 150:50입니다 (입력: fast)"
         );
     }
 
