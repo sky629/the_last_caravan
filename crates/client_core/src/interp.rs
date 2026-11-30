@@ -387,7 +387,7 @@ pub fn effect_progress(playback_tick: f64, event_tick: u64, duration_ticks: f64)
 mod tests {
     use super::*;
     use caravan_protocol::{
-        WireBuffs, WireInteraction, WireMonsterStatus, WirePos, WireVec2, WireWeaponKind,
+        WireBuffs, WireInteraction, WireMonsterStatus, WirePos, WireWeaponKind,
     };
 
     fn snapshot(tick: u64) -> Snapshot {
