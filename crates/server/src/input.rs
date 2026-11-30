@@ -17,8 +17,8 @@ const QUEUE_CAP: usize = 2;
 
 /// 입력 하나를 꺼내고도 줄에 입력이 남는 Tick이 이만큼 이어지면, 다음 Tick에 줄을 하나로 합쳐서 비웁니다.
 /// 입력이 한 번 몰려서 줄에 하나가 남으면, 그 뒤로 입력이 Tick마다 고르게 와도 줄이 비지 않아서 그 사람의 모든 조작이 한 Tick 늦게 처리되는 상태가 끝나지 않기 때문입니다.
-/// 대가는 합친 Tick에 클라이언트의 예측이 한 걸음 고쳐지는 것입니다. 줄이 비면 세는 수가 0으로 돌아가므로, 한 걸음의 고침은 아무리 잦아도 이 수보다 한 Tick 많은 간격으로 일어납니다(서버가 초당 20번 계산하고 이 수가 8이면 0.45초에 한 번입니다).
-/// 이 수를 작게 잡을수록 늦음은 빨리 풀리지만, 예측이 자주 고쳐지고 같은 키를 이어서 누른 두 입력이 합쳐져서 한 번으로 세어지는 일이 늘어납니다.
+/// 대가는 합친 Tick에 그 사람의 캐릭터가 입력 둘을 받고도 입력 하나의 몫만 움직이는 것입니다. 줄이 비면 세는 수가 0으로 돌아가므로, 이 합치기는 아무리 잦아도 이 수보다 한 Tick 많은 간격으로 일어납니다(서버가 초당 20번 계산하고 이 수가 8이면 0.45초에 한 번입니다).
+/// 이 수를 작게 잡을수록 늦음은 빨리 풀리지만, 합치는 Tick이 잦아지고 같은 키를 이어서 누른 두 입력이 합쳐져서 한 번으로 세어지는 일이 늘어납니다.
 const BACKLOG_TICKS: u32 = 8;
 
 /// 플레이어 한 명의 입력 상태입니다.
@@ -735,6 +735,25 @@ mod tests {
             ];
             assert_eq!(used.map(|used| used.seq), [first, first + 1]);
             assert!(used.iter().all(|used| used.switch_weapon));
+        }
+    }
+
+    #[test]
+    fn a_backlog_that_empties_before_the_limit_is_never_merged_however_often_it_comes_back() {
+        // 줄에 입력이 남는 Tick이 한도보다 하나 적게 이어진 뒤에 줄이 비는 일이 되풀이됩니다. 세는 수는 이어진 Tick만 세므로 합치기는 일어나지 않습니다.
+        let mut input = MemberInput::new();
+        let mut seq = 1;
+        for _ in 0..4 * BACKLOG_TICKS {
+            input.accept(&msg(seq, false, false));
+            input.accept(&msg(seq + 1, false, false));
+            assert_eq!(input.for_tick(10).seq, seq, "the first of the burst");
+            seq += 2;
+            for _ in 0..BACKLOG_TICKS - 2 {
+                input.accept(&msg(seq, false, false));
+                assert_eq!(input.for_tick(10).seq, seq - 1, "one tick late");
+                seq += 1;
+            }
+            assert_eq!(input.for_tick(10).seq, seq - 1, "the queue empties");
         }
     }
 }
