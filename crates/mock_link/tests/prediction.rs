@@ -180,6 +180,8 @@ fn after_a_reused_or_merged_tick_the_prediction_is_the_server_again_from_the_nex
 
 /// 동쪽(화면의 오른쪽 위)으로 3초 동안 걷거나 달린 뒤의 결과입니다. 걷기 시작한 뒤 0.5초부터 2.5초까지 프레임마다 동쪽으로 움직인 거리를 평균에 대한 비율로 셉니다.
 struct Evenness {
+    /// 프레임마다 움직인 거리의 평균(타일)입니다.
+    mean: f32,
     lowest: f32,
     highest: f32,
     backward: usize,
@@ -201,6 +203,7 @@ fn walk_east(lag: Lag, fps: f64, phase: f64, seed: u32, sprint: bool) -> Evennes
     let mean = steps.iter().sum::<f32>() / steps.len() as f32;
     let (reuses, merges) = link.reuses_and_merges();
     Evenness {
+        mean,
         lowest: steps.iter().copied().fold(f32::MAX, f32::min) / mean,
         highest: steps.iter().copied().fold(f32::MIN, f32::max) / mean,
         backward: steps.iter().filter(|step| **step <= 0.0).count(),
@@ -220,6 +223,20 @@ fn walking_one_way_on_an_uneven_150_ms_link_moves_my_player_evenly_on_the_screen
             for phase in PHASES_MS {
                 for seed in SEEDS {
                     let even = walk_east(Lag::new(150, 50), fps, phase, seed, sprint);
+                    let tuning = quiet();
+                    let speed = tuning.player.speed
+                        * if sprint {
+                            tuning.sprint.speed_multiplier
+                        } else {
+                            1.0
+                        };
+                    // 서버가 입력을 다시 쓰거나 합친 Tick은 걸음 하나를 더하거나 덜므로, 2초(40 Tick)의 평균은 걸음 몇 개만큼 달라질 수 있습니다.
+                    let expected = speed / fps as f32;
+                    assert!(
+                        (even.mean - expected).abs() < expected * 0.1,
+                        "sprint {sprint} {fps} fps phase {phase} seed {seed}: a mean step of {} instead of {expected}",
+                        even.mean
+                    );
                     lowest = lowest.min(even.lowest);
                     highest = highest.max(even.highest);
                     corrections += even.corrections;
