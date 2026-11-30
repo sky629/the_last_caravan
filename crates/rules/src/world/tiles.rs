@@ -87,7 +87,7 @@ const OFFSETS: [(i32, i32); 8] = [
 /// `nearest_free`가 살펴보는 가장 바깥 고리의 크기입니다.
 const NEAREST_FREE_RINGS: i32 = 8;
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TileMap {
     cols: u16,
     rows: u16,
@@ -124,7 +124,7 @@ impl TileMap {
     }
 
     /// 맵의 크기와 장애물과 마차, 채집 지점, 포탑, 무기 상자에서 서버와 같은 표를 만듭니다. 서버는 `from_map`과 `set`으로 같은 표를 만듭니다.
-    /// 막힌 곳을 아는 곳이 이 표 하나이므로, 이동 계산(`motion::advance`)을 서버 밖에서 부르는 쪽은 이 함수로 표를 만들어 넘깁니다.
+    /// 막힌 곳을 아는 곳이 이 표 하나이므로, 클라이언트의 예측은 이동 계산(`motion::advance`)에 이 함수로 만든 표를 넘깁니다(`Snapshot::tile_map`).
     /// 길을 막는 새 종류가 생기면 이 함수에도 더해야 합니다.
     pub fn observed(
         size: (u16, u16),

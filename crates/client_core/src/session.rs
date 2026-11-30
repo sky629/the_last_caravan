@@ -7,6 +7,7 @@
 //!     |                        +--(상한을 넘은 Welcome)--> Failed
 //!     +--Disconnected--> Unreachable   (접속이 한 번도 열리지 않았습니다)
 //! InRoom --SeatTakenOver--> TakenOver   (같은 표식의 다른 접속이 자리를 이어받았습니다)
+//! InRoom --(확인을 통과하지 못한 Snapshot)--> Disconnected   (해석하지 못한 메시지와 같은 사유입니다)
 //! (그 밖의 모든 상태) --Disconnected--> Disconnected   (Rejected, Failed, Unreachable, TakenOver는 사유를 유지합니다)
 //! ```
 //!
@@ -17,15 +18,16 @@
 use caravan_protocol::{
     ClientEvent, ClientMsg, Disconnect, PROTOCOL_VERSION, PlayerName, RejectReason, RoomCode,
     RoomCodeError, SeatToken, ServerMsg, Snapshot, Welcome, WireMember, WireReport, WireRoster,
-    check_welcome,
+    check_snapshot, check_welcome,
 };
-use caravan_rules::Vec2;
+use caravan_rules::{MotionTuning, Vec2};
 
 use crate::goal::GoalLine;
 use crate::help::HelpWindow;
 use crate::input::{Controls, InputSender};
 use crate::interp::{Frame, SnapshotBuffer};
 use crate::leave::LeavePrompt;
+use crate::predict::Predictor;
 use crate::start::JoinRequest;
 use crate::text::Phrase;
 
@@ -93,10 +95,13 @@ pub struct Joined {
     roster_revision: u32,
     snapshots: SnapshotBuffer,
     inputs: InputSender,
+    /// 내 캐릭터의 이동 예측입니다. `Session::frame`이 그리는 모습에서 내 플레이어의 위치와 보는 방향만 이 값으로 바꿉니다.
+    predictor: Predictor,
 }
 
 impl Joined {
-    fn new(room: RoomCode, name: PlayerName, welcome: Welcome) -> Joined {
+    /// `welcome`은 `check_welcome`을 통과한 입장 안내이고, `motion`은 그 안내에서 만든 이동의 수치입니다.
+    fn new(room: RoomCode, name: PlayerName, welcome: Welcome, motion: MotionTuning) -> Joined {
         Joined {
             room,
             name,
@@ -108,6 +113,7 @@ impl Joined {
             roster_revision: 0,
             snapshots: SnapshotBuffer::new(welcome.tick_hz),
             inputs: InputSender::new(welcome.tick_hz),
+            predictor: Predictor::new(&welcome, motion),
             welcome,
         }
     }
@@ -128,16 +134,24 @@ impl Joined {
         }
     }
 
-    /// 스냅샷에 적힌, 서버가 내 입력을 어디까지 처리했는지를 입력을 보내는 쪽에 알립니다.
-    /// 내 플레이어가 없는 스냅샷은 내 입력을 확인하지 않습니다.
-    fn confirm_inputs(&mut self, snapshot: &Snapshot) {
-        let mine = snapshot
+    /// 서버가 보낸 스냅샷을 보관합니다. 이미 받은 것보다 오래되었거나 같은 Tick의 스냅샷은 버립니다(`SnapshotBuffer::push`).
+    /// 받아들인 스냅샷에 적힌, 서버가 내 입력을 어디까지 처리했는지를 입력을 보내는 쪽에 알리고, 예측은 그 스냅샷에서 다시 계산합니다.
+    /// 내 플레이어가 없는 스냅샷은 내 입력을 확인하지 않고 예측을 멈춥니다.
+    fn take_snapshot(&mut self, snapshot: Snapshot) {
+        if !self.snapshots.push(snapshot) {
+            return;
+        }
+        let Some(newest) = self.snapshots.newest() else {
+            return;
+        };
+        let mine = newest
             .players
             .iter()
             .find(|player| player.id == self.welcome.you);
         if let Some(player) = mine {
             self.inputs.confirm(player.last_input_seq);
         }
+        self.predictor.on_snapshot(newest, &self.welcome.world);
     }
 
     /// 서버가 보낸 결과를 받아들입니다. 이름이 규칙에 맞지 않거나 방의 정원보다 긴 결과는 버립니다. 이름은 화면에 그대로 그리기 때문입니다.
@@ -189,8 +203,8 @@ impl Session {
             ) => {
                 // 서버가 보낸 값을 처음 믿기 전에 확인합니다. 여기를 통과한 값은 화면 코드가 다시 확인하지 않습니다.
                 *self = match checked_room(&welcome) {
-                    Ok(room) => {
-                        let mut joined = Joined::new(room, request.name.clone(), *welcome);
+                    Ok((room, motion)) => {
+                        let mut joined = Joined::new(room, request.name.clone(), *welcome, motion);
                         if let Some(roster) = early_roster.take() {
                             joined.take_roster(roster);
                         }
@@ -208,8 +222,16 @@ impl Session {
                 None
             }
             (Session::InRoom(joined), ClientEvent::Message(ServerMsg::Snapshot(snapshot))) => {
-                joined.confirm_inputs(&snapshot);
-                joined.snapshots.push(*snapshot);
+                // 예측은 스냅샷의 위치와 밀려나는 걸음으로 이동을 계산하므로, 스냅샷도 쓰기 전에 확인합니다. 여기를 통과한 값은 화면 코드와 예측이 다시 확인하지 않습니다.
+                // 믿을 수 없는 스냅샷은 해석하지 못한 메시지처럼 접속을 끝내고 그 이유를 화면에 보입니다. 버리고 이어 가면 화면이 아무 말 없이 멈춥니다.
+                match check_snapshot(&snapshot, &joined.welcome.world) {
+                    Ok(()) => joined.take_snapshot(*snapshot),
+                    Err(detail) => {
+                        *self = Session::Disconnected {
+                            reason: Disconnect::BadMessage { detail },
+                        }
+                    }
+                }
                 None
             }
             (Session::InRoom(joined), ClientEvent::Message(ServerMsg::Roster(roster))) => {
@@ -300,8 +322,29 @@ impl Session {
     }
 
     /// 지금 화면에 그릴 방의 모습입니다. 첫 스냅샷을 받고 `advance`를 부르기 전에는 없습니다.
+    /// 다른 개체는 100ms 전의 보간한 모습이고, 내 플레이어의 위치와 보는 방향만 예측한 값입니다(`Predictor::show`).
     pub fn frame(&self) -> Option<Frame> {
-        self.joined()?.snapshots.frame()
+        let joined = self.joined()?;
+        let mut frame = joined.snapshots.frame()?;
+        joined.predictor.show(&mut frame);
+        Some(frame)
+    }
+
+    /// 내 캐릭터의 예측을 끄거나 켜고, 켜졌으면 참을 돌려줍니다. 끄면 내 캐릭터도 다른 개체처럼 100ms 전의 보간한 모습으로 그려집니다.
+    /// 예측이 있는 화면과 없는 화면을 견주는 개발용 키가 부릅니다. 방에 들어가기 전에는 아무 일도 하지 않고 없음을 돌려줍니다.
+    pub fn toggle_prediction(&mut self) -> Option<bool> {
+        let Session::InRoom(joined) = self else {
+            return None;
+        };
+        let enabled = !joined.predictor.enabled();
+        joined.predictor.set_enabled(enabled);
+        Some(enabled)
+    }
+
+    /// 지금까지 보낸 입력을 모두 계산한 내 위치입니다. 보내기 전에 모으고 있는 입력은 들어 있지 않습니다. 내 플레이어가 실린 스냅샷을 받기 전에는 없습니다.
+    /// 화면은 읽지 않습니다. 예측이 서버와 같은지 재는 시험이 다른 크레이트(`caravan_mock_link`)에 있으므로 공개합니다.
+    pub fn predicted_position(&self) -> Option<Vec2> {
+        self.joined()?.predictor.predicted()
     }
 
     /// 서버가 가장 최근에 보낸 스냅샷입니다. 화면에 그리는 것보다 100ms 앞서 있습니다.
@@ -309,8 +352,9 @@ impl Session {
         self.joined()?.snapshots.newest()
     }
 
-    /// 프레임마다 부릅니다. 입력을 보낼 때가 되었으면 입력 메시지를 돌려줍니다. 서버가 처리했다고 알려 오지 않은 입력이 한 창만큼 쌓이면
-    /// 확인이 따라올 때까지 입력을 하나씩만 보냅니다(`InputSender`).
+    /// 프레임마다 부릅니다. 이 프레임의 조작을 모으고, 입력을 보낼 때가 되었으면 입력 메시지를 돌려줍니다. 서버가 처리했다고 알려 오지 않은 입력이 한 창만큼 쌓이면
+    /// 확인이 따라올 때까지 입력을 하나씩만 보냅니다(`InputSender`). 내 캐릭터의 예측도 이 프레임의 조작만큼 진행하므로(`Predictor::frame`),
+    /// 다음에 `frame`이 그리는 내 캐릭터는 이 프레임에 누른 키를 이미 반영합니다.
     /// `now_secs`는 앱이 시작된 뒤 지난 시간(초)이고, `me`는 내 캐릭터가 화면에 그려진 지면 위치입니다.
     pub fn input_due(
         &mut self,
@@ -322,8 +366,8 @@ impl Session {
             return None;
         };
         joined
-            .inputs
-            .poll(now_secs, controls, me)
+            .predictor
+            .frame(&mut joined.inputs, now_secs, controls, me)
             .map(ClientMsg::Input)
     }
 
@@ -369,10 +413,13 @@ pub enum WelcomeFault {
     BadRoomCode(RoomCodeError),
 }
 
-/// 입장 안내를 처음 믿기 전에 하는 확인입니다. 통과하면 서버가 알려 준 방 코드를 돌려줍니다.
-fn checked_room(welcome: &Welcome) -> Result<RoomCode, WelcomeFault> {
+/// 입장 안내를 처음 믿기 전에 하는 확인입니다. 통과하면 서버가 알려 준 방 코드와 이동의 수치를 돌려줍니다.
+/// 이동의 수치는 이 확인을 통과한 입장 안내에서 한 번만 만들고, 예측이 접속이 끝날 때까지 씁니다.
+fn checked_room(welcome: &Welcome) -> Result<(RoomCode, MotionTuning), WelcomeFault> {
     check_welcome(welcome).map_err(WelcomeFault::OverLimit)?;
-    RoomCode::parse(&welcome.room).map_err(WelcomeFault::BadRoomCode)
+    let motion = welcome.motion_tuning().map_err(WelcomeFault::OverLimit)?;
+    let room = RoomCode::parse(&welcome.room).map_err(WelcomeFault::BadRoomCode)?;
+    Ok((room, motion))
 }
 
 /// 접속 방식이 알려 준 이유 중 사용자에게 도움이 되는 것만 남깁니다.
@@ -411,8 +458,8 @@ pub enum Problem {
 mod tests {
     use super::*;
     use crate::text::Lang;
-    use caravan_protocol::{InputMsg, WireRecordRow};
-    use caravan_rules::{Seed, Sim, Tuning};
+    use caravan_protocol::{InputMsg, WireInteraction, WireLife, WireRecordRow, WireVec2};
+    use caravan_rules::{Seed, Sim, Start, Tuning};
 
     fn room() -> RoomCode {
         RoomCode::parse("test").unwrap()
@@ -969,7 +1016,8 @@ mod tests {
             ..Controls::default()
         };
 
-        let Some(ClientMsg::Input(input)) = session.input_due(1.0, &busy, None) else {
+        session.input_due(0.98, &busy, None);
+        let Some(ClientMsg::Input(input)) = session.input_due(1.04, &busy, None) else {
             panic!("an input is due");
         };
 
@@ -978,5 +1026,147 @@ mod tests {
             "the game does not stop"
         );
         assert!(input.move_dir.x != 0.0 || input.move_dir.y != 0.0);
+    }
+
+    /// 두 플레이어가 있는 원정의 낮에 들어가서 첫 스냅샷을 받은 세션과 그 방입니다. 내 번호와 다른 플레이어의 번호를 돌려줍니다.
+    fn in_a_party() -> (Session, Sim, u32, u32) {
+        let mut tuning = Tuning::default();
+        tuning.camp.start = Start::AtOnce;
+        let mut sim = Sim::new(tuning, Seed(1));
+        let me = sim.add_player().unwrap();
+        let other = sim.add_player().unwrap();
+        sim.step(&Default::default());
+        let welcome = Welcome::from_sim(&sim, sim.player(me).unwrap(), &room(), SeatToken([7; 16]));
+        let mut session = connecting();
+        session.on_event(ClientEvent::Connected);
+        session.on_event(message(ServerMsg::Welcome(Box::new(welcome))));
+        session.on_event(message(ServerMsg::Snapshot(Box::new(Snapshot::from_sim(
+            &sim,
+        )))));
+        session.advance(0.0);
+        (session, sim, me.0, other.0)
+    }
+
+    /// 화면 아래 방향(지면의 남서쪽)을 `frames`프레임 동안 누릅니다. 조준은 그 프레임에 그린 내 위치에서 시작합니다.
+    fn walk_down(session: &mut Session, me: u32, frames: u32) {
+        let down = Controls {
+            down: true,
+            aim_at: Some(Vec2::new(0.0, 0.0)),
+            ..Controls::default()
+        };
+        for frame in 0..frames {
+            session.advance(1.0 / 60.0);
+            let at = session.frame().and_then(|f| f.player(me).map(|p| p.pos));
+            session.input_due(1.0 + f64::from(frame) / 60.0, &down, at);
+        }
+    }
+
+    #[test]
+    fn the_frame_shows_my_player_where_the_prediction_is_and_everything_else_as_interpolated() {
+        let (mut session, _, me, other) = in_a_party();
+        let before = session.frame().unwrap();
+        walk_down(&mut session, me, 12);
+
+        let frame = session.frame().unwrap();
+        let interpolated = session.joined().unwrap().snapshots.frame().unwrap();
+
+        let mine = frame.player(me).unwrap();
+        assert!(
+            mine.pos.distance(before.player(me).unwrap().pos) > 0.1,
+            "my player walked on the screen without a new snapshot"
+        );
+        assert!(
+            mine.facing.x < 0.0 && mine.facing.y < 0.0,
+            "my player faces the cursor at once: {:?}",
+            mine.facing
+        );
+        let mut rest = frame.clone();
+        rest.players.retain(|player| player.id != me);
+        let mut interpolated_rest = interpolated.clone();
+        interpolated_rest.players.retain(|player| player.id != me);
+        assert_eq!(rest, interpolated_rest, "everything else is interpolated");
+        assert!(frame.player(other).is_some());
+        let mut my_view = interpolated.player(me).unwrap().clone();
+        my_view.pos = mine.pos;
+        my_view.facing = mine.facing;
+        assert_eq!(mine, &my_view, "only my position and facing change");
+    }
+
+    #[test]
+    fn with_the_prediction_off_the_frame_is_the_interpolated_one_and_turning_it_on_brings_the_walk_back()
+     {
+        let (mut session, _, me, _) = in_a_party();
+        walk_down(&mut session, me, 12);
+        let predicted = session.frame().unwrap();
+
+        assert_eq!(session.toggle_prediction(), Some(false));
+        let plain = session.frame().unwrap();
+        assert_eq!(plain, session.joined().unwrap().snapshots.frame().unwrap());
+        assert_ne!(plain.player(me), predicted.player(me));
+
+        assert_eq!(session.toggle_prediction(), Some(true));
+        assert_eq!(session.frame().unwrap(), predicted);
+        assert_eq!(
+            connecting().toggle_prediction(),
+            None,
+            "nothing to turn off outside a room"
+        );
+    }
+
+    /// 확인을 통과하지 못한 스냅샷은 화면에도 예측에도 들어가지 않고 접속을 끝내며, 화면에 보이는 이유는 해석하지 못한 메시지와 같습니다.
+    #[test]
+    fn a_snapshot_with_a_value_that_is_not_finite_ends_the_session_as_a_bad_message() {
+        let (mut session, sim, me, _) = in_a_party();
+        walk_down(&mut session, me, 12);
+        let mut finite = session.clone();
+        let knocked = |step: f32| {
+            let mut snapshot = Snapshot::from_sim(&sim);
+            snapshot.tick += 1;
+            for player in &mut snapshot.players {
+                player.last_input_seq = 3;
+                if let WireLife::Alive { interaction, .. } = &mut player.life {
+                    *interaction = Some(WireInteraction::Knocked {
+                        step: WireVec2::new(step, 0.0),
+                        ticks_left: 4,
+                    });
+                }
+            }
+            ServerMsg::Snapshot(Box::new(snapshot))
+        };
+
+        session.on_event(message(knocked(f32::NAN)));
+
+        assert!(
+            matches!(
+                &session,
+                Session::Disconnected {
+                    reason: Disconnect::BadMessage { detail }
+                } if detail.contains("not a finite number")
+            ),
+            "{session:?}"
+        );
+        assert!(session.is_over(), "the flow goes back to the start screen");
+        let before = finite.clone();
+        finite.on_event(message(knocked(0.25)));
+        assert_ne!(
+            finite, before,
+            "the same snapshot with a finite push is taken"
+        );
+        assert!(finite.joined().is_some(), "and the room goes on");
+    }
+
+    #[test]
+    fn a_snapshot_that_is_not_newer_changes_neither_the_confirmation_nor_the_prediction() {
+        let (mut session, _, me, _) = in_a_party();
+        walk_down(&mut session, me, 12);
+        let before = session.clone();
+
+        let mut old = session.newest_snapshot().unwrap().clone();
+        old.players
+            .iter_mut()
+            .for_each(|player| player.last_input_seq = 9);
+        session.on_event(message(ServerMsg::Snapshot(Box::new(old))));
+
+        assert_eq!(session, before);
     }
 }

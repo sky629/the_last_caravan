@@ -1,4 +1,4 @@
-//! 스냅샷 보관과 보간입니다. 클라이언트 예측과 외삽은 하지 않습니다.
+//! 스냅샷 보관과 보간입니다. 외삽은 하지 않고, 내 캐릭터의 예측은 `predict`가 이 파일이 만든 `Frame`에 덮어씁니다.
 //!
 //! 화면은 가장 최근에 받은 스냅샷이 아니라 `INTERP_DELAY_TICKS`만큼 이전의 방 상태를 그립니다.
 //! 그 시각의 앞뒤에 있는 스냅샷 두 개가 항상 있으므로, 위치와 방향을 두 스냅샷 사이의 선형 값으로 그릴 수 있습니다.
@@ -13,7 +13,7 @@ use std::f32::consts::TAU;
 use caravan_protocol::{
     Snapshot, Welcome, WireAngle, WireAttack, WireChest, WireGroundWeapon, WireLife, WireLoadout,
     WireMonster, WireMonsterEffects, WireMonsterKind, WireNode, WirePhase, WirePile, WirePlayer,
-    WireProjectile, WirePrompt, WireStructureKind, WireTower, WireVec2, WireWagon,
+    WireProjectile, WirePrompt, WireStructureKind, WireTower, WireVec2, WireWagon, WireWeaponKind,
 };
 use caravan_rules::{Stamina, Team, Vec2};
 
@@ -86,13 +86,37 @@ pub struct PlayerView {
     pub facing: Vec2,
     pub life: WireLife,
     /// 마지막으로 한 공격과 공격한 무기입니다.
-    pub last_attack: Option<WireAttack>,
+    pub last_attack: Option<AttackView>,
     /// 가진 두 칸의 무기입니다. 보간하지 않고 앞쪽 스냅샷의 값을 씁니다.
     pub loadout: WireLoadout,
     /// F를 누르면 하게 되는 일 가운데 화면에 안내할 것입니다. 보간하지 않고 앞쪽 스냅샷의 값을 씁니다.
     pub prompt: Option<WirePrompt>,
     /// 건설 키가 지을 포탑의 종류입니다. 보간하지 않고 앞쪽 스냅샷의 값을 씁니다.
     pub build_kind: WireStructureKind,
+}
+
+/// 플레이어의 마지막 공격을 그리는 값입니다. 연출은 그 플레이어를 그린 자리에서 시작합니다.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AttackView {
+    /// 공격한 서버 Tick입니다.
+    pub tick: u64,
+    pub weapon: WireWeaponKind,
+    /// 휘두름이 향하는 길이 1의 지면 방향입니다. 보간한 플레이어는 그 플레이어를 그리는 보는 방향이고,
+    /// 내 플레이어는 서버가 이 공격을 판정한 Tick의 보는 방향입니다(`Predictor::show`).
+    pub facing: Vec2,
+    /// 곧바로 맞히는 무기이면 서버가 정한 사격 선의 끝(지면 좌표, 타일)입니다.
+    pub trace_end: Option<Vec2>,
+}
+
+impl AttackView {
+    fn of(attack: WireAttack, facing: Vec2) -> AttackView {
+        AttackView {
+            tick: attack.tick,
+            weapon: attack.weapon,
+            facing,
+            trace_end: attack.trace_end.map(|end| end.to_tiles()),
+        }
+    }
 }
 
 impl PlayerView {
@@ -177,16 +201,17 @@ impl SnapshotBuffer {
         }
     }
 
-    /// 이미 받은 것보다 오래되었거나 같은 Tick의 스냅샷은 버립니다.
+    /// 이미 받은 것보다 오래되었거나 같은 Tick의 스냅샷은 버리고, 받아들였으면 참을 돌려줍니다.
     /// 접속 방식에 따라 메시지의 순서가 바뀔 수 있고, 오래된 상태를 섞으면 캐릭터가 뒤로 움직이기 때문입니다.
-    pub fn push(&mut self, snapshot: Snapshot) {
+    pub fn push(&mut self, snapshot: Snapshot) -> bool {
         if self
             .newest()
             .is_some_and(|newest| snapshot.tick <= newest.tick)
         {
-            return;
+            return false;
         }
         self.snapshots.push_back(snapshot);
+        true
     }
 
     pub fn newest(&self) -> Option<&Snapshot> {
@@ -321,7 +346,7 @@ fn player_view(a: &WirePlayer, b: Option<&WirePlayer>, alpha: f32) -> PlayerView
         pos,
         facing,
         life: a.life,
-        last_attack: a.last_attack,
+        last_attack: a.last_attack.map(|attack| AttackView::of(attack, facing)),
         loadout: a.loadout,
         prompt: a.prompt,
         build_kind: a.build_kind,

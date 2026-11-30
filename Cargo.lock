@@ -2139,6 +2139,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "caravan_mock_link"
+version = "0.1.0"
+dependencies = [
+ "caravan_client_core",
+ "caravan_protocol",
+ "caravan_rules",
+ "caravan_server",
+]
+
+[[package]]
 name = "caravan_protocol"
 version = "0.1.0"
 dependencies = [

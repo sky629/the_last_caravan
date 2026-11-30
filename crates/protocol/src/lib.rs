@@ -13,6 +13,7 @@
 //! - `loopback`: 같은 프로세스 안에서 메시지를 전달하는 접속 방식. 서버 테스트가 사용합니다.
 //! - `limits`: 서버가 접속 하나와 메시지 하나에 허용하는 한계. 게임 서버와 서버 쪽 접속 방식이 함께 읽습니다.
 //! - `welcome_check`: `Welcome`이 믿고 쓸 만한 값인지 확인하는 상한. 클라이언트는 받은 `Welcome`에, 서버는 시작할 때 보낼 `Welcome`에 같은 확인을 합니다.
+//! - `snapshot_check`: `Snapshot`의 실수가 유한하고 플레이어가 맵 안에 있는지 확인합니다. 클라이언트는 받은 스냅샷을 쓰기 전에 확인합니다.
 //!
 //! 읽는 순서: `messages`, `snapshot`, `monster_status`, `welcome`, `units`, `transport`, `codec`, `loopback`.
 
@@ -27,6 +28,7 @@ mod room_code;
 mod roster;
 mod seat_token;
 mod snapshot;
+mod snapshot_check;
 mod transport;
 mod units;
 mod welcome;
@@ -49,6 +51,7 @@ pub use snapshot::{
     WirePlayer, WireProjectile, WirePrompt, WireRepairTarget, WireShot, WireStruck,
     WireStructureKind, WireTower, WireTowerState, WireWagon, WireWeaponKind,
 };
+pub use snapshot_check::check_snapshot;
 pub use transport::{
     ClientEvent, ClientTransport, Disconnect, LinkId, PeerKey, ServerEvent, ServerTransport,
 };

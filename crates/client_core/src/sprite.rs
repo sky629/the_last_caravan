@@ -10,6 +10,7 @@ use caravan_protocol::WireLife;
 use caravan_rules::Vec2;
 
 use crate::interp::{MonsterView, ShownEffect};
+use crate::iso;
 use crate::seat::Seat;
 
 /// 걷는 동안 그림의 칸이 바뀌는 간격(초)입니다.
@@ -18,23 +19,33 @@ pub const WALK_CELL_SECS: f64 = 0.18;
 /// 위치가 마지막으로 바뀐 뒤 이 시간(초)까지는 걷는 것으로 봅니다. 프레임마다 보간한 위치가 한 번 같은 값이 되어도 서 있는 것으로 깜박이지 않게 합니다.
 pub const WALK_HOLD_SECS: f64 = 0.12;
 
+/// 화면에서 이 거리(픽셀)만큼 움직여야 위치가 바뀐 것으로 봅니다. 그림은 픽셀 단위로 놓이므로, 이보다 작은 움직임은 화면에 보이지 않습니다.
+pub const WALK_MIN_PX: f32 = 1.0;
+
 /// 바라보는 방향의 화면 가로 성분의 절댓값이 이 값(길이 1인 지면 방향 기준) 이하이면 방향을 바꾸지 않습니다. 정면이나 뒷면을 향할 때 좌우가 번갈아 뒤집히지 않게 합니다.
 pub const FACING_DEAD_ZONE: f32 = 0.05;
 
 /// 개체가 걷고 있는지를 위치의 변화로 알아냅니다. 서버는 걷는지를 알려 주지 않으므로, 화면에 그리는 위치가 바뀐 때를 기억합니다.
+/// 위치는 마지막으로 바뀐 것으로 센 자리에서 화면으로 `WALK_MIN_PX` 넘게 벗어나야 바뀐 것으로 셉니다. 그래서 벽에 막힌 계산의 반올림이나
+/// 픽셀보다 작게 남은 차이를 줄이는 움직임처럼 보이지 않는 움직임으로는 걷는 그림이 돌지 않고, 느리게 걸어도 보이는 만큼 움직이면 걷는 것으로 봅니다.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Gait {
-    foot: Option<Vec2>,
+    /// 마지막으로 위치가 바뀐 것으로 센 발의 자리입니다.
+    moved_from: Option<Vec2>,
     moved_at: Option<f64>,
 }
 
 impl Gait {
     /// 지금(`now`초) 개체의 발이 `foot`에 있을 때 걷고 있는지입니다. 처음 부르면 걷지 않는 것으로 봅니다.
     pub fn walking(&mut self, foot: Vec2, now: f64) -> bool {
-        if self.foot.is_some_and(|before| before != foot) {
-            self.moved_at = Some(now);
+        match self.moved_from {
+            Some(from) if iso::ground_to_screen(foot - from).length() < WALK_MIN_PX => {}
+            Some(_) => {
+                self.moved_from = Some(foot);
+                self.moved_at = Some(now);
+            }
+            None => self.moved_from = Some(foot),
         }
-        self.foot = Some(foot);
         self.moved_at.is_some_and(|at| now - at <= WALK_HOLD_SECS)
     }
 }
@@ -181,6 +192,34 @@ mod tests {
             "it stopped for longer than the hold"
         );
         assert!(gait.walking(at(3.2, 4.0), 1.0), "and it walks again");
+    }
+
+    /// 벽에 막힌 계산의 반올림처럼 보이지 않게 흔들리는 개체는 서 있고, 느리게 움직이는 개체는 화면에서 1픽셀을 움직일 때마다 걷는 것으로 보입니다.
+    #[test]
+    fn a_shift_too_small_to_see_is_not_walking_and_a_slow_drift_walks_once_it_shows() {
+        let mut gait = Gait::default();
+        gait.walking(at(3.0, 4.0), 0.0);
+        for frame in 1..120 {
+            let wobble = if frame % 2 == 0 { 1e-6 } else { -1e-6 };
+            let now = f64::from(frame) / 60.0;
+            assert!(
+                !gait.walking(at(3.0 + wobble, 4.0 - wobble), now),
+                "frame {frame}"
+            );
+        }
+        // 화면의 세로 방향(지면의 북동쪽)으로 초당 0.8타일씩 움직이면 1초에 약 13.6픽셀입니다. 1픽셀을 움직이는 데 0.12초보다 짧게 걸립니다.
+        let mut walked = 0;
+        for frame in 120..240 {
+            let moved =
+                0.8 * (f64::from(frame) - 119.0) as f32 / 60.0 * std::f32::consts::FRAC_1_SQRT_2;
+            if gait.walking(at(3.0 + moved, 4.0 + moved), f64::from(frame) / 60.0) {
+                walked += 1;
+            }
+        }
+        assert!(
+            walked > 110,
+            "the slow drift walks in {walked} of 120 frames"
+        );
     }
 
     #[test]

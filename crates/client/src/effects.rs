@@ -48,11 +48,18 @@ pub fn draw_effects(
         let progress = effect_progress(frame.tick, attack.tick, config::SWING_TICKS);
         let arc = swing_arc(&scene, attack.weapon);
         if let (Some(progress), Some((radius, half_angle))) = (progress, arc) {
-            draw_swing(&mut gizmos, player, progress, radius, half_angle);
+            draw_swing(
+                &mut gizmos,
+                player.pos,
+                attack.facing,
+                progress,
+                radius,
+                half_angle,
+            );
         }
         let trace_progress = effect_progress(frame.tick, attack.tick, config::TRACE_TICKS);
         if let (Some(progress), Some(end)) = (trace_progress, attack.trace_end) {
-            draw_trace(&mut gizmos, player, end.to_tiles(), progress);
+            draw_trace(&mut gizmos, player, end, progress);
         }
     }
     draw_tower_shots(&mut gizmos, frame);
@@ -228,29 +235,27 @@ fn swing_arc(scene: &Scene, weapon: WireWeaponKind) -> Option<(f32, f32)> {
     }
 }
 
-/// 플레이어가 바라보는 방향의 부채꼴을 가슴 높이에 그립니다. 시간이 갈수록 옅어집니다.
+/// 그린 플레이어의 자리 `at`에서 공격의 방향 `facing`(`AttackView::facing`)으로 부채꼴을 가슴 높이에 그립니다. 시간이 갈수록 옅어집니다.
 fn draw_swing(
     gizmos: &mut Gizmos,
-    player: &PlayerView,
+    at: Ground,
+    facing: Ground,
     progress: f32,
     radius: f32,
     half_angle: f32,
 ) {
     let lift = Vec2::new(0.0, config::PLAYER_BODY.y * 0.4);
     let color = config::SWING.with_alpha(1.0 - progress);
-    let facing = player.facing.y.atan2(player.facing.x);
+    let facing = facing.y.atan2(facing.x);
     let arc: Vec<Vec2> = (0..=config::SWING_ARC_STEPS)
         .map(|step| {
             let fraction = step as f32 / config::SWING_ARC_STEPS as f32;
             let angle = facing + half_angle * (2.0 * fraction - 1.0);
-            let on_ground = Ground::new(
-                player.pos.x + radius * angle.cos(),
-                player.pos.y + radius * angle.sin(),
-            );
+            let on_ground = Ground::new(at.x + radius * angle.cos(), at.y + radius * angle.sin());
             convert::screen_pos(on_ground) + lift
         })
         .collect();
-    let center = convert::screen_pos(player.pos) + lift;
+    let center = convert::screen_pos(at) + lift;
     if let (Some(first), Some(last)) = (arc.first().copied(), arc.last().copied()) {
         gizmos.line_2d(center, first, color);
         gizmos.line_2d(center, last, color);

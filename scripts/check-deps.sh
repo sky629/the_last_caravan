@@ -16,6 +16,8 @@ SOCKETS="tokio tokio-tungstenite tungstenite ewebsock mio"
 APPS="caravan_server caravan_client_core"
 ADAPTERS="caravan_ws_server caravan_ws_client"
 ROOTS="caravan_dedicated caravan_client"
+# 시험에만 쓰는 크레이트입니다. 게임에 들어가는 크레이트는 시험의 의존(dev)으로도 이 크레이트에 의존하지 않습니다.
+TESTS="caravan_mock_link"
 
 failed=0
 
@@ -49,13 +51,14 @@ forbid() {
 
 # shellcheck disable=SC2086 # 목록 변수는 단어 단위로 나누어 넘깁니다.
 {
-    forbid caravan_protocol bevy $SOCKETS $APPS $ADAPTERS $ROOTS
-    forbid caravan_server bevy $SOCKETS caravan_client_core $ADAPTERS $ROOTS
-    forbid caravan_client_core bevy $SOCKETS caravan_server $ADAPTERS $ROOTS
-    forbid caravan_ws_server bevy ewebsock $APPS caravan_ws_client $ROOTS
-    forbid caravan_ws_client bevy tokio tokio-tungstenite mio $APPS caravan_ws_server $ROOTS
-    forbid caravan_dedicated bevy ewebsock caravan_client_core caravan_ws_client caravan_client
-    forbid caravan_client caravan_server tokio tokio-tungstenite caravan_ws_server caravan_dedicated
+    forbid caravan_protocol bevy $SOCKETS $APPS $ADAPTERS $ROOTS $TESTS
+    forbid caravan_server bevy $SOCKETS caravan_client_core $ADAPTERS $ROOTS $TESTS
+    forbid caravan_client_core bevy $SOCKETS caravan_server $ADAPTERS $ROOTS $TESTS
+    forbid caravan_ws_server bevy ewebsock $APPS caravan_ws_client $ROOTS $TESTS
+    forbid caravan_ws_client bevy tokio tokio-tungstenite mio $APPS caravan_ws_server $ROOTS $TESTS
+    forbid caravan_dedicated bevy ewebsock caravan_client_core caravan_ws_client caravan_client $TESTS
+    forbid caravan_client caravan_server tokio tokio-tungstenite caravan_ws_server caravan_dedicated $TESTS
+    forbid caravan_mock_link bevy $SOCKETS $ADAPTERS $ROOTS
 }
 
 # 게임 규칙은 외부 크레이트에 전혀 의존하지 않습니다.
