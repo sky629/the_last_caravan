@@ -21,7 +21,7 @@ mod common;
 use caravan_protocol::{
     InputMsg, RoomCode, SeatToken, ServerMsg, Snapshot, Welcome, WireBossAct, WireBuffs, WireChest,
     WireInteraction, WireLife, WireNightStep, WirePhase, WireStructureKind, WireTile, WireTower,
-    WireTowerState, WireVec2, decode_server, encode_server,
+    WireTowerState, WireVec2, check_snapshot, decode_server, encode_server,
 };
 use caravan_rules::{
     Condition, Life, MonsterKind, Motion, MotionTuning, NightPlan, Pack, PlayerId, PlayerInput,
@@ -104,12 +104,19 @@ impl Room {
     }
 
     /// 서버가 지금 방의 모든 접속에 보내는 스냅샷입니다. 전송 형식을 거친 값입니다.
+    /// 클라이언트는 `check_snapshot`을 통과한 스냅샷만 쓰므로, 서버가 보내는 스냅샷은 모든 상황에서 이 검사를 통과해야 합니다.
     fn snapshot(&self) -> Snapshot {
         let ServerMsg::Snapshot(snapshot) = through_the_wire(&ServerMsg::Snapshot(Box::new(
             Snapshot::from_sim(&self.sim),
         ))) else {
             panic!("a snapshot stays a snapshot on the wire");
         };
+        if let Err(reason) = check_snapshot(&snapshot, &self.welcome.world) {
+            panic!(
+                "tick {}: the client drops the server's snapshot: {reason}",
+                snapshot.tick
+            );
+        }
         *snapshot
     }
 
