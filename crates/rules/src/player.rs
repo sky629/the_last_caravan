@@ -4,17 +4,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::build::{self, BuildRefusal};
-use crate::collision::{Body, move_circle};
+use crate::collision::Body;
 use crate::effect::PlayerBuffs;
 use crate::ids::{ChestId, NodeId, PlayerId, Team, TowerId};
-use crate::input::PlayerInputs;
+use crate::input::{PlayerInput, PlayerInputs};
 use crate::kind::{StructureKind, WeaponKind};
 use crate::loadout::Loadout;
 use crate::loot::{self, Pickup};
 use crate::math::Vec2;
+use crate::motion::{self, Condition, Motion, Work};
 use crate::resources;
 use crate::stamina::Stamina;
-use crate::stats::UnitStats;
+use crate::stats::AttackStats;
 use crate::structures::TowerState;
 use crate::tuning::{Buff, RepairTuning, Tuning};
 use crate::world::{Ctx, Shove, World};
@@ -109,8 +110,6 @@ pub enum Life {
         carried: u32,
         /// 달리기 게이지입니다. 쓰러지면 사라지고, 부활하면 가득 찬 상태로 다시 생깁니다.
         stamina: Stamina,
-        /// 이번 Tick에 달리고 있는지입니다. `update_sprint`가 Tick마다 정하고, 이동 속도를 읽는 `Player::stats`가 읽습니다.
-        sprinting: bool,
         /// 받은 버프입니다. 쓰러지면 사라지고, 부활하거나 새 원정이 시작되면 버프 없이 다시 생깁니다.
         buffs: PlayerBuffs,
     },
@@ -220,8 +219,7 @@ impl Life {
             interaction: None,
             build_refusal: None,
             carried: 0,
-            stamina: Stamina::full(t),
-            sprinting: false,
+            stamina: Stamina::full(&t.motion()),
             buffs: PlayerBuffs::default(),
         }
     }
@@ -266,7 +264,7 @@ impl Player {
     pub(crate) fn restore_for_new_day(&mut self, t: &Tuning) {
         if let Life::Alive { hp, stamina, .. } = &mut self.life {
             *hp = t.player.max_hp;
-            *stamina = Stamina::full(t);
+            *stamina = Stamina::full(&t.motion());
         } else {
             self.life = Life::alive(t.player.max_hp, t);
         }
@@ -294,7 +292,7 @@ impl Player {
     pub(crate) fn is_knocked(&self) -> bool {
         matches!(
             self.interaction(),
-            Some(Interaction::Knocked { ticks_left, .. }) if *ticks_left > 0
+            Some(Interaction::Knocked { ticks_left, .. }) if motion::knock_pending(*ticks_left)
         )
     }
 
@@ -336,44 +334,180 @@ impl Player {
     /// 달리기 게이지가 가득 찬 값에 대해 몇 퍼센트인지입니다(0에서 100). 쓰러졌거나 사망한 플레이어는 게이지가 없으므로 0입니다.
     pub fn stamina_percent(&self, t: &Tuning) -> u8 {
         match &self.life {
-            Life::Alive { stamina, .. } => stamina.percent(t),
+            Life::Alive { stamina, .. } => stamina.percent(&t.motion()),
             Life::Downed { .. } | Life::Dead => 0,
         }
     }
 
-    /// 이동 속도, 공격 피해량, 쿨다운을 읽는 유일한 곳입니다. 상태 효과를 추가하면 여기에서 배율을 곱합니다.
-    /// 달리는 중(`sprinting`)이면 걷는 속도에 달리기 배율을 곱합니다. 이동 속도 버프의 배율은 걷거나 달리는 속도에 곱하고,
+    /// 공격 피해량과 쿨다운을 읽는 유일한 곳입니다. 상태 효과를 추가하면 여기에서 배율을 곱합니다.
     /// 공격 속도 버프의 배율은 쿨다운에 곱합니다. 공격 피해량과 쿨다운은 들고 있는 무기의 행에서 읽습니다.
-    pub(crate) fn stats(&self, t: &Tuning) -> UnitStats {
-        let move_speed = match &self.life {
-            Life::Alive {
-                interaction: None,
-                sprinting: true,
-                buffs,
-                ..
-            } => t.player.speed * t.sprint.speed_multiplier * buffs.speed_factor(),
-            Life::Alive {
-                interaction: None,
-                buffs,
-                ..
-            } => t.player.speed * buffs.speed_factor(),
-            Life::Downed { .. } => t.player.crawl_speed,
-            // 부활이나 수리를 하는 동안, 밀려나는 동안, 사망한 뒤에는 스스로 움직이지 못합니다.
-            Life::Alive {
-                interaction: Some(_),
-                ..
-            }
-            | Life::Dead => 0.0,
-        };
+    /// 이동 속도는 `motion::advance`가 정합니다.
+    pub(crate) fn stats(&self, t: &Tuning) -> AttackStats {
         let cooldown_factor = match &self.life {
             Life::Alive { buffs, .. } => buffs.cooldown_factor(),
             Life::Downed { .. } | Life::Dead => 1.0,
         };
         let weapon = t.weapons.get(self.weapon());
-        UnitStats {
-            move_speed,
+        AttackStats {
             attack_damage: weapon.damage,
             attack_cooldown_ticks: t.ticks(weapon.cooldown_secs * cooldown_factor),
+        }
+    }
+
+    /// 이동을 정하는 상태입니다. `Player`, `Life`, `Interaction`의 필드를 하나씩 모두 받아서 나누므로,
+    /// 필드를 더하면 이 함수가 컴파일되지 않고 그 필드가 이동에 쓰이는지 정하게 됩니다.
+    pub fn motion(&self) -> Motion {
+        let Player {
+            id: _,
+            team: _,
+            spawn_slot: _,
+            pos,
+            facing,
+            life,
+            loadout: _,
+            last_input_seq: _,
+            last_attack: _,
+            presence: _,
+            record: _,
+            build_kind: _,
+        } = self;
+        let condition = match life {
+            Life::Alive {
+                hp: _,
+                cooldown_ticks: _,
+                interaction,
+                build_refusal: _,
+                carried: _,
+                stamina,
+                buffs,
+            } => Condition::Alive {
+                stamina: *stamina,
+                work: match interaction {
+                    None => Work::Free,
+                    Some(Interaction::Knocked { step, ticks_left }) => Work::Knocked {
+                        step: *step,
+                        ticks_left: *ticks_left,
+                    },
+                    Some(
+                        Interaction::Reviving {
+                            target: _,
+                            elapsed_ticks: _,
+                        }
+                        | Interaction::Repairing {
+                            target: _,
+                            since_pulse_ticks: _,
+                        }
+                        | Interaction::Gathering {
+                            node: _,
+                            since_pulse_ticks: _,
+                        }
+                        | Interaction::Building { tower: _ }
+                        | Interaction::Opening {
+                            chest: _,
+                            elapsed_ticks: _,
+                        },
+                    ) => Work::Busy,
+                },
+                swift: buffs.moves_faster(),
+            },
+            Life::Downed {
+                bleed_left_ticks: _,
+            } => Condition::Downed,
+            Life::Dead => Condition::Dead,
+        };
+        Motion {
+            pos: *pos,
+            facing: *facing,
+            condition,
+        }
+    }
+
+    /// `motion::advance`가 진행한 결과를 되돌려 씁니다. `advance`가 바꾸는 값(위치, 보는 방향, 게이지, 밀려나는 걸음)만 쓰고,
+    /// 하고 있는 일의 종류와 버프는 서버가 따로 정하므로 쓰지 않습니다.
+    pub(crate) fn apply_motion(&mut self, moved: &Motion) {
+        let Motion {
+            pos,
+            facing,
+            condition,
+        } = moved;
+        self.pos = *pos;
+        self.facing = *facing;
+        match (&mut self.life, condition) {
+            (
+                Life::Alive {
+                    hp: _,
+                    cooldown_ticks: _,
+                    interaction,
+                    build_refusal: _,
+                    carried: _,
+                    stamina,
+                    buffs: _,
+                },
+                Condition::Alive {
+                    stamina: moved_stamina,
+                    work,
+                    swift: _,
+                },
+            ) => {
+                *stamina = *moved_stamina;
+                match (interaction, work) {
+                    (
+                        Some(Interaction::Knocked {
+                            step: _,
+                            ticks_left,
+                        }),
+                        Work::Knocked {
+                            step: _,
+                            ticks_left: left,
+                        },
+                    ) => *ticks_left = *left,
+                    (
+                        None
+                        | Some(
+                            Interaction::Reviving {
+                                target: _,
+                                elapsed_ticks: _,
+                            }
+                            | Interaction::Repairing {
+                                target: _,
+                                since_pulse_ticks: _,
+                            }
+                            | Interaction::Gathering {
+                                node: _,
+                                since_pulse_ticks: _,
+                            }
+                            | Interaction::Building { tower: _ }
+                            | Interaction::Opening {
+                                chest: _,
+                                elapsed_ticks: _,
+                            }
+                            | Interaction::Knocked {
+                                step: _,
+                                ticks_left: _,
+                            },
+                        ),
+                        Work::Free
+                        | Work::Busy
+                        | Work::Knocked {
+                            step: _,
+                            ticks_left: _,
+                        },
+                    ) => {}
+                }
+            }
+            // 쓰러진 플레이어와 사망한 플레이어는 위치와 보는 방향만 바뀝니다.
+            (
+                Life::Downed {
+                    bleed_left_ticks: _,
+                },
+                Condition::Downed,
+            )
+            | (Life::Dead, Condition::Dead) => {}
+            // `advance`는 갈래를 바꾸지 않으므로, 자기 `motion()`에서 나온 값을 되돌려 쓰는 동안에는 갈래가 다른 조합이 생기지 않습니다.
+            (
+                Life::Alive { .. } | Life::Downed { .. } | Life::Dead,
+                Condition::Alive { .. } | Condition::Downed | Condition::Dead,
+            ) => {}
         }
     }
 
@@ -491,9 +625,9 @@ pub(crate) fn update_interactions(world: &mut World, ctx: &Ctx) {
             continue;
         }
         // 밀려나는 동안에는 키를 누르고 있어도 새 일을 시작하지 못합니다. 마지막 걸음을 마친 값(`ticks_left`가 0)은 여기서 버려지고,
-        // 이 Tick부터 조작이 듣습니다. 밀려나는 일을 줄이는 곳은 `slide_knocked`입니다.
+        // 이 Tick부터 조작이 듣습니다. 밀려나는 걸음을 줄이는 곳은 `motion::advance`입니다.
         if let Some(knocked @ Interaction::Knocked { ticks_left, .. }) = player.interaction()
-            && *ticks_left > 0
+            && motion::knock_pending(*ticks_left)
         {
             next.insert(player.id, Some(knocked.clone()));
             continue;
@@ -861,37 +995,6 @@ pub(crate) fn recover_near_wagon(world: &mut World, ctx: &Ctx) {
     }
 }
 
-/// 이번 Tick에 플레이어마다 달리는지 정하고 달리기 게이지를 고칩니다. `move_players`가 이동 속도를 읽기 전에 부릅니다.
-///
-/// 달리는 플레이어는 살아 있고, 하고 있는 일이 없고(부활, 수리, 채집, 건설 중에는 움직일 수 없습니다), 움직이려 하고,
-/// 달리기 키를 누르고 있고, 게이지에 한 Tick을 달릴 만큼이 남아 있는 플레이어입니다. 달리면 게이지가 Tick마다 줄고, 달리기 키를 떼고 있으면 Tick마다 찹니다.
-/// 키를 누르고 있지만 달리지 못하는 동안(제자리에 서 있거나 게이지가 빈 상태)에는 게이지가 줄지도 차지도 않으므로,
-/// 빈 게이지에서 키를 누르고 있어도 달리기와 걷기가 번갈아 나오지 않고 걷기만 합니다.
-/// 입력이 없는 플레이어는 키를 떼고 있는 것으로 봅니다.
-pub(crate) fn update_sprint(world: &mut World, ctx: &Ctx) {
-    let t = ctx.t;
-    for player in world.players.values_mut() {
-        let Life::Alive {
-            stamina,
-            sprinting,
-            interaction,
-            ..
-        } = &mut player.life
-        else {
-            continue;
-        };
-        let input = ctx.inputs.get(&player.id);
-        let holding = input.is_some_and(|input| input.sprint);
-        let moving = input.is_some_and(|input| input.move_dir.get() != Vec2::ZERO);
-        *sprinting = holding && moving && interaction.is_none() && stamina.can_spend(t);
-        if *sprinting {
-            stamina.spend(t);
-        } else if !holding {
-            stamina.refill(t);
-        }
-    }
-}
-
 /// 이번 Tick에 플레이어를 밀어내기로 정한 기록(`Shove`)을 적용합니다. 피해를 적용한 뒤에 부르므로, 같은 Tick에 쓰러진 플레이어는 밀려나지 않습니다.
 /// 맞은 플레이어가 하고 있던 일은 `Knocked`로 바뀌면서 버려집니다. 이미 밀려나는 중이면 새 밀어내기가 이어받아 처음부터 다시 밀려납니다.
 pub(crate) fn apply_shoves(world: &mut World, shoves: &[Shove]) {
@@ -909,36 +1012,6 @@ pub(crate) fn apply_shoves(world: &mut World, shoves: &[Shove]) {
     }
 }
 
-/// 밀려나는 플레이어를 한 걸음 옮깁니다. 걷는 것과 같은 충돌 규칙(`move_circle`)을 쓰므로, 지형과 포탑과 마차와 맵의 끝은 지나가지 못하고
-/// 비스듬히 부딪히면 벽을 따라 미끄러집니다. 다른 플레이어와 몬스터의 몸은 걸을 때와 같이 막지 않습니다.
-/// 막혀서 나아가지 못해도 밀려나는 시간은 그대로이므로, 벽에 등을 댄 플레이어도 같은 시간 동안 조작하지 못합니다.
-/// 밀려나는 플레이어는 하고 있는 일이 있어서 이동 속도가 0이므로 `move_players`는 그 플레이어를 움직이지 않습니다. 그래서 `move_players`보다 먼저 불러도 됩니다.
-pub(crate) fn slide_knocked(world: &mut World, ctx: &Ctx) {
-    let t = ctx.t;
-    let mut scratch = Vec::new();
-    for player in world.players.values_mut() {
-        let Life::Alive {
-            interaction: Some(Interaction::Knocked { step, ticks_left }),
-            ..
-        } = &mut player.life
-        else {
-            continue;
-        };
-        let steps = (step.length() / t.player.radius) as u32 + 1;
-        let part = *step * (1.0 / steps as f32);
-        for _ in 0..steps {
-            player.pos = move_circle(
-                player.pos,
-                t.player.radius,
-                part,
-                &world.tiles,
-                &mut scratch,
-            );
-        }
-        *ticks_left = ticks_left.saturating_sub(1);
-    }
-}
-
 /// 이번 Tick에 처리하는 입력의 순서 번호를 플레이어에게 적습니다. 단계와 관계없이 모든 Tick에서 부르므로,
 /// 그 Tick의 스냅샷은 야영지와 원정과 결과 화면 어디에서나 서버가 어디까지 처리했는지를 알립니다.
 pub(crate) fn acknowledge_inputs(world: &mut World, inputs: &PlayerInputs) {
@@ -949,34 +1022,16 @@ pub(crate) fn acknowledge_inputs(world: &mut World, inputs: &PlayerInputs) {
     }
 }
 
-/// 입력대로 플레이어를 움직입니다. 살아 있는 플레이어는 걷거나 달리고, 쓰러진 플레이어는 기어갑니다.
-///
-/// 충돌 처리(`collision`)는 한 번의 이동이 몸의 반지름보다 짧아야 하므로, 한 Tick의 이동이 반지름 이상이면 반지름보다 짧은 같은 길이의 걸음으로 나누어 옮깁니다.
-/// 기본 수치에서는 걷기도 달리기도 걸음이 하나이므로 나누지 않는 것과 같은 계산입니다.
+/// 입력대로 플레이어를 움직입니다. 플레이어마다 `motion::advance`를 한 번 부르고, 계산은 모두 그 함수가 합니다.
+/// 달리는지 정하고 게이지를 줄이거나 채우고, 밀려나는 걸음을 옮기고, 걷거나 달리거나 기고, 충돌을 처리하는 일입니다.
+/// `update_interactions`와 `advance_construction`이 정한 하고 있는 일을 읽으므로 그 뒤에 부릅니다. 목록에 입력이 없는 플레이어는 아무것도 누르지 않은 것으로 봅니다.
 pub(crate) fn move_players(world: &mut World, ctx: &Ctx) {
-    let t = ctx.t;
-    let mut scratch = Vec::new();
+    let motion = ctx.t.motion();
+    let neutral = PlayerInput::default();
     for player in world.players.values_mut() {
-        let Some(input) = ctx.inputs.get(&player.id) else {
-            continue;
-        };
-        if let Some(aim) = input.aim.get() {
-            player.facing = aim;
-        }
-        let speed = player.stats(t).move_speed;
-        if speed > 0.0 {
-            let delta = input.move_dir.get() * (speed * t.dt());
-            let steps = (delta.length() / t.player.radius) as u32 + 1;
-            let step = delta * (1.0 / steps as f32);
-            for _ in 0..steps {
-                player.pos = move_circle(
-                    player.pos,
-                    t.player.radius,
-                    step,
-                    &world.tiles,
-                    &mut scratch,
-                );
-            }
-        }
+        let input = ctx.inputs.get(&player.id).unwrap_or(&neutral);
+        let mut moved = player.motion();
+        motion::advance(&mut moved, input, &world.tiles, &motion);
+        player.apply_motion(&moved);
     }
 }

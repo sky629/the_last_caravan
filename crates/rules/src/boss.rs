@@ -460,7 +460,7 @@ fn run(
     let already_struck = charge.struck.len();
     telegraph::strike_fresh(world, &swept, &cfg.charge.strike, &mut charge.struck, hits);
     let ticks = t.ticks(cfg.charge.push_secs);
-    let step = charge.dir * (cfg.charge.push_tiles / ticks as f32);
+    let step = charge.dir * cfg.charge.push_per_tick(ticks);
     for target in &charge.struck[already_struck..] {
         if let Target::Player(player) = *target {
             shoves.push(Shove {

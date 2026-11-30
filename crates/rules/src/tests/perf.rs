@@ -793,17 +793,37 @@ fn village_of(kinds: &[StructureKind]) -> Scenario {
     s
 }
 
-/// 마을의 포탑 자리 둘(`Tuning::spread_tower_sites`가 돌려주는 목록의 번호 `first`와 `second`, 번호는 0부터 셉니다) 사이에 플레이어 넷을 세웁니다.
-/// 한 명은 두 자리의 한가운데에, 나머지는 거기서 0.1타일 떨어진 곳에 섭니다. 두 자리 사이가 5.8타일 이하이면 한가운데에서 0.1타일 떨어진 플레이어도 두 포탑의 범위(3타일) 안에 있습니다.
+/// 공격 속도 포탑과 이동 속도 포탑의 범위에 모두 드는 빈 타일에 플레이어 넷을 세웁니다. 한 명은 그 타일의 중심에, 나머지는 거기서 0.1타일 떨어진 곳에 섭니다.
+/// 막힌 타일에 겹친 몸은 이동할 때 밀려나므로 빈 타일에 세웁니다. 포탑이 모든 자리에 서 있어서 두 포탑의 한가운데가 마차나 다른 포탑의 타일일 수 있으므로, 맵의 빈 타일을 모두 봅니다.
 /// 플레이어는 죽지 않습니다(`village_under_siege_with`).
-fn four_players_between_sites(s: &mut Scenario, first: usize, second: usize) -> Vec<PlayerId> {
-    let t = s.sim.tuning();
-    let sites = t.spread_tower_sites(t.village.tower_limit);
-    let (a, b) = (sites[first].center(), sites[second].center());
-    let middle = Vec2::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+fn four_players_in_both_buff_fields(s: &mut Scenario) -> Vec<PlayerId> {
+    // 중심에서 0.1타일 떨어진 플레이어도 범위 안에 있도록 수치표의 범위보다 0.1타일 좁게 잡습니다.
+    let field = |kind| {
+        let centers = s
+            .sim
+            .towers()
+            .filter(|tower| tower.kind == kind)
+            .map(|tower| tower.tile.center())
+            .collect::<Vec<_>>();
+        (centers, s.sim.tuning().structures.get(kind).range - 0.1)
+    };
+    let (haste, swift) = (
+        field(StructureKind::HasteTower),
+        field(StructureKind::SwiftTower),
+    );
+    let within = |(centers, reach): &(Vec<Vec2>, f32), p: Vec2| {
+        centers.iter().any(|center| p.distance(*center) <= *reach)
+    };
+    let (cols, rows) = s.sim.tiles().size();
+    let spot = (0..cols)
+        .flat_map(|x| (0..rows).map(move |y| Tile::new(x, y)))
+        .filter(|tile| s.sim.tiles().is_free(*tile))
+        .map(Tile::center)
+        .find(|center| within(&haste, *center) && within(&swift, *center))
+        .expect("a free tile stands within the reach of a haste tower and a swift tower");
     [(0.0, 0.0), (0.1, 0.0), (-0.1, 0.0), (0.0, 0.1)]
         .into_iter()
-        .map(|(dx, dy)| s.player_at(middle.x + dx, middle.y + dy))
+        .map(|(dx, dy)| s.player_at(spot.x + dx, spot.y + dy))
         .collect()
 }
 
@@ -911,7 +931,7 @@ fn perf_the_average_tick_with_40_buff_towers_4_players_and_300_monsters_is_a_ten
     let defaults = Tuning::default();
     let cap = defaults.village.tower_limit as usize;
     let mut s = village_of(&[StructureKind::HasteTower, StructureKind::SwiftTower]);
-    let players = four_players_between_sites(&mut s, 0, 1);
+    let players = four_players_in_both_buff_fields(&mut s);
     until_the_crowd_is_there(&mut s);
     s.run_ticks(600);
     assert_eq!(standing_towers(&s), cap, "the tower cap is reached");
@@ -940,8 +960,7 @@ fn perf_the_average_tick_with_40_towers_of_every_kind_4_players_and_300_monsters
     let defaults = Tuning::default();
     let cap = defaults.village.tower_limit as usize;
     let mut s = village_of(&StructureKind::ALL);
-    // 자리는 종류의 순서대로 채워지므로 번호 3과 4의 자리(네 번째와 다섯 번째)가 공격 속도 포탑과 이동 속도 포탑입니다.
-    let players = four_players_between_sites(&mut s, 3, 4);
+    let players = four_players_in_both_buff_fields(&mut s);
     until_the_crowd_is_there(&mut s);
     s.run_ticks(600);
     assert_eq!(standing_towers(&s), cap, "the tower cap is reached");

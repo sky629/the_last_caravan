@@ -319,3 +319,24 @@ fn a_push_longer_than_the_charge_is_rejected() {
     let why = t.validate().expect_err("a push of a billion tiles");
     assert!(why.contains("push_tiles"), "{why}");
 }
+
+#[test]
+fn a_push_that_moves_a_player_64_body_radii_in_one_tick_is_rejected_and_the_reason_names_it() {
+    // 밀려나는 걸음도 걷기와 같이 반지름보다 짧은 걸음으로 나뉘므로, 한 Tick의 거리를 반지름으로 나눈 값에 상한이 있어야 걸음의 수가 잘리지 않습니다.
+    let base = crate::tuning::Tuning::default();
+    let ticks = base.ticks(boss_tuning(&mut base.clone()).charge.push_secs);
+    let pushing = |radii: f32| {
+        let mut t = base.clone();
+        let charge = &mut boss_tuning(&mut t).charge;
+        charge.push_tiles = radii * base.player.radius * ticks as f32;
+        charge.length = charge.push_tiles;
+        t
+    };
+    assert_eq!(pushing(63.0).validate(), Ok(()));
+    for radii in [65.0, 1e6, 1e30] {
+        let why = pushing(radii)
+            .validate()
+            .expect_err(&format!("{radii} radii in one tick"));
+        assert!(why.contains("push_tiles"), "{radii}: {why}");
+    }
+}

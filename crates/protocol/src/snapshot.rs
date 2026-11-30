@@ -728,7 +728,7 @@ fn wire_player(sim: &Sim, player: &Player) -> WirePlayer {
             hp: *hp,
             max_hp: tuning.player.max_hp,
             carried: *carried,
-            stamina: stamina.percent(tuning),
+            stamina: stamina.percent(&tuning.motion()),
             interaction: interaction
                 .as_ref()
                 .map(|interaction| wire_interaction(sim, player, interaction)),
