@@ -5,10 +5,12 @@
 
 mod common;
 
-use caravan_client_core::{Controls, Lag};
+use std::cell::Cell;
+
+use caravan_client_core::{Controls, Lag, Session};
 use caravan_mock_link::{Comparison, Frames, Link, Setup};
-use caravan_rules::Vec2;
-use common::{FRAME_RATES, GRID, JITTERS_MS, PHASES_MS, SEEDS, keys, quiet};
+use caravan_rules::{Tuning, Vec2};
+use common::{FRAME_RATES, GRID, JITTERS_MS, PHASES_MS, SEEDS, keys, keys_toward, quiet};
 
 /// 시작 자리(32, 29.5)에서 북쪽의 마차에 부딪히고, 북동쪽으로 마차를 따라 미끄러지고, 동쪽으로 달려서 게이지가 다 떨어지고 맵의 동쪽 끝에 닿고,
 /// 걷고 대각선으로 달리고 걷는 조작입니다. 키를 바꾸는 시각은 입력의 간격과 맞지 않습니다.
@@ -342,13 +344,12 @@ fn a_build_the_server_starts_stops_the_prediction_and_the_new_tower_blocks_it_as
     }
 }
 
-/// 쓰러진 플레이어는 기어서만 움직입니다. 몬스터가 나를 쓰러뜨린 뒤 방향을 바꾸며 기는 동안에도 예측이 서버와 같습니다.
-/// 동료가 자리에 있어야 원정이 실패로 끝나지 않으므로 두 번째 클라이언트가 조준을 바꾸며 자리를 지킵니다.
-#[test]
-fn a_downed_player_crawls_on_the_path_the_server_takes() {
+/// 곧 밤이 되고 졸개 하나가 마차에서 `spawn_distance`타일 떨어진 곳에 나타나서 처음 닿은 플레이어를 한 번에 쓰러뜨리는 원정입니다. 졸개는 다시 때리지 않고, 마차는 부서지지 않습니다.
+/// 두 플레이어는 `spawns`에서 시작합니다.
+fn a_grunt_downs_me(spawns: [Vec2; 2], spawn_distance: f32) -> Tuning {
     let mut tuning = quiet();
     tuning.village.build_range = 0.5;
-    tuning.nights.spawn_distance = 2.0;
+    tuning.nights.spawn_distance = spawn_distance;
     tuning.nights.spawn_lanes = 1;
     tuning.nights.plans = vec![caravan_rules::NightPlan {
         waves: vec![caravan_rules::Wave {
@@ -360,18 +361,34 @@ fn a_downed_player_crawls_on_the_path_the_server_takes() {
     }];
     tuning.cycle.day_secs = 0.05;
     tuning.nights.first_wave_delay_secs = 0.05;
-    tuning.map.player_spawns = vec![Vec2::new(37.2, 32.0), Vec2::new(38.2, 32.0)];
+    tuning.map.player_spawns = spawns.to_vec();
     tuning.monsters.grunt.attack_damage = 100;
     tuning.monsters.grunt.attack_cooldown_secs = 1_000.0;
     tuning.wagon.max_hp = u32::MAX;
+    tuning
+}
+
+/// 동료(두 번째 클라이언트)의 조작입니다. 동료가 자리에 있어야 원정이 실패로 끝나지 않으므로 조준을 바꾸며 자리를 지킵니다.
+fn keep_the_room(t: f64) -> Controls {
+    let x = if ((t * 2.0) as u32).is_multiple_of(2) {
+        40.0
+    } else {
+        36.0
+    };
+    Controls {
+        aim_at: Some(Vec2::new(x, 32.0)),
+        ..Controls::default()
+    }
+}
+
+/// 쓰러진 플레이어는 기어서만 움직입니다. 몬스터가 나를 쓰러뜨린 뒤 방향을 바꾸며 기는 동안에도 예측이 서버와 같습니다.
+#[test]
+fn a_downed_player_crawls_on_the_path_the_server_takes() {
+    let tuning = a_grunt_downs_me([Vec2::new(37.2, 32.0), Vec2::new(38.2, 32.0)], 2.0);
     let script = |index: usize, t: f64, _: &_| {
         let turn = (t * 2.0) as u32;
         if index == 1 {
-            let x = if turn.is_multiple_of(2) { 40.0 } else { 36.0 };
-            return Controls {
-                aim_at: Some(Vec2::new(x, 32.0)),
-                ..Controls::default()
-            };
+            return keep_the_room(t);
         }
         match turn % 4 {
             _ if t < 1.5 => Controls::default(),
@@ -415,4 +432,105 @@ fn a_downed_player_crawls_on_the_path_the_server_takes() {
             assert!(worst <= GRID, "{worst}");
         }
     }
+}
+
+/// 졸개를 향해 달리다가 쓰러집니다. 쓰러진 스냅샷을 받은 뒤 `hold`이면 같은 키를 누른 채로 기고, 아니면 키를 뗍니다.
+fn sprint_at_the_grunt(hold: bool) -> impl Fn(usize, f64, &Session) -> Controls {
+    let toward: Cell<Option<Controls>> = Cell::new(None);
+    move |index, t, session| {
+        if index == 1 {
+            return keep_the_room(t);
+        }
+        let Some(joined) = session.joined() else {
+            return Controls::default();
+        };
+        let you = joined.welcome.you;
+        let downed = session.newest_snapshot().is_some_and(|snapshot| {
+            snapshot.players.iter().any(|player| {
+                player.id == you && matches!(player.life, caravan_protocol::WireLife::Downed { .. })
+            })
+        });
+        if downed && !hold {
+            return Controls::default();
+        }
+        if toward.get().is_none()
+            && let Some(frame) = session.frame()
+            && let Some(me) = frame.player(you)
+            && let Some(grunt) = frame.monsters.first()
+        {
+            toward.set(Some(Controls {
+                sprint: true,
+                ..keys_toward(grunt.pos - me.pos)
+            }));
+        }
+        toward.get().unwrap_or_default()
+    }
+}
+
+/// 달리다가 쓰러지면 예측은 서버가 쓰러뜨린 자리에서 기는 속도로 다시 계산되고, 화면은 그동안 달려간 만큼 앞서 있습니다.
+/// 같은 키를 누른 채로 기어도 키를 떼어도, 쓰러진 스냅샷을 받고 0.5초 안에 화면의 위치가 예측에서 0.1타일 안으로 들어와서 다시 벗어나지 않습니다.
+/// 그동안 화면의 내 위치는 가장 빠른 속도보다 빠르게 움직이지 않습니다(한 번에 건너뛰지 않습니다).
+#[test]
+fn after_being_downed_while_sprinting_the_shown_position_soon_reaches_the_crawling_prediction() {
+    let tuning = a_grunt_downs_me([Vec2::new(44.0, 32.0), Vec2::new(45.0, 34.0)], 3.0);
+    let fastest = tuning.motion().fastest_speed();
+    let mut failures = Vec::new();
+    for hold in [true, false] {
+        for lag in [Lag::new(0, 0), Lag::new(150, 0), Lag::new(150, 50)] {
+            let (mut widest, mut slowest, mut quickest) = (0.0_f32, 0.0_f64, 0.0_f32);
+            for fps in [60.0, 144.0] {
+                for phase in PHASES_MS {
+                    let frames = Frames::new(fps, phase, JITTERS_MS[1]);
+                    let mut link = Link::join(Setup {
+                        players: 2,
+                        ..Setup::new(tuning.clone(), lag, frames, 1)
+                    });
+                    link.run_until(6.0, &sprint_at_the_grunt(hold));
+                    let Some(downed) = link
+                        .received
+                        .iter()
+                        .find(|r| r.state.condition == caravan_mock_link::Condition::Downed)
+                    else {
+                        failures.push(format!(
+                            "hold {hold} {lag:?} {fps} fps phase {phase}: not downed"
+                        ));
+                        continue;
+                    };
+                    let after: Vec<_> = link
+                        .drawn
+                        .iter()
+                        .filter(|drawn| drawn.at >= downed.at)
+                        .collect();
+                    let widest_here = after
+                        .iter()
+                        .map(|drawn| drawn.pos.distance(drawn.predicted))
+                        .fold(0.0, f32::max);
+                    let off_until = after
+                        .iter()
+                        .filter(|drawn| drawn.pos.distance(drawn.predicted) > 0.1)
+                        .map(|drawn| drawn.at - downed.at)
+                        .fold(0.0, f64::max);
+                    let quickest_here = after
+                        .windows(2)
+                        .map(|pair| {
+                            pair[1].pos.distance(pair[0].pos) / (pair[1].at - pair[0].at) as f32
+                        })
+                        .fold(0.0, f32::max);
+                    widest = widest.max(widest_here);
+                    slowest = slowest.max(off_until);
+                    quickest = quickest.max(quickest_here / fastest);
+                    if off_until > 0.5 || quickest_here > fastest * (1.0 + 1e-3) {
+                        failures.push(format!(
+                            "hold {hold} {lag:?} {fps} fps phase {phase}: the shown position was {widest_here:.2} tiles from the prediction and more than 0.1 tiles off until {off_until:.3} s after the downed snapshot, moving at up to {quickest_here:.2} tiles a second"
+                        ));
+                    }
+                }
+            }
+            println!(
+                "downed while sprinting, keys {} afterwards, {lag:?}: the shown position was up to {widest:.2} tiles from the crawling prediction, within 0.1 tiles of it at most {slowest:.3} s after the downed snapshot, moving at most {quickest:.2} times the fastest speed",
+                if hold { "held" } else { "let go" }
+            );
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
 }

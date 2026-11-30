@@ -7,11 +7,11 @@ mod common;
 
 use std::cell::Cell;
 
-use caravan_client_core::{Controls, Lag, Session, screen_dir_to_ground};
+use caravan_client_core::{Controls, Lag, Session};
 use caravan_mock_link::{Condition, Frames, Link, Setup};
 use caravan_protocol::{WireBossAct, WireMonsterKind, WireNightStep, WirePhase};
 use caravan_rules::{Finale, MonsterKind, Move, NightPlan, Pack, Tuning, Vec2, Wave};
-use common::{GRID, JITTERS_MS, PHASES_MS, quiet};
+use common::{GRID, JITTERS_MS, LONG_FRAME_SECS, PHASES_MS, keys_toward, quiet};
 
 /// 밤의 무리가 졸개 하나이고, 무리가 끝나면 곧 보스가 나와서 마차를 향해 돌진만 되풀이하는 원정입니다.
 /// 졸개는 한 번 베면 쓰러지고 아무도 해치지 않습니다. 플레이어는 돌진에 몇 번 맞아도 쓰러지지 않습니다.
@@ -55,40 +55,6 @@ enum Posture {
     WalkingWithThePush,
     /// 밀려나는 쪽의 반대쪽(보스 쪽)으로 걷고 있습니다.
     WalkingAgainstThePush,
-}
-
-/// 여덟 방향의 키 가운데 지면에서 `toward`에 가장 가까운 방향의 키입니다.
-fn keys_toward(toward: Vec2) -> Controls {
-    let mut best = (f32::MIN, Controls::default());
-    for (up, down, left, right) in [
-        (true, false, false, false),
-        (false, true, false, false),
-        (false, false, true, false),
-        (false, false, false, true),
-        (true, false, false, true),
-        (true, false, true, false),
-        (false, true, false, true),
-        (false, true, true, false),
-    ] {
-        let screen = Vec2::new(
-            f32::from(right) - f32::from(left),
-            f32::from(up) - f32::from(down),
-        );
-        let along = screen_dir_to_ground(screen).dot(toward);
-        if along > best.0 {
-            best = (
-                along,
-                Controls {
-                    up,
-                    down,
-                    left,
-                    right,
-                    ..Controls::default()
-                },
-            );
-        }
-    }
-    best.1
 }
 
 /// 화면에 그린 내 위치입니다.
@@ -190,8 +156,9 @@ struct Push {
     seen: f64,
     ended: f64,
     /// 밀려나기 시작한 스냅샷을 받기 직전부터 화면이 서버의 자리에 선 때까지, 프레임마다 화면의 내 위치가 움직인 속도 가운데 가장 큰 값을 밀려나는 속도로 나눈 값입니다.
+    /// 긴 프레임(`LONG_FRAME_SECS`보다 긴 프레임)은 세지 않습니다.
     fastest: f32,
-    /// 그동안 한 프레임에 움직인 가장 큰 거리(타일)입니다.
+    /// 그동안 긴 프레임이 아닌 프레임 하나에 움직인 가장 큰 거리(타일)입니다.
     longest_frame: f32,
     /// 밀려남이 끝난 스냅샷을 받은 뒤 화면의 위치가 예측과 같아져서 더는 바뀌지 않게 된 때까지의 시간(초)입니다.
     caught_up: f64,
@@ -221,9 +188,13 @@ fn measure(link: &Link, push_speed: f32) -> Option<Push> {
     let caught_up = link.since_began(watched[settled_from].at) - ended;
     let (mut fastest, mut longest_frame) = (0.0_f32, 0.0_f32);
     for pair in watched[..=settled_from].windows(2) {
+        let secs = pair[1].at - pair[0].at;
+        if secs > LONG_FRAME_SECS {
+            continue;
+        }
         let moved = pair[1].pos.distance(pair[0].pos);
         longest_frame = longest_frame.max(moved);
-        fastest = fastest.max(moved / (pair[1].at - pair[0].at) as f32 / push_speed);
+        fastest = fastest.max(moved / secs as f32 / push_speed);
     }
     let server = link.received.last()?.pos;
     let off_the_server = watched.last()?.pos.distance(server);
@@ -290,4 +261,74 @@ fn a_push_by_the_boss_charge_is_drawn_at_the_push_speed_and_ends_where_the_serve
         }
     }
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// 밀려나는 동안 프레임 하나가 0.1초에서 0.25초로 길어져도, 긴 프레임이 아닌 프레임에서 화면의 내 위치는 밀려나는 속도의 1.5배보다 빠르게 움직이지 않습니다.
+/// 그래서 화면이 다시 고르게 돌기 시작한 뒤에 한 번에 건너뛰는 프레임이 없고, 밀려남이 끝난 스냅샷을 받고 0.5초 안에 화면의 위치가 서버의 자리에 섭니다.
+/// 긴 프레임은 밀려나기 시작한 스냅샷을 받는 때(긴 프레임이 없을 때의 시각)의 0.1초 앞에서 0.1초 뒤까지에서 시작합니다.
+#[test]
+fn a_long_frame_during_a_push_makes_no_ordinary_frame_cross_a_gap_at_once() {
+    let tuning = boss_night();
+    let Finale::Boss(boss) = &tuning.nights.finale else {
+        panic!("the night has a boss");
+    };
+    let push_speed = boss.charge.push_tiles / boss.charge.push_secs;
+    let mut failures = Vec::new();
+    for posture in [
+        Posture::Standing,
+        Posture::WalkingWithThePush,
+        Posture::WalkingAgainstThePush,
+    ] {
+        for lag in [Lag::new(0, 0), Lag::new(150, 0), Lag::new(150, 50)] {
+            let (mut fastest, mut longest, mut slowest) = (0.0_f32, 0.0_f32, 0.0_f64);
+            let mut pushes = 0;
+            for phase in PHASES_MS {
+                let even = Frames::new(60.0, phase, JITTERS_MS[1]);
+                let mut link = Link::join(Setup::new(tuning.clone(), lag, even.clone(), 1));
+                link.run_until(16.0, &script(posture));
+                let Some(seen) = measure(&link, push_speed).map(|push| push.seen) else {
+                    failures.push(format!("{posture:?} {lag:?} phase {phase}: no push"));
+                    continue;
+                };
+                for offset in [-0.1, -0.05, 0.0, 0.05, 0.1] {
+                    for secs in [0.1, 0.15, 0.25] {
+                        let frames = Frames {
+                            long: vec![(seen + offset, secs)],
+                            ..even.clone()
+                        };
+                        let mut link = Link::join(Setup::new(tuning.clone(), lag, frames, 1));
+                        link.run_until(16.0, &script(posture));
+                        let Some(push) = measure(&link, push_speed) else {
+                            failures.push(format!(
+                                "{posture:?} {lag:?} phase {phase}, a {secs} s frame {offset} s from the push: no push"
+                            ));
+                            continue;
+                        };
+                        pushes += 1;
+                        fastest = fastest.max(push.fastest);
+                        longest = longest.max(push.longest_frame);
+                        slowest = slowest.max(push.caught_up);
+                        if push.fastest > 1.5 + 1e-3
+                            || push.caught_up > 0.5
+                            || push.off_the_server > GRID
+                        {
+                            failures.push(format!(
+                                "{posture:?} {lag:?} phase {phase}, a {secs} s frame {offset} s from the push: the screen moved up to {:.2} times the push speed ({:.3} tiles in one ordinary frame), stood where the prediction is {:.3} s after the end, {:.4} tiles from the server",
+                                push.fastest, push.longest_frame, push.caught_up, push.off_the_server
+                            ));
+                        }
+                    }
+                }
+            }
+            println!(
+                "{posture:?} {lag:?} with a long frame near the push: {pushes} pushes; ordinary frames moved at most {fastest:.2} times the push speed and {longest:.3} tiles, and the shown position stood where the prediction is at most {slowest:.3} s after the snapshot that ended the push"
+            );
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} of them: {:#?}",
+        failures.len(),
+        &failures[..failures.len().min(20)]
+    );
 }

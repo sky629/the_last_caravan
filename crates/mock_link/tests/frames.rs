@@ -9,7 +9,8 @@ use caravan_mock_link::{Frames, Link, Setup};
 use caravan_protocol::{InputMsg, ServerLimits};
 use caravan_rules::Tuning;
 use common::{
-    FRAME_RATES_DOWN_TO_30, JITTERS_MS, PHASES_MS, ROUNDING, SEEDS, keys, quiet, speeds_east,
+    FRAME_RATES_DOWN_TO_30, GRID, JITTERS_MS, LONG_FRAME_SECS, PHASES_MS, ROUNDING, SEEDS, keys,
+    quiet, speeds_east,
 };
 
 /// 긴 프레임의 길이(초)입니다. 입력 간격(50ms)보다 조금 긴 것부터 1초까지입니다.
@@ -101,6 +102,108 @@ fn after_one_long_frame_my_player_walks_evenly_again_at_any_frame_rate() {
         }
     }
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// 긴 프레임 동안의 움직임입니다.
+#[derive(Clone, Copy, Debug)]
+enum Stride {
+    Walk,
+    Sprint,
+    /// 달리다가 2초에 Shift를 떼고 걷습니다.
+    LetGoOfShift,
+}
+
+/// 첫 스냅샷을 받은 뒤 1초부터 3초까지 동쪽으로 움직이고 섭니다.
+fn east(stride: Stride) -> impl Fn(usize, f64, &Session) -> Controls {
+    move |_, t, _| {
+        if !(1.0..3.0).contains(&t) {
+            return Controls::default();
+        }
+        let sprint = match stride {
+            Stride::Walk => false,
+            Stride::Sprint => true,
+            Stride::LetGoOfShift => t < 2.0,
+        };
+        keys(true, false, false, true, sprint)
+    }
+}
+
+/// 긴 프레임의 모양(이름, 길이와 수)입니다. 하나만 길거나, 길이가 같은 프레임 여럿이 이어집니다.
+const LONG_FRAME_SHAPES: [(&str, f64, usize); 8] = [
+    ("0.15 s", 0.15, 1),
+    ("0.2 s", 0.2, 1),
+    ("0.25 s", 0.25, 1),
+    ("0.3 s", 0.3, 1),
+    ("0.4 s", 0.4, 1),
+    ("0.25 s x 2", 0.25, 2),
+    ("0.12 s x 6", 0.12, 6),
+    ("0.25 s x 3", 0.25, 3),
+];
+/// 긴 프레임이 시작되는 때를 2초(Shift를 떼는 때)에서 이만큼(초) 앞으로 당깁니다.
+const BEFORE_THE_RELEASE: [f64; 4] = [0.0, 0.01, 0.03, 0.06];
+
+/// 걷거나 달리거나 Shift를 떼는 동안 프레임 하나가 0.15초에서 0.4초로 길어지거나 0.12초와 0.25초의 긴 프레임이 이어져도, 긴 프레임이 아닌 프레임에서 화면의 내 캐릭터는
+/// 가장 빠른 속도(달리면서 이동 속도 버프를 받은 속도)의 1.5배보다 빠르게 움직이지 않습니다. 그래서 화면이 다시 고르게 돌기 시작한 뒤에 한 번에 건너뛰는 프레임이 없습니다.
+/// 서버가 그동안 다시 쓴 입력의 걸음은 긴 프레임 안에서 옮기거나 따라가고, 멈춘 뒤 1.5초가 지나면 화면의 위치가 서버의 자리에 있습니다.
+#[test]
+fn after_long_frames_no_ordinary_frame_crosses_a_gap_at_once() {
+    let fastest = quiet().motion().fastest_speed();
+    let mut failures = Vec::new();
+    for stride in [Stride::Walk, Stride::Sprint, Stride::LetGoOfShift] {
+        for (shape, secs, count) in LONG_FRAME_SHAPES {
+            for lag in [Lag::new(0, 0), Lag::new(150, 0), Lag::new(150, 50)] {
+                let (mut runs, mut jumped, mut fastest_seen, mut off) = (0, 0, 0.0_f32, 0.0_f32);
+                for fps in FRAME_RATES_DOWN_TO_30 {
+                    for phase in PHASES_MS {
+                        for before in BEFORE_THE_RELEASE {
+                            let frames = Frames {
+                                long: vec![(2.0 - before, secs); count],
+                                ..Frames::new(fps, phase, JITTERS_MS[1])
+                            };
+                            let mut link = Link::join(Setup::new(quiet(), lag, frames, 1));
+                            link.run_until(4.5, &east(stride));
+                            runs += 1;
+                            let mut jumps = Vec::new();
+                            for pair in link.drawn.windows(2) {
+                                let dt = pair[1].at - pair[0].at;
+                                if dt > LONG_FRAME_SECS || dt <= 0.0 {
+                                    continue;
+                                }
+                                let moved = pair[1].pos.distance(pair[0].pos);
+                                let times = moved / dt as f32 / fastest;
+                                fastest_seen = fastest_seen.max(times);
+                                if times > 1.5 * (1.0 + ROUNDING) {
+                                    jumps.push((link.since_began(pair[1].at), moved));
+                                }
+                            }
+                            let last = link.drawn.last().expect("frames were drawn").pos;
+                            let server = link.received.last().expect("snapshots arrived").pos;
+                            off = off.max(last.distance(server));
+                            if !jumps.is_empty() {
+                                jumped += 1;
+                            }
+                            if !jumps.is_empty() || last.distance(server) > GRID {
+                                failures.push(format!(
+                                    "{stride:?}, long frames {shape} from {:.2} s, {lag:?}, {fps} fps, phase {phase}: ordinary frames crossed (time, tiles) {jumps:.3?}; the screen ends {:.4} tiles from the server",
+                                    2.0 - before,
+                                    last.distance(server)
+                                ));
+                            }
+                        }
+                    }
+                }
+                println!(
+                    "{stride:?} with long frames {shape} on {lag:?}: {jumped} of {runs} runs crossed a gap at once in an ordinary frame; ordinary frames moved at most {fastest_seen:.2} times the fastest speed; the screen ended at most {off:.4} tiles from the server"
+                );
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} of them: {:#?}",
+        failures.len(),
+        &failures[..failures.len().min(20)]
+    );
 }
 
 /// 순서 번호를 뺀 입력입니다. 서버는 이 값이 앞의 입력과 다르면 조작으로 봅니다(`MemberInput::accept`).

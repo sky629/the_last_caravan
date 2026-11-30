@@ -2,9 +2,9 @@
 
 #![allow(dead_code)]
 
-use caravan_client_core::Controls;
+use caravan_client_core::{Controls, screen_dir_to_ground};
 use caravan_mock_link::Link;
-use caravan_rules::{Start, Tuning};
+use caravan_rules::{Start, Tuning, Vec2};
 
 pub const GRID: f32 = 1.0 / 128.0;
 pub const FRAME_RATES: [f64; 3] = [60.0, 144.0, 50.0];
@@ -17,6 +17,8 @@ pub const PHASES_MS: [f64; 8] = [0.0, 6.25, 12.5, 18.75, 25.0, 31.25, 37.5, 43.7
 pub const SEEDS: [u32; 3] = [1, 2, 3];
 /// 프레임의 시각이 정해진 때에서 흔들리는 폭(ms)입니다. 정확한 시각과, 실제 화면처럼 앞뒤로 2ms 안쪽에서 흔들리는 시각입니다.
 pub const JITTERS_MS: [f64; 2] = [0.0, 2.0];
+/// 이보다 긴 프레임(초)은 긴 프레임입니다. 입력 간격(50ms)이고, 30fps의 프레임(흔들림까지 35ms)보다 길고 시험이 넣는 가장 짧은 긴 프레임(67ms)보다 짧습니다.
+pub const LONG_FRAME_SECS: f64 = 0.05;
 
 /// 낮에 시작하는 원정입니다. 몬스터와 상자는 없습니다.
 pub fn quiet() -> Tuning {
@@ -38,6 +40,31 @@ pub fn keys(up: bool, down: bool, left: bool, right: bool, sprint: bool) -> Cont
         sprint,
         ..Controls::default()
     }
+}
+
+/// 여덟 방향의 키 가운데 지면에서 `toward`에 가장 가까운 방향의 키입니다.
+pub fn keys_toward(toward: Vec2) -> Controls {
+    let mut best = (f32::MIN, Controls::default());
+    for (up, down, left, right) in [
+        (true, false, false, false),
+        (false, true, false, false),
+        (false, false, true, false),
+        (false, false, false, true),
+        (true, false, false, true),
+        (true, false, true, false),
+        (false, true, false, true),
+        (false, true, true, false),
+    ] {
+        let screen = Vec2::new(
+            f32::from(right) - f32::from(left),
+            f32::from(up) - f32::from(down),
+        );
+        let along = screen_dir_to_ground(screen).dot(toward);
+        if along > best.0 {
+            best = (along, keys(up, down, left, right, false));
+        }
+    }
+    best.1
 }
 
 /// 첫 스냅샷을 받은 뒤 `from`초부터 `to`초까지, 프레임마다 그 프레임이 끝난 시각과 화면의 내 위치가 동쪽으로 움직인 속도(초당 타일)입니다.
