@@ -87,7 +87,7 @@ const OFFSETS: [(i32, i32); 8] = [
 /// `nearest_free`가 살펴보는 가장 바깥 고리의 크기입니다.
 const NEAREST_FREE_RINGS: i32 = 8;
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TileMap {
     cols: u16,
     rows: u16,

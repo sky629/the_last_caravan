@@ -1,4 +1,4 @@
-//! 스냅샷 보관과 보간입니다. 클라이언트 예측과 외삽은 하지 않습니다.
+//! 스냅샷 보관과 보간입니다. 외삽은 하지 않고, 내 캐릭터의 예측은 `predict`가 이 파일이 만든 `Frame`에 덮어씁니다.
 //!
 //! 화면은 가장 최근에 받은 스냅샷이 아니라 `INTERP_DELAY_TICKS`만큼 이전의 방 상태를 그립니다.
 //! 그 시각의 앞뒤에 있는 스냅샷 두 개가 항상 있으므로, 위치와 방향을 두 스냅샷 사이의 선형 값으로 그릴 수 있습니다.
@@ -177,16 +177,17 @@ impl SnapshotBuffer {
         }
     }
 
-    /// 이미 받은 것보다 오래되었거나 같은 Tick의 스냅샷은 버립니다.
+    /// 이미 받은 것보다 오래되었거나 같은 Tick의 스냅샷은 버리고, 받아들였으면 참을 돌려줍니다.
     /// 접속 방식에 따라 메시지의 순서가 바뀔 수 있고, 오래된 상태를 섞으면 캐릭터가 뒤로 움직이기 때문입니다.
-    pub fn push(&mut self, snapshot: Snapshot) {
+    pub fn push(&mut self, snapshot: Snapshot) -> bool {
         if self
             .newest()
             .is_some_and(|newest| snapshot.tick <= newest.tick)
         {
-            return;
+            return false;
         }
         self.snapshots.push_back(snapshot);
+        true
     }
 
     pub fn newest(&self) -> Option<&Snapshot> {

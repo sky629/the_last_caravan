@@ -1,7 +1,7 @@
 //! 조작을 입력 메시지로 바꾸고, 서버 Tick마다 하나씩 내보냅니다.
 //!
 //! 키보드와 마우스를 읽는 일은 Bevy 쪽이 하고, 이 파일은 읽은 값을 `InputMsg`로 바꾸는 규칙과 보내는 때를 정합니다.
-//! 입력 메시지에는 위치도 피해량도 없고 방향과 버튼뿐입니다.
+//! 입력 메시지에는 위치도 피해량도 없고 방향과 버튼뿐입니다. 이동 방향은 지난 입력 뒤로 키를 누른 시간만큼의 길이를 가집니다(`InputSender`).
 
 use caravan_protocol::{INPUT_PROBE_SECS, INPUT_WINDOW_SECS, InputMsg, WireVec2};
 use caravan_rules::Vec2;
@@ -103,6 +103,11 @@ impl Hold {
 /// 입력에 순서 번호를 붙이고, 서버 Tick 간격마다 하나씩 내보냅니다.
 /// 서버는 일정 시간 동안 메시지가 없는 접속을 닫으므로, 아무것도 누르지 않아도 중립 입력을 보내서 접속이 살아 있음을 알립니다.
 ///
+/// 입력의 이동 방향은 지난 입력을 보낸 뒤로 누르고 있던 방향을 프레임마다 그 프레임의 시간(입력 간격 단위)만큼 더한 값입니다(`intent`).
+/// 입력 간격 내내 한 방향을 누르면 길이가 1이고, 간격의 중간에 키를 누르거나 떼면 누른 시간만큼 짧습니다. 서버는 입력 하나를 한 Tick의 이동에 쓰므로
+/// 서버가 걷는 거리가 키를 누른 시간과 같아지고, 프레임마다 모으고 있는 입력(`in_progress`)으로 계산한 예측이 입력을 보낸 뒤의 예측으로 끊기지 않고 이어집니다.
+/// 프레임과 입력 간격이 맞지 않아서 길이가 1을 넘은 만큼은 다음 입력으로 넘깁니다.
+///
 /// 서버가 처리했다고 알려 온 순서 번호(`confirm`)보다 `INPUT_WINDOW_SECS`초 분량(Tick 수)을 넘게 앞서서 입력을 보내지 않습니다.
 /// 네트워크가 멈추면 서버의 확인이 오지 않으므로 입력이 그 분량에서 멈추고, 네트워크가 풀릴 때 한꺼번에 도착하는 입력의 수에 끝이 있습니다.
 /// 확인이 밀려서 기다리는 동안에도 `INPUT_PROBE_SECS`마다 입력을 하나씩 보냅니다. 자리에 있는 사람이 없어서 멈춘 방은 스냅샷을 보내지 않으므로
@@ -120,6 +125,10 @@ pub struct InputSender {
     confirmed_seq: u32,
     /// 다음 입력을 보낼 시각입니다 (앱이 시작된 뒤 지난 초).
     next_at: f64,
+    /// 다음 입력에 실을 이동 방향입니다. 누르고 있던 지면 방향에 누른 시간을 입력 간격으로 나눈 값을 곱해서 더합니다. 확인을 기다리는 동안에는 모으지 않습니다.
+    intent: Vec2,
+    /// `poll`이 마지막으로 불린 시각입니다. 이 프레임의 시간을 이 값에서 구합니다.
+    polled_at: Option<f64>,
     /// 입력을 마지막으로 보낸 시각입니다. 확인을 기다리는 동안 다음 입력을 보낼 시각을 정합니다.
     last_sent_at: f64,
     /// 마지막으로 보낸 입력의 `Hold`입니다. 아직 보낸 입력이 없으면 서버가 입력을 받기 전에 가정하는 아무것도 누르지 않은 값입니다.
@@ -150,6 +159,8 @@ impl InputSender {
             next_seq: 1,
             confirmed_seq: 0,
             next_at: 0.0,
+            intent: Vec2::ZERO,
+            polled_at: None,
             last_sent_at: f64::NEG_INFINITY,
             last_hold: Hold::default(),
             changed_hold: None,
@@ -161,6 +172,11 @@ impl InputSender {
             cycle_latched: false,
             drop_latched: false,
         }
+    }
+
+    /// `poll`이 마지막으로 불린 시각입니다. 아직 불린 적이 없으면 없습니다.
+    pub fn polled_at(&self) -> Option<f64> {
+        self.polled_at
     }
 
     /// 서버가 순서 번호 `seq`까지 처리했다고 알렸습니다. 이미 아는 번호보다 작은 번호와 보낸 적 없는 번호는 믿지 않습니다.
@@ -192,6 +208,15 @@ impl InputSender {
         self.cycle_latched |= controls.cycle_tower;
         self.drop_latched |= controls.drop_weapon;
         let waiting = self.waiting_for_confirmation();
+        let frame_secs = self.polled_at.map_or(0.0, |at| (now_secs - at).max(0.0));
+        self.polled_at = Some(now_secs);
+        if waiting {
+            self.intent = Vec2::ZERO;
+        } else {
+            let held = controls.to_input(self.next_seq, None).move_dir;
+            self.intent =
+                self.intent + Vec2::new(held.x, held.y) * (frame_secs / self.period_secs) as f32;
+        }
         if waiting && self.changed_hold.is_none() {
             let hold = Hold::of(&controls.to_input(self.next_seq, None));
             if hold != self.last_hold {
@@ -224,6 +249,10 @@ impl InputSender {
             ..*controls
         };
         let mut input = held.to_input(self.next_seq, me);
+        if !waiting {
+            let step = self.take_intent();
+            input.move_dir = WireVec2::new(step.x, step.y);
+        }
         if let Some(changed) = self.changed_hold.take()
             && Hold::of(&input) == self.last_hold
         {
@@ -239,6 +268,49 @@ impl InputSender {
         self.cycle_latched = false;
         self.drop_latched = false;
         Some(input)
+    }
+
+    /// 입력에 실을 이동 방향을 정하고, 실은 만큼을 `intent`에서 뺍니다. 길이가 1에 가까우면 길이 1의 방향이고, 1을 넘은 만큼은 다음 입력에 남깁니다.
+    /// 남기는 양은 입력 하나의 몫까지입니다. 프레임이 오래 멈췄다가 돌아와도 그동안의 걸음을 다음 입력들에 몰아서 싣지 않습니다.
+    fn take_intent(&mut self) -> Vec2 {
+        let length = self.intent.length();
+        if length <= 1.0 - UNIT_SLACK {
+            let step = self.intent;
+            self.intent = Vec2::ZERO;
+            return step;
+        }
+        let step = self.intent * (1.0 / length);
+        self.intent = if length > 1.0 {
+            shorten(self.intent - step, 1.0)
+        } else {
+            Vec2::ZERO
+        };
+        step
+    }
+
+    /// 지금 모으고 있는 입력입니다. 다음에 보낼 입력과 같이 지금의 조작으로 만들고, 이동 방향만 지금까지 모은 `intent`입니다.
+    /// 예측이 보낸 입력까지 계산한 상태에 이 입력을 더해서 프레임마다 그릴 내 위치를 정합니다. 확인을 기다리는 동안에는 모으지 않으므로 없습니다.
+    pub fn in_progress(&self, controls: &Controls, me: Option<Vec2>) -> Option<InputMsg> {
+        if self.waiting_for_confirmation() {
+            return None;
+        }
+        let mut input = controls.to_input(self.next_seq, me);
+        let step = shorten(self.intent, 1.0);
+        input.move_dir = WireVec2::new(step.x, step.y);
+        Some(input)
+    }
+}
+
+/// `intent`의 길이가 1에서 이만큼 모자라도 길이 1로 봅니다. 프레임의 시간을 더할 때 생기는 반올림 오차보다 크고, 프레임 하나의 몫보다 훨씬 작습니다.
+const UNIT_SLACK: f32 = 1.0 / 1024.0;
+
+/// 길이가 `limit`을 넘으면 같은 방향으로 `limit`까지 줄인 벡터입니다.
+pub(crate) fn shorten(v: Vec2, limit: f32) -> Vec2 {
+    let length = v.length();
+    if length > limit {
+        v * (limit / length)
+    } else {
+        v
     }
 }
 
@@ -801,8 +873,8 @@ mod tests {
     }
 
     #[test]
-    fn a_key_released_between_two_inputs_while_the_window_is_open_is_not_carried() {
-        let mut sender = InputSender::new(TICK_HZ);
+    fn a_key_held_for_part_of_the_interval_moves_that_part_of_a_step_once() {
+        let mut sender = InputSender::new(20);
         let idle = Controls::default();
         let right = Controls {
             right: true,
@@ -813,8 +885,101 @@ mod tests {
         assert_eq!(seq_of(sender.poll(1.01, &right, None)), None);
         assert_eq!(seq_of(sender.poll(1.02, &idle, None)), None);
         let next = sender.poll(1.06, &idle, None).unwrap();
+        let full = right.to_input(1, None).move_dir;
 
-        assert_eq!(next.move_dir, WireVec2::ZERO);
+        assert!(
+            close(next.move_dir, full.x * 0.2, full.y * 0.2),
+            "the 10 ms of the key are a fifth of the 50 ms interval: {:?}",
+            next.move_dir
+        );
+        let after = sender.poll(1.12, &idle, None).unwrap();
+        assert_eq!(after.move_dir, WireVec2::ZERO, "and are sent only once");
+    }
+
+    #[test]
+    fn a_key_held_through_every_interval_is_sent_as_a_whole_step_at_any_frame_rate() {
+        for fps in [60.0, 144.0, 50.0] {
+            let mut sender = InputSender::new(TICK_HZ);
+            let right = Controls {
+                right: true,
+                ..Controls::default()
+            };
+            let whole = right.to_input(1, None).move_dir;
+            sender.poll(1.0, &right, None);
+            let mut now = 1.0;
+            let mut sent = 0;
+            while now < 3.0 {
+                now += 1.0 / fps;
+                if let Some(input) = sender.poll(now, &right, None) {
+                    sender.confirm(input.seq);
+                    sent += 1;
+                    let length = input.move_dir.x.hypot(input.move_dir.y);
+                    assert!(
+                        sent == 1 || (length - 1.0).abs() < 1e-5,
+                        "{fps} fps at {now}: {:?}",
+                        input.move_dir
+                    );
+                    assert!(
+                        (input.move_dir.x * whole.y - input.move_dir.y * whole.x).abs() < 1e-5,
+                        "{fps} fps: the step points the way of the key"
+                    );
+                }
+            }
+            assert!(sent >= 39, "{fps} fps sent {sent}");
+        }
+    }
+
+    #[test]
+    fn the_steps_sent_add_up_to_the_time_the_key_was_held_when_frames_miss_the_interval() {
+        let mut sender = InputSender::new(TICK_HZ);
+        let right = Controls {
+            right: true,
+            ..Controls::default()
+        };
+        let idle = Controls::default();
+        let whole = right.to_input(1, None).move_dir;
+        sender.poll(1.0, &idle, None);
+
+        let mut now = 1.0;
+        let mut walked = 0.0_f32;
+        for frame in 0..300 {
+            // 프레임 간격이 입력 간격에 나누어떨어지지 않고, 키는 그 가운데 180프레임 동안만 누릅니다.
+            now += 0.0173;
+            let controls = if (60..240).contains(&frame) {
+                &right
+            } else {
+                &idle
+            };
+            if let Some(input) = sender.poll(now, controls, None) {
+                sender.confirm(input.seq);
+                walked += input.move_dir.x * whole.x + input.move_dir.y * whole.y;
+            }
+        }
+
+        let held_intervals = 180.0 * 0.0173 / 0.05;
+        assert!(
+            (walked - held_intervals).abs() < 1e-3,
+            "{walked} steps sent for {held_intervals} intervals of key time"
+        );
+    }
+
+    #[test]
+    fn the_input_in_progress_grows_with_the_time_the_key_is_held_and_is_gone_while_waiting() {
+        let mut sender = InputSender::new(TICK_HZ);
+        let right = Controls {
+            right: true,
+            ..Controls::default()
+        };
+        let whole = right.to_input(1, None).move_dir;
+        sender.poll(1.0, &right, None);
+        sender.poll(1.01, &right, None);
+        let early = sender.in_progress(&right, None).unwrap().move_dir;
+        sender.poll(1.04, &right, None);
+        let later = sender.in_progress(&right, None).unwrap().move_dir;
+
+        assert!(close(early, whole.x * 0.2, whole.y * 0.2), "{early:?}");
+        assert!(close(later, whole.x * 0.8, whole.y * 0.8), "{later:?}");
+        assert!(waiting_sender().in_progress(&right, None).is_none());
     }
 
     #[test]
