@@ -45,8 +45,8 @@ pub use seat_token::SeatToken;
 pub use snapshot::{
     Snapshot, WireAim, WireAttack, WireBoss, WireBossAct, WireBuffs, WireBuildRefusal,
     WireCannotBuild, WireChest, WireGroundWeapon, WireInteraction, WireLife, WireLoadout,
-    WireMonster, WireMonsterKind, WireNightStep, WireNode, WireOutcome, WirePhase, WirePile,
-    WirePlayer, WireProjectile, WirePrompt, WireRepairTarget, WireShot, WireStruck,
+    WireMonster, WireMonsterKind, WireMotion, WireNightStep, WireNode, WireOutcome, WirePhase,
+    WirePile, WirePlayer, WireProjectile, WirePrompt, WireRepairTarget, WireShot, WireStruck,
     WireStructureKind, WireTower, WireTowerState, WireWagon, WireWeaponKind,
 };
 pub use transport::{
@@ -55,6 +55,6 @@ pub use transport::{
 pub use units::{WireAngle, WirePos, WireRect, WireTile};
 pub use welcome::{
     BossInfo, MonsterKindInfo, NodeInfo, RackInfo, StructureKindInfo, WeaponInfo, Welcome,
-    WireDelivery, WorldInfo,
+    WireDelivery, WireMotionTuning, WorldInfo,
 };
 pub use welcome_check::check_welcome;

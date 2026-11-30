@@ -371,7 +371,8 @@ pub fn effect_progress(playback_tick: f64, event_tick: u64, duration_ticks: f64)
 mod tests {
     use super::*;
     use caravan_protocol::{
-        WireBuffs, WireInteraction, WireMonsterStatus, WirePos, WireWeaponKind,
+        WireBuffs, WireInteraction, WireMonsterStatus, WireMotion, WirePos, WireVec2,
+        WireWeaponKind,
     };
 
     fn snapshot(tick: u64) -> Snapshot {
@@ -413,6 +414,10 @@ mod tests {
             id,
             team: 0,
             pos: WirePos::from_tiles(Vec2::new(x, y)),
+            motion: WireMotion {
+                pos: WireVec2::new(x, y),
+                stamina_points: 16_000,
+            },
             facing: WireAngle(0),
             life: WireLife::Alive {
                 hp,
@@ -465,7 +470,10 @@ mod tests {
         let pushed = |x| {
             let mut pushed = player(1, x, 10.0, 60);
             if let WireLife::Alive { interaction, .. } = &mut pushed.life {
-                *interaction = Some(WireInteraction::Knocked);
+                *interaction = Some(WireInteraction::Knocked {
+                    step: WireVec2::new(0.5, 0.0),
+                    ticks_left: 2,
+                });
             }
             pushed
         };

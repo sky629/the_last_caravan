@@ -9,15 +9,18 @@
 //! (번호 2, 종류와 효과 1, 위치 4, 방향 1, HP 1). postcard는 필드 이름을 기록하지 않으므로 필드 이름은 크기에 영향이 없습니다.
 
 use caravan_rules::{
-    Act, Aim, Boss, BuildRefusal, CannotBuild, Chest, GatherNode, GroundWeapon, Interaction, Life,
-    Loadout, Monster, MonsterKind, NightStep, Outcome, Phase, Pile, Player, PlayerBuffs,
-    Projectile, Prompt, RepairTarget, Sim, Stage, StructureKind, Telegraph, Tower, TowerState,
-    Tuning, WeaponKind,
+    Act, Aim, Boss, BuildRefusal, CannotBuild, Chest, ChestId, Condition, GatherNode, GroundWeapon,
+    Interaction, Life, Loadout, Monster, MonsterKind, Motion, MotionTuning, NightStep, NodeId,
+    Outcome, Phase, Pile, Player, PlayerBuffs, Projectile, Prompt, RepairTarget, Sim, Stage,
+    Stamina, StructureKind, Telegraph, TileMap, Tower, TowerId, TowerState, Tuning, Vec2,
+    WeaponKind, Work,
 };
 use serde::{Deserialize, Serialize};
 
+use crate::messages::WireVec2;
 use crate::monster_status::{WireMonsterEffects, WireMonsterStatus};
 use crate::units::{WireAngle, WirePos, WireTile};
+use crate::welcome::WorldInfo;
 
 /// Tick 하나가 끝난 뒤의 방 전체 상태입니다.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -282,7 +285,10 @@ pub struct WireAttack {
 pub struct WirePlayer {
     pub id: u32,
     pub team: u8,
+    /// 그리는 데 쓰는 위치입니다. 1/128 타일 눈금으로 줄였으므로 이동을 이어서 계산하는 데는 `motion`의 위치를 씁니다.
     pub pos: WirePos,
+    /// 이 플레이어의 이동을 서버와 같은 계산으로 이어 가는 데 필요한 정확한 값입니다. 모든 플레이어의 것을 같은 스냅샷에 싣습니다.
+    pub motion: WireMotion,
     pub facing: WireAngle,
     pub life: WireLife,
     /// 서버가 마지막으로 처리한 입력의 순서 번호입니다. 야영지와 원정과 결과 화면의 스냅샷이 모두 싣습니다.
@@ -296,6 +302,101 @@ pub struct WirePlayer {
     pub prompt: Option<WirePrompt>,
     /// 건설 키(B)가 지을 포탑의 종류입니다. 모든 클라이언트가 받고, 화면은 자기 것만 표시합니다.
     pub build_kind: WireStructureKind,
+}
+
+/// 이동을 같은 계산으로 이어 가는 데 필요한 값 가운데 `WirePlayer`의 다른 필드에 없는 정확한 값입니다.
+/// 살아 있는지, 하고 있는 일, 밀려나는 걸음, 이동 속도 버프는 `WirePlayer::life`에 있고, 보는 방향은 `facing`에 있습니다.
+///
+/// 위치와 게이지를 눈금이나 백분율로 줄이지 않고 그대로 싣습니다. 막힌 타일의 모서리를 향해 걷는 동안에는 눈금 하나(1/128 타일)의 차이가
+/// 모서리의 어느 쪽으로 미끄러지는지를 바꾸므로, 줄인 위치에서 이어 간 계산은 서버와 다른 자리에 이릅니다.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WireMotion {
+    /// 지면 좌표(타일)입니다.
+    pub pos: WireVec2,
+    /// 달리기 게이지의 점수입니다. 살아 있지 않으면 0입니다. 가득 찬 값은 수치(`WireMotionTuning`)가 정합니다.
+    pub stamina_points: u32,
+}
+
+impl WireMotion {
+    /// 서버가 `Player::motion()`을 싣는 값으로 바꿉니다. `Motion`의 필드와 `Condition`의 갈래를 모두 이름으로 받으므로,
+    /// 이동을 정하는 값이 늘면 여기서 컴파일되지 않고 무엇을 실을지 정하게 됩니다.
+    pub fn of(motion: &Motion) -> WireMotion {
+        let Motion {
+            pos,
+            facing: _,
+            condition,
+        } = motion;
+        WireMotion {
+            pos: WireVec2::new(pos.x, pos.y),
+            stamina_points: match condition {
+                Condition::Alive {
+                    stamina,
+                    work: _,
+                    swift: _,
+                } => stamina.points(),
+                Condition::Downed | Condition::Dead => 0,
+            },
+        }
+    }
+}
+
+impl WirePlayer {
+    /// 이 플레이어의 이동 상태입니다. 서버의 `Player::motion()`과 같은 값이고, 보는 방향만 256단계로 줄인 값입니다.
+    /// 값은 믿을 수 없는 입력입니다. 게이지는 가득 찬 값으로 줄이고, 위치와 밀려나는 걸음은 이동 계산(`advance`)이 유한하지 않은 값을 옮기지 않고 걸음의 수를 자릅니다.
+    /// `WirePlayer`와 `WireLife`와 `WireInteraction`을 모두 이름으로 받으므로, 이동에 쓰는 값이 늘면 여기서 컴파일되지 않고 그 값이 이동에 쓰이는지 정하게 됩니다.
+    pub fn to_motion(&self, t: &MotionTuning) -> Motion {
+        let WirePlayer {
+            id: _,
+            team: _,
+            pos: _,
+            motion,
+            facing,
+            life,
+            last_input_seq: _,
+            last_attack: _,
+            loadout: _,
+            prompt: _,
+            build_kind: _,
+        } = self;
+        let condition = match life {
+            WireLife::Alive {
+                hp: _,
+                max_hp: _,
+                carried: _,
+                stamina: _,
+                interaction,
+                build_refusal: _,
+                buffs: WireBuffs { haste: _, swift },
+            } => Condition::Alive {
+                stamina: Stamina::from_points(motion.stamina_points, t),
+                work: match interaction {
+                    None => Work::Free,
+                    Some(WireInteraction::Knocked { step, ticks_left }) => Work::Knocked {
+                        step: Vec2::new(step.x, step.y),
+                        ticks_left: *ticks_left,
+                    },
+                    Some(
+                        WireInteraction::Reviving { .. }
+                        | WireInteraction::Repairing { .. }
+                        | WireInteraction::Building { .. }
+                        | WireInteraction::Gathering { .. }
+                        | WireInteraction::Opening { .. },
+                    ) => Work::Busy,
+                },
+                swift: *swift,
+            },
+            WireLife::Downed {
+                bleed_secs_left: _,
+                revive_progress: _,
+            } => Condition::Downed,
+            WireLife::Dead => Condition::Dead,
+        };
+        Motion {
+            pos: Vec2::new(motion.pos.x, motion.pos.y),
+            facing: facing.to_direction(),
+            condition,
+        }
+    }
 }
 
 /// F를 누르면 시작하게 되는 일입니다. 서버가 F를 처리할 때 실제로 시작하는 일과 같은 종류입니다.
@@ -444,7 +545,12 @@ pub enum WireInteraction {
         progress: f32,
     },
     /// 공격에 맞아서 밀려나는 중입니다. 위치는 서버가 Tick마다 조금씩 옮기므로, 클라이언트가 보간하면 미끄러지듯 움직입니다.
-    Knocked,
+    Knocked {
+        /// 한 Tick에 옮기는 거리와 방향(타일)입니다.
+        step: WireVec2,
+        /// 앞으로 밀릴 걸음의 수입니다. 0이면 마지막 걸음을 마친 Tick이고, 다음 Tick에 조작이 다시 듣습니다.
+        ticks_left: u32,
+    },
 }
 
 /// 수리하는 대상입니다.
@@ -560,6 +666,43 @@ pub struct WireProjectile {
 }
 
 impl Snapshot {
+    /// 이 스냅샷의 Tick이 끝났을 때 서버의 타일 지도(`Sim::tiles`)와 같은 지도입니다. 서버 밖에서 이동을 이어서 계산할 때 막힌 곳을 아는 곳입니다.
+    /// 장애물과 마차는 언제나 막습니다. 채집 지점은 야영지가 아닐 때 막고, 포탑(짓는 중인 것도)과 열지 않은 상자는 스냅샷에 있는 것을 막습니다.
+    /// 입장 안내는 야영지에서도 원정의 채집 지점을 싣지만, 야영지에는 채집 지점이 없으므로 막지 않습니다.
+    pub fn tile_map(&self, world: &WorldInfo) -> TileMap {
+        let size = world.size.to_tiles();
+        let obstacles: Vec<_> = world.obstacles.iter().map(|rect| rect.to_rect()).collect();
+        let nodes: Vec<_> = match self.phase {
+            WirePhase::Camp { .. } => vec![],
+            WirePhase::Day { .. }
+            | WirePhase::Night { .. }
+            | WirePhase::Dawn { .. }
+            | WirePhase::Debrief { .. } => world
+                .nodes
+                .iter()
+                .map(|node| (NodeId(node.id), node.tile.to_tile()))
+                .collect(),
+        };
+        let towers: Vec<_> = self
+            .towers
+            .iter()
+            .map(|tower| (TowerId(tower.id), tower.tile.to_tile()))
+            .collect();
+        let chests: Vec<_> = self
+            .chests
+            .iter()
+            .map(|chest| (ChestId(chest.id), chest.tile.to_tile()))
+            .collect();
+        TileMap::observed(
+            (size.x as u16, size.y as u16),
+            &obstacles,
+            world.wagon.to_rect(),
+            &nodes,
+            &towers,
+            &chests,
+        )
+    }
+
     pub fn from_sim(sim: &Sim) -> Snapshot {
         let tuning = sim.tuning();
         Snapshot {
@@ -745,6 +888,7 @@ fn wire_player(sim: &Sim, player: &Player) -> WirePlayer {
         id: player.id.0,
         team: player.team.0,
         pos: WirePos::from_tiles(player.pos),
+        motion: WireMotion::of(&player.motion()),
         facing: WireAngle::from_direction(player.facing),
         life,
         last_input_seq: player.last_input_seq,
@@ -776,7 +920,10 @@ fn wire_interaction(sim: &Sim, player: &Player, interaction: &Interaction) -> Wi
         },
         Interaction::Gathering { node, .. } => WireInteraction::Gathering { node: node.0 },
         Interaction::Building { tower } => WireInteraction::Building { tower: tower.0 },
-        Interaction::Knocked { .. } => WireInteraction::Knocked,
+        Interaction::Knocked { step, ticks_left } => WireInteraction::Knocked {
+            step: WireVec2::new(step.x, step.y),
+            ticks_left: *ticks_left,
+        },
         Interaction::Opening { chest, .. } => WireInteraction::Opening {
             chest: chest.0,
             // 진행도는 여는 플레이어에게 있으므로 `Sim`이 그 플레이어의 열기에서 계산합니다.

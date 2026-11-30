@@ -1,15 +1,16 @@
 //! 몬스터 300마리, 포탑 40개(상한), 플레이어 4명이 있는 스냅샷의 크기가 정해 둔 한계 안인지 확인합니다.
 //!
-//! 한계는 측정한 크기보다 3%에서 6% 큰 값입니다. 한계를 넘으면 접속 하나가 쓰는 대역폭이 늘어난 것이므로, 다음 단계의 설계를 다시 정해야 합니다.
+//! 한계는 측정한 크기보다 큰 값입니다. 가장 나쁜 경우를 모두 겹친 스냅샷(`large_ids_with_the_boss_and_every_other_worst_case_at_once_stay_under_the_large_id_bound`)은 한계보다 1바이트 작습니다.
+//! 한계를 넘으면 접속 하나가 쓰는 대역폭이 늘어난 것이므로, 다음 단계의 설계를 다시 정해야 합니다.
 
 use caravan_protocol::{
     ClientMsg, PROTOCOL_VERSION, PlayerName, RoomCode, ServerLimits, ServerMsg, Snapshot, WireAim,
     WireAngle, WireAttack, WireBoss, WireBossAct, WireBuffs, WireGroundWeapon, WireInteraction,
     WireLife, WireLoadout, WireMember, WireMonster, WireMonsterEffects, WireMonsterKind,
-    WireMonsterStatus, WireNightStep, WireNode, WirePhase, WirePile, WirePlayer, WirePos,
-    WireProjectile, WirePrompt, WireRecordRow, WireReport, WireRoster, WireShot, WireStruck,
-    WireStructureKind, WireTile, WireTower, WireTowerState, WireWagon, WireWeaponKind,
-    encode_client, encode_server,
+    WireMonsterStatus, WireMotion, WireNightStep, WireNode, WirePhase, WirePile, WirePlayer,
+    WirePos, WireProjectile, WirePrompt, WireRecordRow, WireReport, WireRoster, WireShot,
+    WireStruck, WireStructureKind, WireTile, WireTower, WireTowerState, WireVec2, WireWagon,
+    WireWeaponKind, encode_client, encode_server,
 };
 
 /// 세 효과가 모두 걸린 몬스터의 종류와 효과입니다. 효과가 크기를 늘리지 않는다는 것을 가장 큰 경우로 확인하려고 모든 몬스터가 이 상태입니다.
@@ -30,6 +31,11 @@ fn crowded_snapshot(first_id: u32, monsters: u32, projectiles: u32) -> Snapshot 
         id,
         team: 0,
         pos: WirePos { x: 1536, y: 1216 },
+        // 기본 수치에서 가득 찬 게이지의 점수는 16,000이고 가변 길이 정수로 2바이트입니다. 실수 둘은 값과 관계없이 8바이트입니다.
+        motion: WireMotion {
+            pos: WireVec2::new(12.345, 9.5),
+            stamina_points: 16_000,
+        },
         facing: WireAngle(200),
         life,
         last_input_seq: 100_000,
@@ -179,11 +185,11 @@ fn encoded_len(snapshot: Snapshot) -> usize {
 }
 
 /// 300마리 스냅샷 하나의 한계(바이트)입니다. 몬스터 번호가 16383 이하일 때, 몬스터 하나는 9바이트이므로 300마리가 2700바이트입니다.
-/// 서 있는 포탑 하나가 사격 중일 때 13바이트이므로 40개가 520바이트이고, 나머지(플레이어 4명, 마차, 채집 지점, 바닥의 무기 4개, 머리)가 약 170바이트입니다.
+/// 서 있는 포탑 하나가 사격 중일 때 13바이트이므로 40개가 520바이트이고, 나머지(플레이어 4명, 마차, 채집 지점, 바닥의 무기 4개, 머리)가 약 210바이트입니다.
 /// 이 한계 아래에서 가장 큰 경우는 `the_worst_case_...` 시험이 확인합니다.
 const BOUND_BYTES: usize = 3_600;
 /// 몬스터 번호가 16384 이상이면 번호가 3바이트가 되어 몬스터 하나가 10바이트입니다. 오래 이어진 방에서 이 크기가 됩니다.
-/// 포탑이 쏜 몬스터의 번호도 3바이트가 되어 측정값은 3,729바이트이고, 한계가 6% 큽니다.
+/// 포탑이 쏜 몬스터의 번호도 3바이트가 되어 측정값은 3,769바이트이고, 한계가 5% 큽니다.
 const BOUND_BYTES_WITH_LARGE_IDS: usize = 3_950;
 
 #[test]
@@ -641,7 +647,10 @@ fn large_ids_with_the_boss_and_every_other_worst_case_at_once_stay_under_the_lar
     for (i, player) in snapshot.players.iter_mut().enumerate() {
         player.id = 20_000 + i as u32;
         if let WireLife::Alive { interaction, .. } = &mut player.life {
-            *interaction = Some(WireInteraction::Knocked);
+            *interaction = Some(WireInteraction::Knocked {
+                step: WireVec2::new(0.5, -0.25),
+                ticks_left: 6,
+            });
         }
     }
     let act = WireBossAct::Charge {

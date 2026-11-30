@@ -210,7 +210,7 @@ fn acting(me: &PlayerView) -> Option<WirePrompt> {
         }) => Some(WirePrompt::RepairWagon),
         Some(WireInteraction::Gathering { .. }) => Some(WirePrompt::Gather),
         Some(WireInteraction::Opening { .. }) => Some(WirePrompt::OpenChest),
-        Some(WireInteraction::Building { .. } | WireInteraction::Knocked) => None,
+        Some(WireInteraction::Building { .. } | WireInteraction::Knocked { .. }) => None,
         None => me.prompt,
     }
 }
@@ -222,7 +222,8 @@ mod agreement;
 mod tests {
     use caravan_protocol::{
         RoomCode, SeatToken, Welcome, WireBuffs, WireLoadout, WireNightStep, WireOutcome,
-        WireStructureKind, WireTile, WireTower, WireTowerState, WireWagon, WireWeaponKind,
+        WireStructureKind, WireTile, WireTower, WireTowerState, WireVec2, WireWagon,
+        WireWeaponKind,
     };
     use caravan_rules::{Seed, Sim, Team, Tuning, Vec2};
 
@@ -535,7 +536,13 @@ mod tests {
     #[test]
     fn while_knocked_nothing_is_lit() {
         let knocked = player(
-            alive(100, Some(WireInteraction::Knocked)),
+            alive(
+                100,
+                Some(WireInteraction::Knocked {
+                    step: WireVec2::new(0.25, 0.0),
+                    ticks_left: 3,
+                }),
+            ),
             two_weapons(),
             None,
         );

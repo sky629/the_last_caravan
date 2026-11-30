@@ -1,17 +1,22 @@
 //! `Snapshot::from_sim`과 `Welcome::from_sim`이 실제 규칙(`Sim`)의 상태를 전송 값으로 옮기는지 확인합니다.
 //! 규칙은 공개 함수(`add_player`, `step`)로만 움직이고, 기대하는 값은 규칙의 약속(수치표의 값)에서 구합니다.
 
+mod common;
+
 use caravan_protocol::{
     RoomCode, SeatToken, Snapshot, WeaponInfo, Welcome, WireAim, WireAngle, WireAttack, WireBoss,
     WireBossAct, WireBuffs, WireBuildRefusal, WireCannotBuild, WireDelivery, WireInteraction,
-    WireLife, WireLoadout, WireMonsterKind, WireNightStep, WireOutcome, WirePhase, WirePos,
-    WirePrompt, WireRepairTarget, WireStruck, WireStructureKind, WireTile, WireTowerState,
-    WireWeaponKind,
+    WireLife, WireLoadout, WireMonsterKind, WireNightStep, WireOutcome, WirePhase, WirePlayer,
+    WirePos, WirePrompt, WireRepairTarget, WireStruck, WireStructureKind, WireTile, WireTowerState,
+    WireVec2, WireWeaponKind,
 };
 use caravan_rules::{
-    AimDir, Finale, Loadout, MonsterKind, MoveDir, NightPlan, Pack, PlayerInput, PlayerInputs,
-    Seed, Sim, Start, Tile, Tuning, Vec2, Wave, WeaponKind,
+    AimDir, Condition, Finale, Interaction, Life, Loadout, MonsterKind, MoveDir, NightPlan, Pack,
+    PlayerId, PlayerInput, PlayerInputs, Seed, Sim, Stamina, Start, Tile, TileMap, Tuning, Vec2,
+    Wave, WeaponKind, Work,
 };
+
+use common::{assert_restored_is_served, bits};
 
 fn room() -> RoomCode {
     RoomCode::parse("test").expect("a valid room code")
@@ -1385,6 +1390,7 @@ fn a_charge_its_dash_the_push_it_causes_and_the_roar_reach_the_wire_in_order() {
     let mut dash = None;
     let mut roar_seen = false;
     let mut pushed: Vec<Vec2> = Vec::new();
+    let mut knocks: Vec<(WireVec2, u32)> = Vec::new();
     let mut inputs = PlayerInputs::new();
     for _ in 0..4000 {
         sim.step(&inputs);
@@ -1429,15 +1435,32 @@ fn a_charge_its_dash_the_push_it_causes_and_the_roar_reach_the_wire_in_order() {
             WireBossAct::Walking | WireBossAct::Slam { .. } => {}
         }
         if let Some(player) = player
-            && matches!(
-                player.life,
-                WireLife::Alive {
-                    interaction: Some(WireInteraction::Knocked),
-                    ..
-                }
-            )
+            && let WireLife::Alive {
+                interaction: Some(WireInteraction::Knocked { step, ticks_left }),
+                ..
+            } = player.life
         {
             pushed.push(player.pos.to_tiles());
+            knocks.push((step, ticks_left));
+            let Some(Life::Alive {
+                interaction:
+                    Some(Interaction::Knocked {
+                        step: served_step,
+                        ticks_left: served_left,
+                    }),
+                ..
+            }) = sim.player(me).map(|player| &player.life)
+            else {
+                panic!("the server pushes the player the snapshot shows as pushed");
+            };
+            assert_eq!(
+                ([step.x.to_bits(), step.y.to_bits()], ticks_left),
+                (
+                    [served_step.x.to_bits(), served_step.y.to_bits()],
+                    *served_left
+                ),
+                "the push on the wire is the push the server makes, bit for bit"
+            );
         }
         if roar_seen {
             break;
@@ -1460,5 +1483,434 @@ fn a_charge_its_dash_the_push_it_causes_and_the_roar_reach_the_wire_in_order() {
     assert!(
         steps.iter().all(|step| *step < 0.7),
         "the push is a slide in small steps, not one jump: {steps:?}"
+    );
+
+    // 3타일을 0.3초(6 Tick)에 밀려나므로 한 Tick에 0.5타일이고, 돌진의 방향입니다. 남은 걸음은 한 Tick에 하나씩 줄어서 0에 이릅니다.
+    let (lane_from, lane_to) = lane.expect("the lane was shown");
+    let toward = (lane_to.to_tiles() - lane_from.to_tiles()).normalize_or_zero();
+    let (first, _) = knocks[0];
+    assert!(
+        (Vec2::new(first.x, first.y) - toward * 0.5).length() < 0.01,
+        "half a tile along the lane: {first:?} against {toward:?}"
+    );
+    assert!(
+        knocks.iter().all(|(step, _)| *step == first),
+        "the step does not change while the push goes on"
+    );
+    let lefts: Vec<u32> = knocks.iter().map(|(_, left)| *left).collect();
+    assert_eq!(lefts, (0..=lefts[0]).rev().collect::<Vec<_>>(), "{lefts:?}");
+}
+
+/// 입장 안내와 스냅샷에서 만든 타일 지도입니다. 서버의 타일 지도와 같아야 합니다.
+fn assert_same_tiles(sim: &Sim, id: PlayerId) -> TileMap {
+    let welcome = Welcome::from_sim(
+        sim,
+        sim.player(id).expect("the player"),
+        &room(),
+        SeatToken([7; 16]),
+    );
+    let observed = Snapshot::from_sim(sim).tile_map(&welcome.world);
+    assert_eq!(&observed, sim.tiles());
+    observed
+}
+
+/// 같은 스냅샷에서 포탑과 상자를 뺀 타일 지도입니다. 포탑과 상자가 서버의 지도를 바꾸고 있다는 것을 보이려고 견줍니다.
+fn tiles_without_towers_and_chests(sim: &Sim, id: PlayerId) -> TileMap {
+    let welcome = Welcome::from_sim(
+        sim,
+        sim.player(id).expect("the player"),
+        &room(),
+        SeatToken([7; 16]),
+    );
+    Snapshot {
+        towers: vec![],
+        chests: vec![],
+        ..Snapshot::from_sim(sim)
+    }
+    .tile_map(&welcome.world)
+}
+
+#[test]
+fn the_camp_has_no_gather_nodes_in_its_tile_map_though_the_welcome_lists_them() {
+    let mut sim = Sim::new(Tuning::default(), Seed(1));
+    let id = sim.add_player().unwrap();
+    let welcome = Welcome::from_sim(&sim, sim.player(id).unwrap(), &room(), SeatToken([7; 16]));
+    let snapshot = Snapshot::from_sim(&sim);
+    assert!(matches!(snapshot.phase, WirePhase::Camp { .. }));
+    assert!(!welcome.world.nodes.is_empty());
+
+    let observed = assert_same_tiles(&sim, id);
+
+    // 입장 안내의 채집 지점을 야영지에서도 막으면 서버의 지도와 다릅니다.
+    let size = welcome.world.size.to_tiles();
+    let obstacles: Vec<_> = welcome
+        .world
+        .obstacles
+        .iter()
+        .map(|r| r.to_rect())
+        .collect();
+    let nodes: Vec<_> = welcome
+        .world
+        .nodes
+        .iter()
+        .map(|node| (caravan_rules::NodeId(node.id), node.tile.to_tile()))
+        .collect();
+    let with_nodes = TileMap::observed(
+        (size.x as u16, size.y as u16),
+        &obstacles,
+        welcome.world.wagon.to_rect(),
+        &nodes,
+        &[],
+        &[],
+    );
+    assert_ne!(with_nodes, observed);
+}
+
+#[test]
+fn the_start_of_an_expedition_blocks_the_gather_nodes_and_the_chests() {
+    let mut sim = sim_with(|_| {});
+    let id = sim.add_player().unwrap();
+    assert!(matches!(
+        Snapshot::from_sim(&sim).phase,
+        WirePhase::Day { .. }
+    ));
+    let observed = assert_same_tiles(&sim, id);
+    assert_ne!(
+        observed,
+        tiles_without_towers_and_chests(&sim, id),
+        "the chests of the first day block tiles"
+    );
+
+    // 야영지의 지도에 채집 지점이 더해진 것입니다.
+    let camp = Sim::new(Tuning::default(), Seed(1));
+    assert_ne!(&observed, camp.tiles());
+}
+
+#[test]
+fn a_chest_blocks_its_tile_until_it_is_opened() {
+    let mut sim = sim_with(|t| {
+        t.map.chest_sites = vec![Tile::new(47, 32)];
+        t.loot.chests_per_day = 1;
+        t.guards.per_chest = 0;
+        t.map.player_spawns = vec![Vec2::new(47.5, 33.6)];
+    });
+    let id = sim.add_player().unwrap();
+    let closed = assert_same_tiles(&sim, id);
+    assert_ne!(closed, tiles_without_towers_and_chests(&sim, id));
+
+    let opening = press(
+        PlayerInput {
+            interact: true,
+            ..PlayerInput::default()
+        },
+        id,
+    );
+    let open_ticks = sim.tuning().ticks(sim.tuning().loot.open_secs);
+    for _ in 0..open_ticks - 1 {
+        sim.step(&opening);
+        assert_same_tiles(&sim, id);
+    }
+    sim.step(&opening);
+    assert!(Snapshot::from_sim(&sim).chests.is_empty(), "it is open");
+    let opened = assert_same_tiles(&sim, id);
+    assert_eq!(opened, tiles_without_towers_and_chests(&sim, id));
+}
+
+#[test]
+fn a_tower_site_blocks_its_tile_and_so_does_the_tower_that_stands_there() {
+    let mut sim = sim_with(|_| {});
+    let builder = sim.add_player().unwrap();
+    let building = press(
+        PlayerInput {
+            build: true,
+            aim: AimDir::new(1.0, 0.0),
+            ..PlayerInput::default()
+        },
+        builder,
+    );
+    sim.step(&building);
+    let site = Snapshot::from_sim(&sim).towers[0];
+    assert!(matches!(site.state, WireTowerState::Building { .. }));
+    let building_map = assert_same_tiles(&sim, builder);
+    assert_ne!(building_map, tiles_without_towers_and_chests(&sim, builder));
+
+    for _ in 0..70 {
+        sim.step(&building);
+        assert_same_tiles(&sim, builder);
+    }
+    let standing = Snapshot::from_sim(&sim).towers[0];
+    assert!(matches!(standing.state, WireTowerState::Standing { .. }));
+    assert_eq!(standing.tile, site.tile);
+}
+
+#[test]
+fn a_destroyed_tower_no_longer_blocks_its_tile() {
+    let mut sim = sim_with(|t| {
+        a_monster_right_beside_the_wagon(t);
+        t.structures.watchtower.max_hp = 10;
+        t.structures.watchtower.build_secs = 0.1;
+        t.monsters.grunt.max_hp = 100_000;
+        t.monsters.grunt.attack_damage = 10;
+        t.monsters.grunt.aggro_range = 10.0;
+        t.nights.first_wave_delay_secs = 3.0;
+    });
+    let builder = sim.add_player().unwrap();
+    let other = sim.add_player().unwrap();
+    let building = press(
+        PlayerInput {
+            build: true,
+            aim: AimDir::new(0.0, 1.0),
+            ..PlayerInput::default()
+        },
+        builder,
+    );
+    step(&mut sim, &building, 5);
+    assert_eq!(Snapshot::from_sim(&sim).towers.len(), 1);
+    assert_ne!(
+        assert_same_tiles(&sim, other),
+        tiles_without_towers_and_chests(&sim, other)
+    );
+    sim.remove_player(builder);
+
+    for _ in 0..200 {
+        sim.step(&PlayerInputs::new());
+        assert_same_tiles(&sim, other);
+    }
+    assert!(Snapshot::from_sim(&sim).towers.is_empty());
+    assert_eq!(
+        assert_same_tiles(&sim, other),
+        tiles_without_towers_and_chests(&sim, other)
+    );
+}
+
+#[test]
+fn the_result_screen_keeps_the_tile_map_of_the_expedition_and_the_next_expedition_starts_with_a_fresh_one()
+ {
+    let mut sim = sim_with(|t| {
+        t.camp.debrief_secs = 5.0;
+        t.wagon.max_hp = 1;
+        t.monsters.grunt.aggro_range = 0.1;
+        a_monster_right_beside_the_wagon(t);
+    });
+    let id = sim.add_player().unwrap();
+    let none = PlayerInputs::new();
+    for _ in 0..100 {
+        sim.step(&none);
+        if matches!(Snapshot::from_sim(&sim).phase, WirePhase::Debrief { .. }) {
+            break;
+        }
+    }
+    assert!(matches!(
+        Snapshot::from_sim(&sim).phase,
+        WirePhase::Debrief { .. }
+    ));
+    assert_same_tiles(&sim, id);
+    // 수치가 야영지를 건너뛰고 곧바로 원정을 시작하게 하므로, 결과 화면이 끝나면 둘째 원정의 낮이 시작됩니다.
+    step(&mut sim, &none, 110);
+    assert_eq!(Snapshot::from_sim(&sim).expedition, 2);
+    assert_same_tiles(&sim, id);
+}
+
+/// 서버가 입장 안내에 싣는 이동의 수치로 만든 `MotionTuning`이 서버가 이동을 계산하는 수치와 같습니다. 수치표를 바꾼 서버에서도 클라이언트가 같은 계산을 하는 까닭입니다.
+#[test]
+fn the_motion_tuning_in_the_welcome_is_the_tuning_the_server_moves_by() {
+    for change in [(|_: &mut Tuning| {}) as fn(&mut Tuning), |t| {
+        t.tick_hz = 30;
+        t.player.speed = 5.5;
+        t.player.crawl_speed = 1.1;
+        t.player.radius = 0.4;
+        t.sprint.speed_multiplier = 2.0;
+        t.sprint.sprint_secs = 3.0;
+        t.sprint.refill_secs = 7.0;
+        t.effects.swift_speed_factor = 1.7;
+    }] {
+        let mut tuning = Tuning::default();
+        change(&mut tuning);
+        tuning.validate().expect("the numbers are valid");
+        let mut sim = Sim::new(tuning.clone(), Seed(1));
+        let id = sim.add_player().expect("the room has space");
+        let welcome = Welcome::from_sim(
+            &sim,
+            sim.player(id).expect("the player"),
+            &room(),
+            SeatToken([7; 16]),
+        );
+
+        assert_eq!(welcome.motion_tuning(), Ok(tuning.motion()));
+        assert_eq!(welcome.motion_tuning(), Ok(sim.tuning().motion()));
+    }
+}
+
+/// 플레이어 한 명이 있는 원정의 방과 입장 안내의 이동 수치입니다.
+fn lone_player() -> (Sim, PlayerId, caravan_rules::MotionTuning) {
+    let mut sim = sim_with(|_| {});
+    let id = sim.add_player().expect("the room has space");
+    let welcome = Welcome::from_sim(
+        &sim,
+        sim.player(id).expect("the player"),
+        &room(),
+        SeatToken([7; 16]),
+    );
+    let motion = welcome.motion_tuning().expect("the tuning is valid");
+    (sim, id, motion)
+}
+
+fn wire_of(sim: &Sim, id: PlayerId) -> WirePlayer {
+    *Snapshot::from_sim(sim)
+        .players
+        .iter()
+        .find(|player| player.id == id.0)
+        .expect("the player is in the snapshot")
+}
+
+/// 걷고 달리는 동안 Tick마다 스냅샷에서 되살린 이동 상태가 서버의 이동 상태와 같습니다. 게이지는 중간 값과 달릴 수 없는 낮은 값을 지납니다.
+#[test]
+fn the_motion_restored_while_walking_and_sprinting_is_the_motion_of_the_server_bit_for_bit() {
+    let (mut sim, id, motion) = lone_player();
+    let mut inputs = PlayerInputs::new();
+    let mut gauges = Vec::new();
+    for tick in 0..400u32 {
+        let (x, y) = [(1.0, 0.0), (0.7, 0.7), (0.0, -1.0), (0.0, 0.0)][(tick / 23 % 4) as usize];
+        inputs.insert(
+            id,
+            PlayerInput {
+                move_dir: MoveDir::new(x, y),
+                aim: AimDir::new(x, y),
+                sprint: tick % 120 < 90,
+                ..PlayerInput::default()
+            },
+        );
+        sim.step(&inputs);
+
+        let restored = wire_of(&sim, id).to_motion(&motion);
+        let served = sim.player(id).expect("the player").motion();
+        assert_restored_is_served(&restored, &served, &format!("tick {tick}"));
+        if let Condition::Alive { stamina, .. } = served.condition {
+            gauges.push(stamina.points());
+        }
+    }
+    assert!(
+        gauges.iter().any(|points| (200..16_000).contains(points)),
+        "a gauge that is neither full nor empty"
+    );
+    assert!(gauges.iter().any(|points| *points < 200), "a spent gauge");
+}
+
+/// 이동을 정하는 값마다 스냅샷에서 되살린 상태가 그 값을 담습니다. 한 값을 빠뜨리면 그 값이 다른 때마다 이동의 계산이 서버와 어긋납니다.
+#[test]
+fn every_value_the_movement_reads_is_restored_from_the_wire() {
+    let (sim, id, motion) = lone_player();
+    let base = wire_of(&sim, id);
+    let alive = |change: &dyn Fn(&mut WireLife)| {
+        let mut wire = base;
+        wire.motion.pos = WireVec2::new(12.345_678, 7.654_321);
+        wire.motion.stamina_points = 123;
+        change(&mut wire.life);
+        wire.to_motion(&motion)
+    };
+    let condition = |work, swift| Condition::Alive {
+        stamina: Stamina::from_points(123, &motion),
+        work,
+        swift,
+    };
+
+    let free = alive(&|_| {});
+    assert_eq!(
+        bits(free.pos),
+        bits(Vec2::new(12.345_678, 7.654_321)),
+        "the exact position, not the 1/128 grid"
+    );
+    assert_eq!(free.condition, condition(Work::Free, false));
+
+    let swift = alive(&|life| {
+        if let WireLife::Alive { buffs, .. } = life {
+            buffs.swift = true;
+        }
+    });
+    assert_eq!(swift.condition, condition(Work::Free, true));
+    let haste = alive(&|life| {
+        if let WireLife::Alive { buffs, .. } = life {
+            buffs.haste = true;
+        }
+    });
+    assert_eq!(
+        haste.condition,
+        condition(Work::Free, false),
+        "the attack speed buff does not move anybody faster"
+    );
+
+    for interaction in [
+        WireInteraction::Reviving {
+            target: 2,
+            progress: 0.5,
+        },
+        WireInteraction::Repairing {
+            target: WireRepairTarget::Wagon,
+            stash_short: true,
+        },
+        WireInteraction::Repairing {
+            target: WireRepairTarget::Tower { tower: 1 },
+            stash_short: false,
+        },
+        WireInteraction::Building { tower: 1 },
+        WireInteraction::Gathering { node: 1 },
+        WireInteraction::Opening {
+            chest: 1,
+            progress: 0.25,
+        },
+    ] {
+        let busy = alive(&|life| {
+            if let WireLife::Alive {
+                interaction: slot, ..
+            } = life
+            {
+                *slot = Some(interaction);
+            }
+        });
+        assert_eq!(
+            busy.condition,
+            condition(Work::Busy, false),
+            "{interaction:?}"
+        );
+    }
+
+    let knocked = alive(&|life| {
+        if let WireLife::Alive { interaction, .. } = life {
+            *interaction = Some(WireInteraction::Knocked {
+                step: WireVec2::new(0.5, -0.123_456_7),
+                ticks_left: 3,
+            });
+        }
+    });
+    let Condition::Alive {
+        work: Work::Knocked { step, ticks_left },
+        ..
+    } = knocked.condition
+    else {
+        panic!("knocked, got {:?}", knocked.condition);
+    };
+    assert_eq!(
+        (bits(step), ticks_left),
+        (bits(Vec2::new(0.5, -0.123_456_7)), 3),
+        "the step is not rounded to the grid and the steps left are kept"
+    );
+
+    let downed = alive(&|life| {
+        *life = WireLife::Downed {
+            bleed_secs_left: 10.0,
+            revive_progress: None,
+        }
+    });
+    assert_eq!(downed.condition, Condition::Downed);
+    let dead = alive(&|life| *life = WireLife::Dead);
+    assert_eq!(dead.condition, Condition::Dead);
+
+    let mut quarter_turn = base;
+    quarter_turn.facing = WireAngle(64);
+    let turned = quarter_turn.to_motion(&motion);
+    assert!(
+        turned.facing.distance(Vec2::new(0.0, 1.0)) < 1e-5,
+        "a quarter turn faces north: {:?}",
+        turned.facing
     );
 }
