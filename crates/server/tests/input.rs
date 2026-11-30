@@ -83,11 +83,11 @@ fn holding_sprint_makes_a_player_run_1_6_times_as_far_and_spends_stamina_in_ever
         START_X + 5.0 * STEP * 1.6,
         "five ticks at the sprint speed",
     );
-    let WireLife::Alive { stamina, .. } = player(&seen_by_b, a_id).life else {
+    let WireLife::Alive { stamina_points, .. } = player(&seen_by_b, a_id).life else {
         panic!("alive");
     };
-    // 가득 찬 게이지로 80 Tick을 달리므로, 5 Tick을 달리면 6.25퍼센트가 줄어서 93.75퍼센트이고, 스냅샷은 내림해서 93을 보냅니다.
-    assert_eq!(stamina, 93);
+    // 가득 찬 게이지(16,000점)로 80 Tick을 달리므로, 달리는 Tick마다 200점이 줄어서 5 Tick을 달리면 15,000점이 남습니다.
+    assert_eq!(stamina_points, 15_000);
     assert_eq!(last_snapshot(&mut a), seen_by_b, "both members see it");
 }
 

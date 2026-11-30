@@ -6,7 +6,8 @@
 //! 이 파일은 게임 상태가 아니라 고정된 설정을 전송 형식으로 바꿉니다. 게임 상태를 바꾸는 곳은 `Snapshot::from_sim` 하나입니다.
 
 use caravan_rules::{
-    Delivery, Finale, MonsterKind, Player, Sim, StructureKind, Vec2, WeaponKind, nodes_of,
+    Delivery, Finale, MonsterKind, MotionParts, MotionTuning, Player, Sim, StructureKind, Vec2,
+    WeaponKind, nodes_of,
 };
 use serde::{Deserialize, Serialize};
 
@@ -50,8 +51,11 @@ pub struct WorldInfo {
     /// 채집 지점의 위치입니다. 번호가 작은 지점부터이고, 원정 동안 바뀌지 않습니다. 남은 양은 스냅샷에 실립니다.
     /// 야영지에는 채집 지점이 없지만, 야영지에서 입장한 클라이언트도 원정이 시작될 때 그릴 수 있게 원정의 지점을 싣습니다.
     pub nodes: Vec<NodeInfo>,
-    /// 플레이어를 그리는 원의 반지름(타일)입니다.
+    /// 플레이어의 몸을 그리고 충돌을 계산하는 원의 반지름(타일)입니다.
     pub player_radius: f32,
+    /// 플레이어의 이동을 계산하는 수치 가운데 입장 안내의 다른 곳에 없는 것입니다. 반지름은 `player_radius`, Tick 속도는 `Welcome::tick_hz`에 있습니다.
+    /// `Welcome::motion_tuning`이 이 값과 그 둘로 서버와 같은 이동의 수치를 만듭니다.
+    pub motion: WireMotionTuning,
     /// 몬스터 종류마다 하나씩입니다. 새 종류가 생기면 항목이 늘어납니다.
     pub monster_kinds: Vec<MonsterKindInfo>,
     /// 무기 종류마다 하나씩입니다. 클라이언트가 공격 효과를 수치표의 값으로 그리게 하려고 보냅니다. 새 무기가 생기면 항목이 늘어납니다.
@@ -71,6 +75,47 @@ pub struct BossInfo {
     pub slam_radius: f32,
     /// 돌진의 띠의 폭(타일)입니다.
     pub charge_width: f32,
+}
+
+/// 이동을 계산하는 수치입니다. 서버가 이동을 계산하는 수치(`MotionTuning`)와 같은 값입니다.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WireMotionTuning {
+    /// 걷는 속도(초당 타일)입니다.
+    pub walk_speed: f32,
+    /// 쓰러진 플레이어가 기는 속도(초당 타일)입니다.
+    pub crawl_speed: f32,
+    /// 달리는 속도는 걷는 속도에 이 값을 곱한 값입니다.
+    pub sprint_multiplier: f32,
+    /// 이동 속도 버프는 걷거나 달리는 속도에 이 값을 곱합니다.
+    pub swift_multiplier: f32,
+    /// 가득 찬 게이지로 달릴 수 있는 Tick 수입니다.
+    pub sprint_ticks: u32,
+    /// 빈 게이지가 가득 차는 데 걸리는 Tick 수입니다.
+    pub refill_ticks: u32,
+}
+
+impl WireMotionTuning {
+    /// `MotionParts`의 필드를 모두 이름으로 받으므로, 이동의 수치가 늘면 여기서 컴파일되지 않고 무엇을 실을지 정하게 됩니다.
+    fn of(parts: MotionParts) -> WireMotionTuning {
+        let MotionParts {
+            tick_hz: _,
+            radius: _,
+            walk_speed,
+            crawl_speed,
+            sprint_multiplier,
+            swift_multiplier,
+            sprint_ticks,
+            refill_ticks,
+        } = parts;
+        WireMotionTuning {
+            walk_speed,
+            crawl_speed,
+            sprint_multiplier,
+            swift_multiplier,
+            sprint_ticks,
+            refill_ticks,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -147,6 +192,29 @@ impl WorldInfo {
 }
 
 impl Welcome {
+    /// 이 입장 안내가 알리는, 서버와 같은 이동의 수치입니다. 이동의 전제를 지키지 않는 수치는 이유를 설명하는 영어 문장으로 거절합니다.
+    /// 입장 안내에서 `MotionParts`를 만드는 곳은 이 함수 하나이고(서버는 규칙의 `Tuning::motion`으로 만듭니다) 필드를 모두 이름으로 받으므로, 이동의 수치가 늘면 여기서 컴파일되지 않고 어디서 읽을지 정하게 됩니다.
+    pub fn motion_tuning(&self) -> Result<MotionTuning, String> {
+        let WireMotionTuning {
+            walk_speed,
+            crawl_speed,
+            sprint_multiplier,
+            swift_multiplier,
+            sprint_ticks,
+            refill_ticks,
+        } = self.world.motion;
+        MotionTuning::new(MotionParts {
+            tick_hz: self.tick_hz,
+            radius: self.world.player_radius,
+            walk_speed,
+            crawl_speed,
+            sprint_multiplier,
+            swift_multiplier,
+            sprint_ticks,
+            refill_ticks,
+        })
+    }
+
     /// `you`가 코드가 `room`인 방에 들어온 직후의 `sim`에서 입장 안내를 만듭니다. `token`은 `you`의 자리의 표식입니다.
     pub fn from_sim(sim: &Sim, you: &Player, room: &RoomCode, token: SeatToken) -> Welcome {
         let tuning = sim.tuning();
@@ -178,6 +246,7 @@ impl Welcome {
                     })
                     .collect(),
                 player_radius: tuning.player.radius,
+                motion: WireMotionTuning::of(tuning.motion().parts()),
                 monster_kinds: MonsterKind::ALL
                     .iter()
                     .map(|&kind| {

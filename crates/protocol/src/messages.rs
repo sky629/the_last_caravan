@@ -3,6 +3,7 @@
 //! 전송 형식(postcard)은 열거형의 변형을 이름이 아니라 선언 순서의 번호로 기록합니다.
 //! 따라서 변형의 순서를 바꾸면 이전 빌드와 호환되지 않습니다. 새 변형은 끝에 추가하고, 형식이 바뀌면 `PROTOCOL_VERSION`을 올립니다.
 
+use caravan_rules::{AimDir, MoveDir, PlayerInput};
 use serde::{Deserialize, Serialize};
 
 use crate::report::WireReport;
@@ -12,7 +13,7 @@ use crate::snapshot::Snapshot;
 use crate::welcome::Welcome;
 
 /// 전송 형식이 바뀔 때 올리는 번호입니다. 서버는 다른 번호로 입장을 요청한 클라이언트를 거절합니다.
-pub const PROTOCOL_VERSION: u32 = 21;
+pub const PROTOCOL_VERSION: u32 = 22;
 
 /// 클라이언트에서 서버로 가는 메시지입니다. 이 열거형이 클라이언트가 서버에 할 수 있는 말의 전부입니다.
 /// 위치, 피해량, 공격 대상, 명중 여부는 어디에도 없습니다. 서버가 모든 결과를 판정합니다.
@@ -38,7 +39,7 @@ pub enum ClientMsg {
 /// 플레이어가 한 Tick 동안 요청하는 조작입니다. 클라이언트가 서버에 보내는 게임 정보는 이 열세 필드가 전부입니다.
 /// 필드를 더하려면 이 구조체를 고쳐야 하므로 변경이 바로 드러납니다. 위치나 피해량 같은 필드를 넣어서는 안 됩니다.
 ///
-/// 값은 믿을 수 없는 입력입니다. 서버가 `caravan_rules`의 `MoveDir::new`와 `AimDir::new`로 검사하고 고칩니다.
+/// 값은 믿을 수 없는 입력입니다. `into_rules`가 `caravan_rules`의 `MoveDir::new`와 `AimDir::new`로 검사하고 고칩니다.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct InputMsg {
     /// 클라이언트가 입력을 보낼 때마다 1씩 늘리는 순서 번호입니다. 서버는 이미 받은 번호보다 크지 않은 입력을 버립니다.
@@ -75,7 +76,30 @@ pub struct InputMsg {
     pub drop_weapon: bool,
 }
 
-/// 입력의 방향 벡터입니다. 서버가 검사하기 전의 값이므로 NaN이나 무한대일 수 있습니다.
+impl InputMsg {
+    /// 메시지의 값을 규칙이 받는 값으로 바꿉니다. 믿을 수 없는 값(NaN, 무한대, 너무 긴 방향)은 여기서 고쳐집니다.
+    /// 서버는 받은 메시지를 이 함수로 바꿉니다. 서버 밖에서 같은 메시지로 이동을 계산하려면 이 함수로 바꿔야 서버와 같은 입력이 됩니다.
+    pub fn into_rules(self) -> PlayerInput {
+        PlayerInput {
+            seq: self.seq,
+            move_dir: MoveDir::new(self.move_dir.x, self.move_dir.y),
+            aim: AimDir::new(self.aim.x, self.aim.y),
+            attack: self.attack,
+            interact: self.interact,
+            interact_pressed: self.interact_pressed,
+            build: self.build,
+            sprint: self.sprint,
+            switch_weapon: self.switch_weapon,
+            toggle_ready: self.toggle_ready,
+            confirm: self.confirm,
+            cycle_tower: self.cycle_tower,
+            drop_weapon: self.drop_weapon,
+        }
+    }
+}
+
+/// 실수 둘로 정확히 싣는 벡터입니다. 입력의 방향, 플레이어의 정확한 위치와 밀려나는 걸음에 씁니다.
+/// 받는 쪽이 검사하기 전의 값이므로 NaN이나 무한대일 수 있습니다.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct WireVec2 {
     pub x: f32,
@@ -125,4 +149,87 @@ pub enum RejectReason {
     BadName,
     /// 서버가 둘 수 있는 방의 수(`ServerLimits::max_rooms`)에 닿아서 새 방을 만들 수 없습니다. 있는 방에는 들어갈 수 있습니다.
     ServerFull,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use caravan_rules::Vec2;
+
+    #[test]
+    fn a_direction_that_cannot_be_trusted_becomes_one_the_rules_accept() {
+        let hostile = InputMsg {
+            move_dir: WireVec2::new(f32::NAN, 1.0),
+            aim: WireVec2::new(f32::INFINITY, 0.0),
+            ..InputMsg::default()
+        }
+        .into_rules();
+        assert_eq!(hostile.move_dir.get(), Vec2::ZERO);
+        assert_eq!(hostile.aim.get(), None);
+
+        let long = InputMsg {
+            move_dir: WireVec2::new(3.0, 4.0),
+            aim: WireVec2::new(0.0, 5.0),
+            ..InputMsg::default()
+        }
+        .into_rules();
+        assert_eq!(long.move_dir.get(), Vec2::new(0.6, 0.8));
+        assert_eq!(long.aim.get(), Some(Vec2::new(0.0, 1.0)));
+
+        let none = InputMsg::default().into_rules();
+        assert_eq!(none.aim.get(), None, "no aim keeps the facing");
+    }
+
+    #[test]
+    fn every_field_of_the_message_reaches_the_rules_as_itself_and_as_nothing_else() {
+        let neutral = InputMsg::default().into_rules();
+        assert_eq!(neutral, PlayerInput::default());
+
+        let seq = InputMsg {
+            seq: 41,
+            ..InputMsg::default()
+        };
+        assert_eq!(seq.into_rules().seq, 41);
+        let move_dir = InputMsg {
+            move_dir: WireVec2::new(0.5, -0.25),
+            ..InputMsg::default()
+        };
+        assert_eq!(
+            move_dir.into_rules(),
+            PlayerInput {
+                move_dir: MoveDir::new(0.5, -0.25),
+                ..neutral
+            }
+        );
+        let aim = InputMsg {
+            aim: WireVec2::new(0.0, -2.0),
+            ..InputMsg::default()
+        };
+        assert_eq!(
+            aim.into_rules(),
+            PlayerInput {
+                aim: AimDir::new(0.0, -1.0),
+                ..neutral
+            }
+        );
+
+        // 버튼은 하나씩만 눌렀을 때 규칙에서도 그 버튼 하나만 눌려 있습니다.
+        let pressed = |press: fn(&mut InputMsg), expect: fn(&mut PlayerInput)| {
+            let mut msg = InputMsg::default();
+            press(&mut msg);
+            let mut expected = PlayerInput::default();
+            expect(&mut expected);
+            assert_eq!(msg.into_rules(), expected, "{msg:?}");
+        };
+        pressed(|m| m.attack = true, |i| i.attack = true);
+        pressed(|m| m.interact = true, |i| i.interact = true);
+        pressed(|m| m.interact_pressed = true, |i| i.interact_pressed = true);
+        pressed(|m| m.build = true, |i| i.build = true);
+        pressed(|m| m.sprint = true, |i| i.sprint = true);
+        pressed(|m| m.switch_weapon = true, |i| i.switch_weapon = true);
+        pressed(|m| m.toggle_ready = true, |i| i.toggle_ready = true);
+        pressed(|m| m.confirm = true, |i| i.confirm = true);
+        pressed(|m| m.cycle_tower = true, |i| i.cycle_tower = true);
+        pressed(|m| m.drop_weapon = true, |i| i.drop_weapon = true);
+    }
 }

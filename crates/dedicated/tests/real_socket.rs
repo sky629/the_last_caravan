@@ -225,7 +225,7 @@ fn input_from_one_socket_moves_that_player_in_the_snapshots_of_the_other_socket(
 
     let both_in_room = |snapshot: &Snapshot| snapshot.players.len() == 2;
     let before = b.snapshot_where(Duration::from_secs(5), both_in_room);
-    let start_x = before.players[0].pos.to_tiles().x;
+    let start_x = before.players[0].pos.x;
 
     a.send(&ClientMsg::Input(InputMsg {
         seq: 1,
@@ -237,14 +237,13 @@ fn input_from_one_socket_moves_that_player_in_the_snapshots_of_the_other_socket(
         snapshot
             .players
             .iter()
-            .any(|p| p.id == a_id && p.pos.to_tiles().x > start_x + 0.5)
+            .any(|p| p.id == a_id && p.pos.x > start_x + 0.5)
     });
     let seen_a = moved.players.iter().find(|p| p.id == a_id).unwrap();
     let seen_b = moved.players.iter().find(|p| p.id == b_id).unwrap();
     assert_eq!(seen_a.last_input_seq, 1, "the server applied A's input");
     assert_eq!(
-        seen_b.pos.to_tiles().x,
-        before.players[1].pos.to_tiles().x,
+        seen_b.pos.x, before.players[1].pos.x,
         "B, who sent nothing, did not move"
     );
 }

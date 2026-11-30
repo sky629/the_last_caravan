@@ -239,8 +239,8 @@ fn bar_of(scene: &Scene) -> ControlBar {
         .sim
         .player(scene.me)
         .expect("the player is in the room");
-    let world = Welcome::from_sim(&scene.sim, you, &room(), SeatToken([7; 16])).world;
-    ControlBar::of(me, &frame, &world, Lang::En)
+    let welcome = Welcome::from_sim(&scene.sim, you, &room(), SeatToken([7; 16]));
+    ControlBar::of(me, &frame, &welcome, Lang::En)
 }
 
 /// 바에서 이 키의 칸이 밝은지 봅니다. 칸이 없으면 어두운 것으로 칩니다.

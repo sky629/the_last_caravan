@@ -21,7 +21,7 @@ use crate::stage::Stage;
 use crate::structures::{self, Tower, Wagon};
 use crate::tuning::{MapSpec, Start, Tuning};
 use crate::weapon;
-use crate::world::{Ctx, Layout, World};
+use crate::world::{Ctx, Layout, TileMap, World};
 
 /// 방 하나의 게임입니다. 바깥 코드는 `&Sim`으로 상태를 읽고,
 /// `add_player`, `remove_player`, `step`으로만 상태를 바꿉니다.
@@ -441,6 +441,11 @@ impl Sim {
         self.world.nodes.iter()
     }
 
+    /// 서버가 이동 계산에 쓰는 타일 지도입니다. 서버 밖에서 `TileMap::observed`로 만든 지도와 견줄 때 읽습니다.
+    pub fn tiles(&self) -> &TileMap {
+        &self.world.tiles
+    }
+
     /// 지금 놓여 있는 무기 상자를 번호가 작은 상자부터 차례로 돌려줍니다. 낮에만 있습니다.
     pub fn chests(&self) -> impl Iterator<Item = &Chest> {
         self.world.chests.iter()
@@ -547,11 +552,6 @@ impl Sim {
     /// 테스트가 개체를 원하는 자리에 놓을 때만 씁니다.
     pub(crate) fn world_mut(&mut self) -> &mut World {
         &mut self.world
-    }
-
-    /// 모의 전투의 플레이어가 길을 찾으려고 타일 지도를 읽을 때만 씁니다.
-    pub(crate) fn tiles(&self) -> &crate::world::TileMap {
-        &self.world.tiles
     }
 
     /// 원정 중인 방의 단계를 바꿉니다. 원정 중이 아니면 테스트가 잘못 만든 것이므로 멈춥니다.

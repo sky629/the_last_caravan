@@ -1,6 +1,8 @@
 //! 몬스터 300마리, 포탑 40개(상한), 플레이어 4명이 있는 스냅샷의 크기가 정해 둔 한계 안인지 확인합니다.
 //!
-//! 한계는 측정한 크기보다 3%에서 6% 큰 값입니다. 한계를 넘으면 접속 하나가 쓰는 대역폭이 늘어난 것이므로, 다음 단계의 설계를 다시 정해야 합니다.
+//! 한계는 측정한 크기보다 큰 값입니다. 가장 나쁜 경우를 모두 겹친 스냅샷(`everything_at_once`)은 기본 수치의 서버에서 3,929바이트이고 한계보다 21바이트 작습니다.
+//! 게이지의 점수가 3바이트가 되는 수치(30Hz에 달리기 5초, 60Hz)의 서버에서는 플레이어마다 1바이트가 늘어서 3,933바이트이고 한계보다 17바이트 작습니다.
+//! 한계를 넘으면 접속 하나가 쓰는 대역폭이 늘어난 것이므로, 다음 단계의 설계를 다시 정해야 합니다.
 
 use caravan_protocol::{
     ClientMsg, PROTOCOL_VERSION, PlayerName, RoomCode, ServerLimits, ServerMsg, Snapshot, WireAim,
@@ -8,9 +10,13 @@ use caravan_protocol::{
     WireLife, WireLoadout, WireMember, WireMonster, WireMonsterEffects, WireMonsterKind,
     WireMonsterStatus, WireNightStep, WireNode, WirePhase, WirePile, WirePlayer, WirePos,
     WireProjectile, WirePrompt, WireRecordRow, WireReport, WireRoster, WireShot, WireStruck,
-    WireStructureKind, WireTile, WireTower, WireTowerState, WireWagon, WireWeaponKind,
+    WireStructureKind, WireTile, WireTower, WireTowerState, WireVec2, WireWagon, WireWeaponKind,
     encode_client, encode_server,
 };
+use caravan_rules::{Stamina, Tuning};
+
+/// 기본 수치에서 가득 찬 게이지의 점수입니다. 가변 길이 정수로 2바이트입니다.
+const DEFAULT_FULL_GAUGE: u32 = 16_000;
 
 /// 세 효과가 모두 걸린 몬스터의 종류와 효과입니다. 효과가 크기를 늘리지 않는다는 것을 가장 큰 경우로 확인하려고 모든 몬스터가 이 상태입니다.
 fn afflicted_grunt() -> WireMonsterStatus {
@@ -29,7 +35,8 @@ fn crowded_snapshot(first_id: u32, monsters: u32, projectiles: u32) -> Snapshot 
     let player = |id: u32, life: WireLife| WirePlayer {
         id,
         team: 0,
-        pos: WirePos { x: 1536, y: 1216 },
+        // 위치의 실수 둘은 값과 관계없이 8바이트입니다.
+        pos: WireVec2::new(12.345, 9.5),
         facing: WireAngle(200),
         life,
         last_input_seq: 100_000,
@@ -106,7 +113,7 @@ fn crowded_snapshot(first_id: u32, monsters: u32, projectiles: u32) -> Snapshot 
                     hp: 70,
                     max_hp: 100,
                     carried: 4,
-                    stamina: 60,
+                    stamina_points: 9_600,
                     interaction: Some(WireInteraction::Reviving {
                         target: 2,
                         progress: 0.5,
@@ -128,7 +135,7 @@ fn crowded_snapshot(first_id: u32, monsters: u32, projectiles: u32) -> Snapshot 
                     hp: 100,
                     max_hp: 100,
                     carried: 10,
-                    stamina: 100,
+                    stamina_points: DEFAULT_FULL_GAUGE,
                     interaction: None,
                     build_refusal: None,
                     buffs: WireBuffs::NONE,
@@ -179,11 +186,11 @@ fn encoded_len(snapshot: Snapshot) -> usize {
 }
 
 /// 300마리 스냅샷 하나의 한계(바이트)입니다. 몬스터 번호가 16383 이하일 때, 몬스터 하나는 9바이트이므로 300마리가 2700바이트입니다.
-/// 서 있는 포탑 하나가 사격 중일 때 13바이트이므로 40개가 520바이트이고, 나머지(플레이어 4명, 마차, 채집 지점, 바닥의 무기 4개, 머리)가 약 170바이트입니다.
+/// 서 있는 포탑 하나가 사격 중일 때 13바이트이므로 40개가 520바이트이고, 나머지(플레이어 4명, 마차, 채집 지점, 바닥의 무기 4개, 머리)가 약 190바이트입니다.
 /// 이 한계 아래에서 가장 큰 경우는 `the_worst_case_...` 시험이 확인합니다.
 const BOUND_BYTES: usize = 3_600;
 /// 몬스터 번호가 16384 이상이면 번호가 3바이트가 되어 몬스터 하나가 10바이트입니다. 오래 이어진 방에서 이 크기가 됩니다.
-/// 포탑이 쏜 몬스터의 번호도 3바이트가 되어 측정값은 3,729바이트이고, 한계가 6% 큽니다.
+/// 포탑이 쏜 몬스터의 번호도 3바이트가 되어 측정값은 3,747바이트이고, 한계가 5% 큽니다.
 const BOUND_BYTES_WITH_LARGE_IDS: usize = 3_950;
 
 #[test]
@@ -333,7 +340,7 @@ fn alive_with(buffs: WireBuffs) -> WireLife {
         hp: 100,
         max_hp: 100,
         carried: 10,
-        stamina: 100,
+        stamina_points: DEFAULT_FULL_GAUGE,
         interaction: None,
         build_refusal: None,
         buffs,
@@ -356,7 +363,7 @@ fn four_alive_players_with_both_buffs_stay_under_the_bound() {
 
 #[test]
 fn the_buffs_of_an_alive_player_cost_two_bytes_whether_or_not_it_has_any() {
-    // 살아 있는 플레이어의 생명 상태는 변형 1, HP 1, 최대 HP 1, 든 자원 1, 달리기 게이지 1, 상호작용 없음 1, 건설 거절 없음 1, 버프 2로 9바이트이고,
+    // 살아 있는 플레이어의 생명 상태는 변형 1, HP 1, 최대 HP 1, 든 자원 1, 달리기 게이지의 점수 2, 상호작용 없음 1, 건설 거절 없음 1, 버프 2로 10바이트이고,
     // 죽은 플레이어는 변형 1바이트입니다. 네 번째 플레이어가 죽어 있는 기준 상황에서 그 플레이어를 살립니다.
     let dead = encoded_len(crowded_snapshot(10_000, 300, 0));
     for buffs in [
@@ -368,7 +375,7 @@ fn the_buffs_of_an_alive_player_cost_two_bytes_whether_or_not_it_has_any() {
     ] {
         let mut snapshot = crowded_snapshot(10_000, 300, 0);
         snapshot.players[3].life = alive_with(buffs);
-        assert_eq!(encoded_len(snapshot) - dead, 8, "{buffs:?}");
+        assert_eq!(encoded_len(snapshot) - dead, 9, "{buffs:?}");
     }
 }
 
@@ -613,8 +620,10 @@ fn the_worst_case_with_the_boss_and_every_other_worst_case_at_once_stays_under_b
     }
 }
 
-#[test]
-fn large_ids_with_the_boss_and_every_other_worst_case_at_once_stay_under_the_large_id_bound() {
+/// 몬스터 번호가 16384 이상이면서 가장 나쁜 경우가 모두 겹친 스냅샷입니다. 보스가 돌진을 예고하고, 플레이어 넷이 모두 살아 있고 두 버프를 가지고 돌진에 밀려나는 중이며,
+/// 소총의 사격 선 넷, 바닥의 무기 아홉, 탄환 8개가 있습니다. 플레이어의 번호와 대상의 번호와 보스의 HP도 한 바이트씩 더 드는 크기입니다.
+/// 플레이어마다 가득 찬 게이지(`full_gauge`점)를 가집니다.
+fn everything_at_once(full_gauge: u32) -> Snapshot {
     let mut snapshot = crowded_snapshot(20_000, 300, 8);
     for (i, player) in snapshot.players.iter_mut().enumerate() {
         player.last_attack = Some(WireAttack {
@@ -640,8 +649,17 @@ fn large_ids_with_the_boss_and_every_other_worst_case_at_once_stay_under_the_lar
     // 네 명이 모두 돌진에 맞아 밀려나는 중이고, 플레이어의 번호도 세 바이트가 되는 크기입니다.
     for (i, player) in snapshot.players.iter_mut().enumerate() {
         player.id = 20_000 + i as u32;
-        if let WireLife::Alive { interaction, .. } = &mut player.life {
-            *interaction = Some(WireInteraction::Knocked);
+        if let WireLife::Alive {
+            interaction,
+            stamina_points,
+            ..
+        } = &mut player.life
+        {
+            *stamina_points = full_gauge;
+            *interaction = Some(WireInteraction::Knocked {
+                step: WireVec2::new(0.5, -0.25),
+                ticks_left: 6,
+            });
         }
     }
     let act = WireBossAct::Charge {
@@ -661,12 +679,59 @@ fn large_ids_with_the_boss_and_every_other_worst_case_at_once_stay_under_the_lar
             act,
         }),
     };
+    snapshot
+}
 
-    let size = encoded_len(snapshot);
+#[test]
+fn large_ids_with_the_boss_and_every_other_worst_case_at_once_stay_under_the_large_id_bound() {
+    let size = encoded_len(everything_at_once(DEFAULT_FULL_GAUGE));
     println!(
         "boss charge, 3-byte ids, 4 pushed players, 4 rifle traces, 9 weapons, 8 arrows, both buffs: {size} bytes"
     );
     assert!(size < BOUND_BYTES_WITH_LARGE_IDS, "{size} bytes");
+}
+
+/// 가득 찬 게이지의 점수는 가득 찬 게이지로 달릴 수 있는 Tick 수에 빈 게이지가 가득 차는 데 걸리는 Tick 수를 곱한 값이므로, Tick 속도가 높거나 달리는 시간이 길면 커집니다.
+fn full_gauge_of(tuning: &Tuning) -> u32 {
+    tuning.validate().expect("the server's numbers are valid");
+    Stamina::from_points(u32::MAX, &tuning.motion()).points()
+}
+
+#[test]
+fn the_gauge_of_a_server_with_other_numbers_takes_three_bytes_and_everything_at_once_still_stays_under_the_large_id_bound()
+ {
+    let default = full_gauge_of(&Tuning::default());
+    assert_eq!(default, DEFAULT_FULL_GAUGE);
+    let base = encoded_len(everything_at_once(default));
+
+    let at_30_hz: fn(&mut Tuning) = |t| {
+        t.tick_hz = 30;
+        t.sprint.sprint_secs = 5.0;
+    };
+    let at_60_hz: fn(&mut Tuning) = |t| t.tick_hz = 60;
+    for (name, adjust) in [
+        ("30 Hz and 5 seconds of running", at_30_hz),
+        ("60 Hz", at_60_hz),
+    ] {
+        let mut tuning = Tuning::default();
+        adjust(&mut tuning);
+        let full = full_gauge_of(&tuning);
+        assert!(
+            (1 << 14..1 << 21).contains(&full),
+            "{name}: {full} points take three bytes"
+        );
+        let size = encoded_len(everything_at_once(full));
+        println!(
+            "everything at once on a server at {name}: {full} gauge points, {size} bytes ({} more than on the default server)",
+            size - base
+        );
+        assert_eq!(
+            size - base,
+            4,
+            "{name}: one more byte for each of 4 players"
+        );
+        assert!(size < BOUND_BYTES_WITH_LARGE_IDS, "{name}: {size} bytes");
+    }
 }
 
 #[test]

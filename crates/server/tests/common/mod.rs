@@ -370,10 +370,11 @@ pub fn player(snapshot: &Snapshot, id: u32) -> &WirePlayer {
 
 /// 스냅샷에 실린 플레이어의 위치(타일)입니다.
 pub fn position(snapshot: &Snapshot, id: u32) -> Vec2 {
-    player(snapshot, id).pos.to_tiles()
+    let pos = player(snapshot, id).pos;
+    Vec2::new(pos.x, pos.y)
 }
 
-/// 위치를 정수로 줄이는 오차보다 크고 한 Tick의 거리보다 훨씬 작은 허용 오차입니다.
+/// 실수 계산의 오차보다 크고 한 Tick의 거리보다 훨씬 작은 허용 오차입니다.
 const TOLERANCE: f32 = 0.01;
 
 pub fn assert_near(actual: f32, expected: f32, what: &str) {

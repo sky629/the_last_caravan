@@ -7,7 +7,7 @@
 //! 바깥에서 쓰는 것은 `Sim`(생성, 입장, 퇴장, `step`, 읽기 함수), `Tuning`(모든 수치), `PlayerInput`, 그리고 스냅샷이 읽는 상태 타입입니다.
 //! 몬스터에게 걸린 효과(`MonsterEffects`)와 플레이어가 받은 버프(`PlayerBuffs`)도 스냅샷이 읽는 상태 타입이고, 값을 바꾸는 길은 `effect` 모듈 안에만 있습니다.
 //! 플레이어에게 버프를 거는 함수(`Player::grant`)는 크레이트 밖에 공개하지 않습니다.
-//! 한 플레이어의 이동 계산(`advance`)은 `Sim` 없이도 부를 수 있도록 공개하고, 입력과 출력인 `Motion`, 수치인 `MotionTuning`, 막힌 곳을 아는 `TileMap`(`TileMap::observed`로 만드는 것만)도 함께 공개합니다.
+//! 한 플레이어의 이동 계산(`advance`)은 `Sim` 없이도 부를 수 있도록 공개하고, 입력과 출력인 `Motion`, 수치인 `MotionTuning`, 막힌 곳을 아는 `TileMap`(`TileMap::observed`로 만들거나 `Sim::tiles`로 읽는 것만)도 함께 공개합니다.
 //! 충돌, 경로 탐색 같은 내부 모듈은 공개하지 않습니다.
 //!
 //! 읽는 순서: `tuning`(모든 수치), `sim`(Tick 하나의 처리 순서), `stage`(야영지, 원정, 결과 화면을 도는 방의 단계), `camp`, `debrief`, `player`, `motion`, `loadout`, `weapon`, `projectile`, `stamina`, `resources`, `effect`, `monster`, `boss`, `telegraph`, `structures`, `build`, `expedition`, `loot`, `spawn`.

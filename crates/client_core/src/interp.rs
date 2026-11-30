@@ -11,11 +11,11 @@ use std::collections::VecDeque;
 use std::f32::consts::TAU;
 
 use caravan_protocol::{
-    Snapshot, WireAngle, WireAttack, WireChest, WireGroundWeapon, WireLife, WireLoadout,
+    Snapshot, Welcome, WireAngle, WireAttack, WireChest, WireGroundWeapon, WireLife, WireLoadout,
     WireMonster, WireMonsterEffects, WireMonsterKind, WireNode, WirePhase, WirePile, WirePlayer,
-    WireProjectile, WirePrompt, WireStructureKind, WireTower, WireWagon,
+    WireProjectile, WirePrompt, WireStructureKind, WireTower, WireVec2, WireWagon,
 };
-use caravan_rules::{Team, Vec2};
+use caravan_rules::{Stamina, Team, Vec2};
 
 /// 가장 최근 스냅샷보다 몇 Tick 이전을 그릴지 정합니다. 20Hz에서 2 Tick은 100ms입니다.
 /// 스냅샷 하나가 늦거나 사라져도 그림이 멈추지 않을 만큼의 여유이고, 조작이 화면에 나타나기까지 걸리는 시간이기도 합니다.
@@ -93,6 +93,18 @@ pub struct PlayerView {
     pub prompt: Option<WirePrompt>,
     /// 건설 키가 지을 포탑의 종류입니다. 보간하지 않고 앞쪽 스냅샷의 값을 씁니다.
     pub build_kind: WireStructureKind,
+}
+
+impl PlayerView {
+    /// 달리기 게이지가 가득 찬 값에 대한 백분율(0에서 100)입니다. 서버가 `Stamina::percent`로 구하는 값과 같으므로, 다음 Tick에 달릴 수 없으면 0이고 달릴 수 있으면 1 이상입니다.
+    /// 쓰러졌거나 사망했으면 게이지가 없습니다. `welcome`은 `check_welcome`을 통과한 입장 안내여야 하고, 그러면 이동의 수치가 언제나 만들어집니다.
+    pub fn stamina_percent(&self, welcome: &Welcome) -> Option<u8> {
+        let WireLife::Alive { stamina_points, .. } = self.life else {
+            return None;
+        };
+        let motion = welcome.motion_tuning().ok()?;
+        Some(Stamina::from_points(stamina_points, &motion).percent(&motion))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -298,10 +310,10 @@ fn frame_of(older: &Snapshot, newer: Option<&Snapshot>, alpha: f32, tick: f64) -
 fn player_view(a: &WirePlayer, b: Option<&WirePlayer>, alpha: f32) -> PlayerView {
     let (pos, facing) = match b {
         Some(b) => (
-            lerp(a.pos.to_tiles(), b.pos.to_tiles(), alpha),
+            lerp(ground(a.pos), ground(b.pos), alpha),
             blend_facing(a.facing, b.facing, alpha),
         ),
-        None => (a.pos.to_tiles(), a.facing.to_direction()),
+        None => (ground(a.pos), a.facing.to_direction()),
     };
     PlayerView {
         id: a.id,
@@ -344,6 +356,10 @@ fn monster_view(a: &WireMonster, b: Option<&WireMonster>, alpha: f32) -> Monster
         facing,
         hp: a.hp,
     }
+}
+
+fn ground(pos: WireVec2) -> Vec2 {
+    Vec2::new(pos.x, pos.y)
 }
 
 fn lerp(a: Vec2, b: Vec2, alpha: f32) -> Vec2 {
@@ -412,13 +428,13 @@ mod tests {
         WirePlayer {
             id,
             team: 0,
-            pos: WirePos::from_tiles(Vec2::new(x, y)),
+            pos: WireVec2::new(x, y),
             facing: WireAngle(0),
             life: WireLife::Alive {
                 hp,
                 max_hp: 100,
                 carried: 0,
-                stamina: 100,
+                stamina_points: 16_000,
                 interaction: None,
                 build_refusal: None,
                 buffs: WireBuffs::NONE,
@@ -461,11 +477,39 @@ mod tests {
     }
 
     #[test]
+    fn a_player_is_drawn_at_the_exact_position_on_the_wire_and_not_at_the_1_128_tile_grid() {
+        let mut older = snapshot(10);
+        older.players = vec![player(1, 8.123_457, 10.765_432, 60)];
+        let mut newer = snapshot(11);
+        newer.players = vec![player(1, 9.123_457, 10.765_432, 60)];
+        let buffer = buffer_with(vec![older, newer]);
+
+        let at_the_first = buffer.sample_at(10.0).unwrap();
+        assert_eq!(
+            at_the_first.players[0].pos,
+            Vec2::new(8.123_457, 10.765_432)
+        );
+        assert_ne!(
+            at_the_first.players[0].pos,
+            WirePos::from_tiles(Vec2::new(8.123_457, 10.765_432)).to_tiles(),
+            "the position is not on the grid"
+        );
+        let halfway = buffer.sample_at(10.5).unwrap();
+        assert!(close(
+            halfway.players[0].pos,
+            Vec2::new(8.623_457, 10.765_432)
+        ));
+    }
+
+    #[test]
     fn a_pushed_player_slides_between_snapshots_in_proportion_to_the_time_instead_of_jumping() {
         let pushed = |x| {
             let mut pushed = player(1, x, 10.0, 60);
             if let WireLife::Alive { interaction, .. } = &mut pushed.life {
-                *interaction = Some(WireInteraction::Knocked);
+                *interaction = Some(WireInteraction::Knocked {
+                    step: WireVec2::new(0.5, 0.0),
+                    ticks_left: 2,
+                });
             }
             pushed
         };

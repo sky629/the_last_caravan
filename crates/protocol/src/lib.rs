@@ -55,6 +55,6 @@ pub use transport::{
 pub use units::{WireAngle, WirePos, WireRect, WireTile};
 pub use welcome::{
     BossInfo, MonsterKindInfo, NodeInfo, RackInfo, StructureKindInfo, WeaponInfo, Welcome,
-    WireDelivery, WorldInfo,
+    WireDelivery, WireMotionTuning, WorldInfo,
 };
 pub use welcome_check::check_welcome;

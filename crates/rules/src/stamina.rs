@@ -17,6 +17,16 @@ impl Stamina {
         Stamina(full_points(t))
     }
 
+    /// 게이지의 점수입니다. `from_points`에 같은 점수를 넘기면 같은 게이지가 됩니다.
+    pub fn points(self) -> u32 {
+        self.0
+    }
+
+    /// `points`점의 게이지입니다. 가득 찬 값을 넘는 점수는 가득 찬 값으로 줄입니다. 서버의 게이지는 그 값을 넘지 않으므로, `points`가 서버가 낸 점수이면 같은 게이지입니다.
+    pub fn from_points(points: u32, t: &MotionTuning) -> Stamina {
+        Stamina(points.min(full_points(t)))
+    }
+
     /// 달리는 Tick 하나의 비용을 낼 수 있는지 봅니다. 비용보다 적게 남은 점수로는 달리지 못하고, 그 점수는 다음에 찰 때까지 남습니다.
     /// 그래서 달리기 키를 짧게 떼었다가 다시 눌러도, 채운 양보다 많이 달리지 못합니다.
     pub(crate) fn can_spend(self, t: &MotionTuning) -> bool {
@@ -36,7 +46,7 @@ impl Stamina {
     /// 가득 찬 값에 대한 백분율입니다. 가득 차면 100이고, 달리는 Tick 하나의 비용을 낼 수 없으면 0입니다.
     /// 비용에 모자란 점수는 백분율이 1이어도 0으로 보이게 하고, 비용을 낼 수 있는 점수는 백분율이 0이어도 1로 보이게 하므로,
     /// 이 값이 0보다 큰 것과 다음 Tick에 달릴 수 있는 것은 같은 뜻입니다. 클라이언트가 이 값 하나로 달리기 칸을 밝히기 때문입니다.
-    /// 전송하는 값만 이렇게 보이고, 게이지의 점수는 바뀌지 않습니다.
+    /// 화면에 보이는 값만 이렇게 보이고, 게이지의 점수는 바뀌지 않습니다.
     pub fn percent(self, t: &MotionTuning) -> u8 {
         if !self.can_spend(t) {
             return 0;
@@ -65,6 +75,19 @@ fn full_points(t: &MotionTuning) -> u32 {
 mod tests {
     use super::*;
     use crate::tuning::Tuning;
+
+    #[test]
+    fn the_points_of_a_gauge_make_the_same_gauge_and_no_gauge_is_fuller_than_full() {
+        let t = Tuning::default().motion();
+        for points in [0, 1, refill_ticks(&t) - 1, refill_ticks(&t), 12_345, 16_000] {
+            let gauge = Stamina::from_points(points, &t);
+            assert_eq!(gauge.points(), points);
+            assert_eq!(gauge, Stamina(points));
+        }
+        assert_eq!(Stamina::full(&t).points(), 16_000);
+        assert_eq!(Stamina::from_points(16_001, &t), Stamina::full(&t));
+        assert_eq!(Stamina::from_points(u32::MAX, &t), Stamina::full(&t));
+    }
 
     #[test]
     fn the_percentage_is_zero_below_one_sprint_tick_and_at_least_one_from_it() {

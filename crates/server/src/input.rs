@@ -3,12 +3,12 @@
 //! 클라이언트의 입력은 Tick과 맞지 않는 때에 도착하고, 순서가 바뀌거나 빠지거나 멈출 수 있습니다.
 //! 이 파일은 그 불규칙한 입력을 Tick마다 하나씩 규칙에 넘기는 규칙적인 흐름으로 바꿉니다.
 //! 입력 하나가 Tick 하나에 쓰이므로, 입력이 몰려서 도착해도 한 Tick에 움직이는 거리는 입력 하나의 몫입니다.
-//! 메시지의 값은 믿을 수 없으므로, 규칙의 `MoveDir::new`와 `AimDir::new`로 검사하고 고친 뒤에만 규칙에 들어갑니다.
+//! 메시지의 값은 믿을 수 없으므로, `InputMsg::into_rules`로 검사하고 고친 뒤에만 규칙에 들어갑니다.
 
 use std::collections::VecDeque;
 
 use caravan_protocol::InputMsg;
-use caravan_rules::{AimDir, MoveDir, PlayerInput};
+use caravan_rules::PlayerInput;
 
 /// 처리를 기다리는 입력을 줄에 이만큼까지 둡니다. 줄이 이보다 길어지면 가장 오래된 입력 둘을 하나로 합쳐서 따라잡습니다.
 /// 줄이 길어진 채로 남으면 그 사람의 조작이 서버의 판정과 다른 사람의 화면에서 그만큼 계속 늦기 때문입니다.
@@ -61,7 +61,7 @@ impl MemberInput {
             return false;
         }
         self.newest_seq = Some(msg.seq);
-        let input = to_rules(msg);
+        let input = msg.into_rules();
         let operated = without_seq(input) != without_seq(self.held);
         self.queue.push_back(input);
         if self.queue.len() > QUEUE_CAP {
@@ -126,25 +126,6 @@ impl MemberInput {
 /// 순서 번호를 뺀 입력입니다. 두 입력의 내용이 같은지 볼 때 씁니다.
 fn without_seq(input: PlayerInput) -> PlayerInput {
     PlayerInput { seq: 0, ..input }
-}
-
-/// 메시지의 값을 규칙이 받는 값으로 바꿉니다. 믿을 수 없는 값(NaN, 무한대, 너무 긴 방향)은 여기서 고쳐집니다.
-fn to_rules(msg: &InputMsg) -> PlayerInput {
-    PlayerInput {
-        seq: msg.seq,
-        move_dir: MoveDir::new(msg.move_dir.x, msg.move_dir.y),
-        aim: AimDir::new(msg.aim.x, msg.aim.y),
-        attack: msg.attack,
-        interact: msg.interact,
-        interact_pressed: msg.interact_pressed,
-        build: msg.build,
-        sprint: msg.sprint,
-        switch_weapon: msg.switch_weapon,
-        toggle_ready: msg.toggle_ready,
-        confirm: msg.confirm,
-        cycle_tower: msg.cycle_tower,
-        drop_weapon: msg.drop_weapon,
-    }
 }
 
 /// 줄에서 이웃한 두 입력을 하나로 합칩니다. 순서 번호, 이동, 조준, `interact`, `build`, `sprint`는 더 새로운 입력을 따릅니다.

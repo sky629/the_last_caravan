@@ -283,7 +283,7 @@ mod tests {
             hp: 10,
             max_hp: 10,
             carried: 0,
-            stamina: 100,
+            stamina_points: 16_000,
             interaction: None,
             build_refusal: None,
             buffs: WireBuffs::NONE,

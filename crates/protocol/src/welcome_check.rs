@@ -3,6 +3,7 @@
 //! 이 값들은 터무니없는 값을 보내는 서버(고장 났거나 악의가 있는 서버)가 클라이언트의 메모리와 시간을 끝없이 쓰지 못하게 막는 점검용 상한이고,
 //! 게임 수치가 아닙니다. 실제 정원, Tick 속도, 맵의 크기는 언제나 서버의 `Tuning`이 정하며 클라이언트에는 어떤 값도 고정되어 있지 않습니다.
 //! 상한은 지금의 값(정원 4, 20Hz, 64 x 64 맵, 포탑 40개, 채집 지점 8곳)보다 훨씬 크게 잡았으므로, 정상적인 서버가 수치를 바꿔도 걸리지 않습니다.
+//! 이동의 수치는 상한이 아니라 이동 계산이 기대는 전제(`MotionTuning::new`)를 확인합니다. 서버도 같은 전제를 지키는 수치로만 시작합니다.
 //!
 //! 클라이언트는 `Welcome`을 받아서 처음 믿기 전에 한 번 확인합니다. 서버는 시작할 때 자기 설정으로 보낼 `Welcome`에 같은 확인을 해 보므로,
 //! 모든 클라이언트가 거절할 설정으로는 서버가 시작되지 않습니다.
@@ -112,6 +113,9 @@ pub fn check_welcome(welcome: &Welcome) -> Result<(), String> {
         }
     }
 
+    // 이동의 수치는 걸음의 수에 끝이 있고 벽을 건너뛰지 않는다는 전제를 지켜야 합니다. 몸의 반지름과 Tick 속도가 범위 안인지는 위에서 먼저 봅니다.
+    welcome.motion_tuning()?;
+
     if let Some(boss) = &world.boss {
         for (name, tiles) in [
             ("boss slam radius", boss.slam_radius),
@@ -178,7 +182,7 @@ fn check_count(name: &str, value: usize, max: usize) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{BossInfo, MonsterKindInfo, StructureKindInfo, WireRect};
+    use crate::{BossInfo, MonsterKindInfo, StructureKindInfo, WireMotionTuning, WireRect};
     use caravan_rules::{Seed, Sim, Tuning};
 
     /// 기본 수치에서 서버가 보내는 입장 안내입니다.
@@ -436,6 +440,131 @@ mod tests {
             };
             assert!(refused(&welcome).contains("radius"), "monster radius {bad}");
         }
+    }
+
+    #[test]
+    fn motion_numbers_that_break_the_premises_of_the_walk_are_refused_with_the_reason_the_rules_give()
+     {
+        let normal_motion = normal().world.motion;
+        let breakers = [
+            (
+                "a walk speed that is not a number",
+                WireMotionTuning {
+                    walk_speed: f32::NAN,
+                    ..normal_motion
+                },
+            ),
+            (
+                "a walk speed that goes backwards",
+                WireMotionTuning {
+                    walk_speed: -1.0,
+                    ..normal_motion
+                },
+            ),
+            (
+                "an endless walk speed",
+                WireMotionTuning {
+                    walk_speed: f32::INFINITY,
+                    ..normal_motion
+                },
+            ),
+            (
+                "a walk speed that skips the walls",
+                WireMotionTuning {
+                    walk_speed: 1.0e9,
+                    ..normal_motion
+                },
+            ),
+            (
+                "a crawl speed that is not a number",
+                WireMotionTuning {
+                    crawl_speed: f32::NAN,
+                    ..normal_motion
+                },
+            ),
+            (
+                "a crawl speed that goes backwards",
+                WireMotionTuning {
+                    crawl_speed: -0.5,
+                    ..normal_motion
+                },
+            ),
+            (
+                "a sprint that is slower than a walk",
+                WireMotionTuning {
+                    sprint_multiplier: 0.5,
+                    ..normal_motion
+                },
+            ),
+            (
+                "a sprint that is not a number",
+                WireMotionTuning {
+                    sprint_multiplier: f32::NAN,
+                    ..normal_motion
+                },
+            ),
+            (
+                "a buff that slows the player",
+                WireMotionTuning {
+                    swift_multiplier: 0.5,
+                    ..normal_motion
+                },
+            ),
+            (
+                "a buff that is not a number",
+                WireMotionTuning {
+                    swift_multiplier: f32::NAN,
+                    ..normal_motion
+                },
+            ),
+            (
+                "a gauge that cannot run",
+                WireMotionTuning {
+                    sprint_ticks: 0,
+                    ..normal_motion
+                },
+            ),
+            (
+                "a gauge that cannot fill",
+                WireMotionTuning {
+                    refill_ticks: 0,
+                    ..normal_motion
+                },
+            ),
+            (
+                "a gauge too big to count",
+                WireMotionTuning {
+                    sprint_ticks: u32::MAX,
+                    refill_ticks: u32::MAX,
+                    ..normal_motion
+                },
+            ),
+        ];
+        for (name, motion) in breakers {
+            let mut welcome = normal();
+            welcome.world.motion = motion;
+            let reason = refused(&welcome);
+            assert_eq!(Err(reason), welcome.motion_tuning().map(|_| ()), "{name}");
+        }
+
+        // 몸의 반지름은 입장 안내의 범위 검사를 지나도, 걷는 몸이 이웃한 막힌 타일에 걸리지 않으려면 반 타일보다 작아야 합니다.
+        let mut welcome = normal();
+        welcome.world.player_radius = 0.5;
+        assert!(refused(&welcome).contains("half a tile"));
+    }
+
+    #[test]
+    fn a_server_with_other_motion_numbers_is_accepted_while_they_keep_the_premises() {
+        let mut welcome = normal();
+        welcome.world.motion = WireMotionTuning {
+            walk_speed: 9.0,
+            crawl_speed: 0.0,
+            sprint_multiplier: 1.0,
+            swift_multiplier: 3.0,
+            sprint_ticks: 200,
+            refill_ticks: 400,
+        };
+        assert_eq!(check_welcome(&welcome), Ok(()));
     }
 
     #[test]
