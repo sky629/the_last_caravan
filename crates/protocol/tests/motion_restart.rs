@@ -3,7 +3,6 @@
 //! 서버가 Tick을 끝낼 때마다 스냅샷을 만들고, 그 스냅샷에서 플레이어의 이동 상태(`WirePlayer::to_motion`)와 타일 지도(`Snapshot::tile_map`)를,
 //! 입장 안내에서 이동의 수치(`Welcome::motion_tuning`)를 되살립니다. 되살린 값으로 다음 Tick의 입력을 `advance`에 넘긴 결과가
 //! 서버가 같은 입력으로 낸 다음 Tick의 이동과 비트까지 같아야 합니다. 입력은 서버가 쓰는 변환(`InputMsg::into_rules`)을 거칩니다.
-//!
 //! 되살린 이동 상태가 Tick마다 서버의 이동 상태와 같다는 것도 함께 확인합니다.
 //!
 //! 서버만 아는 일(쓰러짐, 하던 일의 시작과 끝, 밀려나기 시작함)이 일어나는 Tick은 되살린 상태가 알 수 없으므로 견주지 않고 따로 셉니다.
@@ -12,8 +11,9 @@
 mod common;
 
 use caravan_protocol::{
-    InputMsg, RoomCode, SeatToken, Snapshot, Welcome, WireBossAct, WireBuffs, WireInteraction,
-    WireLife, WireMotion, WireNightStep, WirePhase, WireTowerState, WireVec2,
+    InputMsg, RoomCode, SeatToken, Snapshot, Welcome, WireBossAct, WireBuffs, WireChest,
+    WireInteraction, WireLife, WireMotion, WireNightStep, WirePhase, WireStructureKind, WireTile,
+    WireTower, WireTowerState, WireVec2,
 };
 use caravan_rules::{
     Condition, Life, MonsterKind, Motion, MotionTuning, NightPlan, Pack, PlayerId, PlayerInput,
@@ -135,21 +135,30 @@ impl Room {
     }
 }
 
-/// 상태의 종류입니다. 살아 있음, 쓰러짐, 사망과, 살아 있으면 하고 있는 일의 종류입니다.
-fn kind_of(motion: &Motion) -> (u8, u8) {
+/// 이동 상태의 종류입니다. 살아 있으면 하고 있는 일의 종류로 나눕니다.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    Free,
+    Busy,
+    Knocked,
+    Downed,
+    Dead,
+}
+
+fn kind_of(motion: &Motion) -> Kind {
     match motion.condition {
         Condition::Alive {
             work: Work::Free, ..
-        } => (0, 0),
+        } => Kind::Free,
         Condition::Alive {
             work: Work::Busy, ..
-        } => (0, 1),
+        } => Kind::Busy,
         Condition::Alive {
             work: Work::Knocked { .. },
             ..
-        } => (0, 2),
-        Condition::Downed => (1, 0),
-        Condition::Dead => (2, 0),
+        } => Kind::Knocked,
+        Condition::Downed => Kind::Downed,
+        Condition::Dead => Kind::Dead,
     }
 }
 
@@ -161,7 +170,7 @@ fn decided_by_the_server(before: &Motion, after: &Motion) -> bool {
             work: Work::Knocked { ticks_left: 0, .. },
             ..
         }
-    ) && kind_of(after) == (0, 0);
+    ) && kind_of(after) == Kind::Free;
     kind_of(before) != kind_of(after) && !knock_ended
 }
 
@@ -408,12 +417,12 @@ fn a_player_who_gathers_stays_and_the_gauge_waits_or_fills_as_the_server_has_it(
         }
         let (was, now) = (gauge(before), gauge(motion(&room)));
         match (kind_of(&before), sprint) {
-            ((0, 1), true) if now == was => waited += 1,
-            ((0, 1), false) if now > was => filled += 1,
-            ((0, 0), true) if now < was => spent_while_free += 1,
+            (Kind::Busy, true) if now == was => waited += 1,
+            (Kind::Busy, false) if now > was => filled += 1,
+            (Kind::Free, true) if now < was => spent_while_free += 1,
             _ => {}
         }
-        if kind_of(&before) == (0, 1) {
+        if kind_of(&before) == Kind::Busy {
             assert_eq!(motion(&room).pos, before.pos, "tick {tick}: a worker stays");
         }
     }
@@ -454,7 +463,6 @@ fn a_player_with_the_speed_buff_walks_faster_on_the_path_the_server_takes() {
     };
     let (mut decided, mut swift_ticks, mut plain_ticks) = (0, 0, 0);
     let mut random = Lcg(3);
-    let mut direction;
     let mut buff_began = None;
     let mut buff_ended = None;
     for tick in 0..420_u32 {
@@ -470,7 +478,7 @@ fn a_player_with_the_speed_buff_walks_faster_on_the_path_the_server_takes() {
             msg.aim = WireVec2::new(1.0, 0.0);
         } else {
             // 포탑 곁을 6 Tick마다 북쪽과 남쪽으로 오가다가 250 Tick째부터 서쪽으로 멀어집니다. 범위 밖으로 나가는 거리는 3타일입니다.
-            direction = if tick >= 250 {
+            let direction = if tick >= 250 {
                 (-1.0, random.signed() * 0.3)
             } else if tick / 6 % 2 == 0 {
                 (0.0, 1.0)
@@ -791,4 +799,26 @@ fn a_snapshot_with_values_no_server_sends_neither_panics_nor_stalls_the_walk() {
         }
     }
     assert!(walked > 100_000, "{walked}");
+
+    // 맵 밖이거나 같은 타일에 겹친 포탑과 상자의 자리도 타일 지도를 만들 때 패닉하지 않습니다.
+    let tower = |id, x, y| WireTower {
+        id,
+        tile: WireTile { x, y },
+        kind: WireStructureKind::Watchtower,
+        state: WireTowerState::Standing {
+            hp: 1,
+            last_shot: None,
+        },
+    };
+    let chest = |id, x, y| WireChest {
+        id,
+        tile: WireTile { x, y },
+    };
+    let crowded = Snapshot {
+        towers: vec![tower(1, 255, 255), tower(2, 0, 0), tower(3, 0, 0)],
+        chests: vec![chest(1, 255, 0), chest(2, 0, 255), chest(3, 0, 0)],
+        ..snapshot.clone()
+    };
+    let map = crowded.tile_map(&room.welcome.world);
+    assert_ne!(map, tiles);
 }

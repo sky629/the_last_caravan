@@ -669,6 +669,7 @@ impl Snapshot {
     /// 이 스냅샷의 Tick이 끝났을 때 서버의 타일 지도(`Sim::tiles`)와 같은 지도입니다. 서버 밖에서 이동을 이어서 계산할 때 막힌 곳을 아는 곳입니다.
     /// 장애물과 마차는 언제나 막습니다. 채집 지점은 야영지가 아닐 때 막고, 포탑(짓는 중인 것도)과 열지 않은 상자는 스냅샷에 있는 것을 막습니다.
     /// 입장 안내는 야영지에서도 원정의 채집 지점을 싣지만, 야영지에는 채집 지점이 없으므로 막지 않습니다.
+    /// 맵 밖의 타일은 무시하므로 어떤 포탑과 상자의 자리도 받지만, 맵의 크기는 `check_welcome`을 통과한 입장 안내의 것이어야 합니다.
     pub fn tile_map(&self, world: &WorldInfo) -> TileMap {
         let size = world.size.to_tiles();
         let obstacles: Vec<_> = world.obstacles.iter().map(|rect| rect.to_rect()).collect();
