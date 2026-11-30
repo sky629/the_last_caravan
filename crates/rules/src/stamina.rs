@@ -17,6 +17,16 @@ impl Stamina {
         Stamina(full_points(t))
     }
 
+    /// 게이지의 점수입니다. `from_points`에 같은 점수를 넘기면 같은 게이지가 됩니다.
+    pub fn points(self) -> u32 {
+        self.0
+    }
+
+    /// `points`점의 게이지입니다. 가득 찬 값을 넘는 점수는 가득 찬 값으로 줄입니다. 서버의 게이지는 그 값을 넘지 않으므로, `points`가 서버가 낸 점수이면 같은 게이지입니다.
+    pub fn from_points(points: u32, t: &MotionTuning) -> Stamina {
+        Stamina(points.min(full_points(t)))
+    }
+
     /// 달리는 Tick 하나의 비용을 낼 수 있는지 봅니다. 비용보다 적게 남은 점수로는 달리지 못하고, 그 점수는 다음에 찰 때까지 남습니다.
     /// 그래서 달리기 키를 짧게 떼었다가 다시 눌러도, 채운 양보다 많이 달리지 못합니다.
     pub(crate) fn can_spend(self, t: &MotionTuning) -> bool {
@@ -65,6 +75,19 @@ fn full_points(t: &MotionTuning) -> u32 {
 mod tests {
     use super::*;
     use crate::tuning::Tuning;
+
+    #[test]
+    fn the_points_of_a_gauge_make_the_same_gauge_and_no_gauge_is_fuller_than_full() {
+        let t = Tuning::default().motion();
+        for points in [0, 1, refill_ticks(&t) - 1, refill_ticks(&t), 12_345, 16_000] {
+            let gauge = Stamina::from_points(points, &t);
+            assert_eq!(gauge.points(), points);
+            assert_eq!(gauge, Stamina(points));
+        }
+        assert_eq!(Stamina::full(&t).points(), 16_000);
+        assert_eq!(Stamina::from_points(16_001, &t), Stamina::full(&t));
+        assert_eq!(Stamina::from_points(u32::MAX, &t), Stamina::full(&t));
+    }
 
     #[test]
     fn the_percentage_is_zero_below_one_sprint_tick_and_at_least_one_from_it() {
