@@ -16,8 +16,8 @@ SOCKETS="tokio tokio-tungstenite tungstenite ewebsock mio"
 APPS="caravan_server caravan_client_core"
 ADAPTERS="caravan_ws_server caravan_ws_client"
 ROOTS="caravan_dedicated caravan_client"
-# 시험에만 쓰는 크레이트입니다. 게임에 들어가는 크레이트는 시험의 의존(dev)으로도 이 크레이트에 의존하지 않습니다.
-TESTS="caravan_mock_link"
+# 시험과 검사에만 쓰는 크레이트입니다. 게임에 들어가는 크레이트는 시험의 의존(dev)으로도 이 크레이트에 의존하지 않습니다.
+TESTS="caravan_mock_link caravan_parity"
 
 failed=0
 
@@ -58,7 +58,8 @@ forbid() {
     forbid caravan_ws_client bevy tokio tokio-tungstenite mio $APPS caravan_ws_server $ROOTS $TESTS
     forbid caravan_dedicated bevy ewebsock caravan_client_core caravan_ws_client caravan_client $TESTS
     forbid caravan_client caravan_server tokio tokio-tungstenite caravan_ws_server caravan_dedicated $TESTS
-    forbid caravan_mock_link bevy $SOCKETS $ADAPTERS $ROOTS
+    forbid caravan_mock_link bevy $SOCKETS $ADAPTERS $ROOTS caravan_parity
+    forbid caravan_parity bevy $SOCKETS caravan_protocol $APPS $ADAPTERS $ROOTS caravan_mock_link
 }
 
 # 게임 규칙은 외부 크레이트에 전혀 의존하지 않습니다.

@@ -9,6 +9,7 @@
 #   조립          caravan_dedicated    -> server, ws_server
 #                 caravan_client       -> client_core, ws_client (Bevy를 사용하는 유일한 크레이트)
 #   시험          caravan_mock_link    -> server, client_core (실제 서버와 클라이언트 코어를 잇는 모의 연결, 아무도 의존하지 않음)
+#                 caravan_parity       -> rules (같은 입력의 이동을 PC와 wasm에서 견주는 프로그램, 아무도 의존하지 않음)
 #
 # 금지된 의존은 scripts/check-deps.sh가 검사합니다.
 
@@ -24,6 +25,7 @@ members = [
     "crates/dedicated",
     "crates/client",
     "crates/mock_link",
+    "crates/parity",
 ]
 
 [workspace.package]

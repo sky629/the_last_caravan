@@ -8,35 +8,67 @@ use bevy::clipboard::Clipboard;
 use bevy::ecs::schedule::ScheduleConfigs;
 use bevy::ecs::system::ScheduleSystem;
 use bevy::prelude::*;
-use caravan_client_core::{Command, Flow, Frame, Joined, Lang, RoomKey, Session};
-use caravan_protocol::{ClientEvent, ClientTransport, Disconnect, ServerMsg, WirePhase};
+use caravan_client_core::{Command, Flow, Frame, Joined, Lag, Lagged, Lang, RoomKey, Session};
+use caravan_protocol::{ClientEvent, ClientMsg, ClientTransport, Disconnect, ServerMsg, WirePhase};
 use caravan_ws_client::WsClient;
 
 use crate::config;
 use crate::input::{HeldControls, enter_pressed};
 use crate::storage::Store;
 
+/// 지연의 흔들림을 정하는 씨앗입니다. 값이 정해져 있으므로 같은 지연과 같은 순서의 메시지는 같은 흔들림을 냅니다.
+const LAG_SEED: u32 = 1;
+
+/// `Box<dyn ClientTransport>`를 `Lagged`가 감쌀 수 있게 하는 타입입니다. 이 크레이트는 다른 크레이트의 트레이트를 `Box`에 구현할 수 없으므로 타입을 하나 둡니다.
+struct Boxed(Box<dyn ClientTransport>);
+
+impl ClientTransport for Boxed {
+    fn poll(&mut self) -> Option<ClientEvent> {
+        self.0.poll()
+    }
+
+    fn send(&mut self, msg: &ClientMsg) {
+        self.0.send(msg);
+    }
+}
+
 /// 접속 방식입니다. 웹의 WebSocket은 다른 스레드로 옮길 수 없으므로 non-send 리소스로 보관합니다.
 /// Bevy는 non-send 리소스를 사용하는 시스템을 항상 메인 스레드에서 실행합니다. 접속이 없으면 `transport`가 없습니다.
 pub struct Net {
-    transport: Option<Box<dyn ClientTransport>>,
+    /// 열린 접속은 언제나 `Lagged`가 감쌉니다. 지연 옵션이 없으면 `lag`가 0이어서 메시지와 이벤트가 늦지 않습니다.
+    /// `Lagged`는 시계를 읽지 않으므로, 프레임마다 `pump_network`가 지금 시각을 알립니다.
+    transport: Option<Lagged<Boxed>>,
+    /// 접속을 열 때 `transport`에 주는 지연입니다. 지연 옵션이 없으면 0입니다.
+    lag: Lag,
     debug_net: bool,
     /// 기억하는 것을 남기는 곳입니다. 앱은 기기의 저장소(`storage::Device`)를, 시험은 메모리의 저장소(`testing::MemoryStore`)를 가집니다.
     store: Box<dyn Store>,
 }
 
+impl Net {
+    /// 새로 열린 접속을 `lag`만큼 늦추도록 감싸서 보관합니다. 이미 있던 접속은 버려집니다.
+    fn attach(&mut self, transport: Box<dyn ClientTransport>) {
+        self.transport = Some(Lagged::new(Boxed(transport), self.lag, LAG_SEED));
+    }
+}
+
 #[cfg(test)]
 impl Net {
-    /// 시험이 만드는 `Net`입니다. 저장소는 언제나 메모리의 저장소이므로, 시험은 이 컴퓨터의 설정 폴더에 닿지 않습니다.
+    /// 시험이 만드는 `Net`입니다. 지연은 없습니다. 저장소는 언제나 메모리의 저장소이므로, 시험은 이 컴퓨터의 설정 폴더에 닿지 않습니다.
     pub(crate) fn in_memory(
         transport: Option<Box<dyn ClientTransport>>,
         store: &crate::testing::MemoryStore,
     ) -> Net {
-        Net {
-            transport,
+        let mut net = Net {
+            transport: None,
+            lag: Lag::default(),
             debug_net: false,
             store: Box::new(store.clone()),
+        };
+        if let Some(transport) = transport {
+            net.attach(transport);
         }
+        net
     }
 }
 
@@ -72,20 +104,29 @@ impl InviteFlash {
 #[derive(Resource)]
 pub struct StartupCommands(Vec<Command>);
 
-/// 리소스를 넣습니다. 시스템은 `main.rs`의 프레임 순서에 있습니다.
+/// 리소스를 넣습니다. 시스템은 `main.rs`의 프레임 순서에 있습니다. `lag`가 있으면 열리는 접속의 메시지를 그만큼 늦추고, 시작할 때 로그 한 줄로 알립니다.
 pub fn install(
     app: &mut App,
     flow: Flow,
     first: Vec<Command>,
     debug_net: bool,
+    lag: Option<Lag>,
     store: Box<dyn Store>,
 ) {
+    if let Some(lag) = lag {
+        info!(
+            "lag on: round trip {} ms, jitter {} ms",
+            lag.round_trip_ms(),
+            lag.jitter_ms()
+        );
+    }
     app.insert_resource(ClientFlow(flow))
         .insert_resource(StartupCommands(first))
         .init_resource::<CurrentFrame>()
         .init_resource::<InviteFlash>()
         .insert_non_send(Net {
             transport: None,
+            lag: lag.unwrap_or_default(),
             debug_net,
             store,
         });
@@ -106,7 +147,7 @@ pub fn run_commands(
             Command::Connect { server } => {
                 info!("connecting to {server}");
                 match WsClient::connect(&server) {
-                    Ok(client) => net.transport = Some(Box::new(client)),
+                    Ok(client) => net.attach(Box::new(client)),
                     Err(reason) => queue.extend(flow.on_event(ClientEvent::Disconnected {
                         reason: Disconnect::Transport(reason),
                     })),
@@ -120,8 +161,12 @@ pub fn run_commands(
                     transport.send(&msg);
                 }
             }
-            // 접속을 버리면 닫힙니다.
-            Command::Disconnect => net.transport = None,
+            // 접속을 버리면 닫힙니다. 늦추는 중인 메시지(방을 나간다는 메시지)는 닫기 전에 보냅니다.
+            Command::Disconnect => {
+                if let Some(mut transport) = net.transport.take() {
+                    transport.flush();
+                }
+            }
             Command::Save(text) => net.store.save(&text),
             Command::Copy(text) => match clipboard.set_text(text) {
                 Ok(()) => copied = true,
@@ -152,7 +197,9 @@ pub fn keys_then_network() -> ScheduleConfigs<ScheduleSystem> {
 }
 
 /// 첫 프레임에 시작 일을 실행하고, 접속 방식에 도착한 이벤트를 모두 `Flow`에 넘깁니다.
+/// 이벤트를 읽기 전에 접속에 지금 시각을 알립니다. 늦추는 중인 메시지가 이 프레임에 나가고, 지연이 지난 이벤트가 도착합니다.
 pub fn pump_network(
+    time: Res<Time<Real>>,
     mut net: NonSendMut<Net>,
     mut flow: ResMut<ClientFlow>,
     mut clipboard: ResMut<Clipboard>,
@@ -160,6 +207,9 @@ pub fn pump_network(
 ) {
     let first = std::mem::take(&mut startup.0);
     run_commands(first, &mut flow.0, &mut net, &mut clipboard);
+    if let Some(transport) = &mut net.transport {
+        transport.set_now(time.elapsed_secs_f64());
+    }
     while let Some(event) = net
         .transport
         .as_mut()
@@ -326,7 +376,7 @@ mod tests {
     }
 
     fn start_screen() -> Flow {
-        let launch = LaunchOptions::from_values(None, None, None, false);
+        let launch = LaunchOptions::from_values(None, None, None, false, None);
         Flow::new(launch, Memory::default(), None, Lang::En).0
     }
 
@@ -507,6 +557,164 @@ mod tests {
             &mut Clipboard::default(),
         );
         assert!(net.transport.is_none());
+    }
+
+    /// 보낸 메시지를 모으고, 시험이 넣은 이벤트를 내주는 접속 방식입니다. 복사본은 같은 기록을 함께 씁니다.
+    #[derive(Clone, Default)]
+    struct Wire {
+        sent: Rc<RefCell<Vec<ClientMsg>>>,
+        arriving: Rc<RefCell<VecDeque<ClientEvent>>>,
+    }
+
+    impl ClientTransport for Wire {
+        fn poll(&mut self) -> Option<ClientEvent> {
+            self.arriving.borrow_mut().pop_front()
+        }
+
+        fn send(&mut self, msg: &ClientMsg) {
+            self.sent.borrow_mut().push(msg.clone());
+        }
+    }
+
+    fn join() -> ClientMsg {
+        ClientMsg::Join {
+            version: PROTOCOL_VERSION,
+            room: None,
+            name: "KANG".to_string(),
+            token: None,
+        }
+    }
+
+    /// `lag`로 열린 접속이 `wire`인 `Net`입니다.
+    fn net_with(lag: Option<Lag>, wire: &Wire) -> Net {
+        let mut app = App::new();
+        install(
+            &mut app,
+            start_screen(),
+            Vec::new(),
+            false,
+            lag,
+            Box::new(MemoryStore::default()),
+        );
+        let mut net = app
+            .world_mut()
+            .remove_non_send::<Net>()
+            .expect("install put a Net");
+        net.attach(Box::new(wire.clone()));
+        net
+    }
+
+    /// 프레임이 시작되어 접속에 지금 시각을 알린 것으로 합니다.
+    fn frame_at(net: &mut Net, now: f64) {
+        net.transport
+            .as_mut()
+            .expect("the connection is open")
+            .set_now(now);
+    }
+
+    #[test]
+    fn without_the_lag_option_what_the_flow_sends_goes_out_in_the_same_frame() {
+        let wire = Wire::default();
+        let mut net = net_with(None, &wire);
+        frame_at(&mut net, 5.0);
+
+        run_commands(
+            vec![Command::Send(join())],
+            &mut start_screen(),
+            &mut net,
+            &mut Clipboard::default(),
+        );
+
+        assert_eq!(*wire.sent.borrow(), vec![join()]);
+    }
+
+    #[test]
+    fn with_the_lag_option_what_the_flow_sends_goes_out_after_half_the_round_trip() {
+        let wire = Wire::default();
+        let mut net = net_with(Some(Lag::new(150, 0)), &wire);
+        frame_at(&mut net, 5.0);
+
+        run_commands(
+            vec![Command::Send(join())],
+            &mut start_screen(),
+            &mut net,
+            &mut Clipboard::default(),
+        );
+        assert!(wire.sent.borrow().is_empty(), "still on its way");
+
+        frame_at(&mut net, 5.07);
+        assert!(wire.sent.borrow().is_empty(), "shorter than 75 ms");
+        frame_at(&mut net, 5.08);
+        assert_eq!(*wire.sent.borrow(), vec![join()]);
+    }
+
+    #[test]
+    fn leaving_with_the_lag_option_still_tells_the_server_before_the_connection_closes() {
+        let wire = Wire::default();
+        let mut net = net_with(Some(Lag::new(150, 0)), &wire);
+        frame_at(&mut net, 5.0);
+
+        run_commands(
+            vec![Command::Send(ClientMsg::Leave), Command::Disconnect],
+            &mut start_screen(),
+            &mut net,
+            &mut Clipboard::default(),
+        );
+
+        assert!(net.transport.is_none(), "leaving closes the connection");
+        assert_eq!(*wire.sent.borrow(), vec![ClientMsg::Leave]);
+    }
+
+    /// 방에 있는 화면 흐름이 접속이 끊겼다는 이벤트를 받는 프레임을 10ms씩 진행해서, 시작 화면으로 돌아오는 프레임의 번호(1부터)를 돌려줍니다.
+    fn frames_until_the_start_screen_is_back(lag: Option<Lag>) -> u32 {
+        use bevy::time::TimeUpdateStrategy;
+
+        let wire = Wire::default();
+        wire.arriving
+            .borrow_mut()
+            .push_back(ClientEvent::Disconnected {
+                reason: Disconnect::Closed,
+            });
+        let net = net_with(lag, &wire);
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(crate::testing::joined_flow())
+            .insert_resource(StartupCommands(Vec::new()))
+            .insert_resource(Clipboard::default())
+            .insert_resource(TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_millis(10),
+            ))
+            .insert_non_send(net)
+            .add_systems(Update, pump_network);
+        for frame in 1..=100 {
+            app.update();
+            if app.world().resource::<ClientFlow>().0.form().is_some() {
+                return frame;
+            }
+        }
+        panic!("the start screen never came back");
+    }
+
+    #[test]
+    fn without_the_lag_option_an_event_reaches_the_flow_in_the_frame_it_is_read() {
+        assert_eq!(frames_until_the_start_screen_is_back(None), 1);
+    }
+
+    #[test]
+    fn with_the_lag_option_an_event_reaches_the_flow_after_half_the_round_trip_of_frames() {
+        // 첫 프레임의 시각은 0이고 프레임마다 10ms씩 늘어나므로, 75ms는 아홉째 프레임(80ms)에 지납니다.
+        assert_eq!(
+            frames_until_the_start_screen_is_back(Some(Lag::new(150, 0))),
+            9
+        );
+    }
+
+    #[test]
+    fn a_lag_of_zero_milliseconds_delays_nothing() {
+        assert_eq!(
+            frames_until_the_start_screen_is_back(Some(Lag::new(0, 0))),
+            1
+        );
     }
 
     fn camp() -> Frame {
@@ -695,7 +903,7 @@ mod tests {
         assert_eq!(store.load().lang(), Some(Lang::En), "the last choice wins");
 
         let (restarted, _) = Flow::new(
-            LaunchOptions::from_values(None, None, None, false),
+            LaunchOptions::from_values(None, None, None, false, None),
             store.load(),
             None,
             Lang::Ko,

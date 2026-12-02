@@ -96,6 +96,7 @@ phrases! {
         LaunchError::MissingValue("--room"),
         LaunchError::BadRoomCode(RoomCodeError::BadChar('!')),
         LaunchError::BadServerUrl("123".to_string()),
+        LaunchError::BadLag("123".to_string()),
         LaunchError::BadProfile("123".to_string()),
     ]
     .map(Phrase::LaunchProblem),
@@ -255,9 +256,9 @@ fn every_phrase() -> Vec<Phrase> {
 }
 
 /// 키의 이름이나 실행 인자의 이름이어서 한국어의 문구에도 그대로 쓰는 영문자의 낱말입니다.
-const KEYS_AND_FLAGS: [&str; 23] = [
+const KEYS_AND_FLAGS: [&str; 24] = [
     "Enter", "Esc", "Tab", "Ctrl", "Cmd", "V", "C", "R", "Q", "F", "G", "P", "H", "L", "B", "E",
-    "WASD", "Shift", "ws", "wss", "a", "z", "room",
+    "WASD", "Shift", "ws", "wss", "a", "z", "room", "lag",
 ];
 
 /// 문구에 들어 있는 영문자의 낱말입니다. 키의 이름과 실행 인자의 이름은 뺍니다.

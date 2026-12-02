@@ -3,6 +3,7 @@
 //! PC: `cargo run -p caravan_client` (시작 화면), `cargo run -p caravan_client -- --name KANG --room k7m2q --server ws://127.0.0.1:7777` (곧바로 입장)
 //! 웹: `cd crates/client && trunk serve` 뒤에 `http://127.0.0.1:8080/` 또는 `http://127.0.0.1:8080/?room=k7m2q` 열기(서버는 따로 `caravan-dedicated`로 켭니다)
 //! 웹(서버가 내준 페이지): `sh scripts/playtest.sh`, 또는 `caravan-dedicated --web-dir <trunk build의 출력 폴더>` 뒤에 `http://127.0.0.1:7777/` 열기
+//! 메시지를 늦추려면(개발용) PC는 `--lag 150`(왕복 150ms)을, 웹은 주소에 `?lag=150`을 더합니다. 흔들림도 주려면 `150:50`입니다.
 //!
 //! 시작 화면에서 이름과 방 코드를 넣고 입장하면, 서버가 Tick마다 보내는 방 전체의 상태를 받아서 쿼터뷰로 그립니다.
 //! 화면의 글자는 한국어나 영어이고(`caravan_client_core::Lang`), 모두 갈무리 글꼴(`font`)로 그립니다. 처음의 언어는 기기의 언어(`locale`)이고 사람이 고르면 기억합니다.
@@ -52,6 +53,7 @@ fn main() {
     let page = page();
     let launch = read_launch_options(page.as_ref());
     let debug_net = launch.as_ref().is_ok_and(|launch| launch.debug_net);
+    let lag = launch.as_ref().ok().and_then(|launch| launch.lag);
     let profile = launch
         .as_ref()
         .ok()
@@ -69,7 +71,7 @@ fn main() {
         }),
         ..default()
     }));
-    net::install(&mut app, flow, first, debug_net, Box::new(device));
+    net::install(&mut app, flow, first, debug_net, lag, Box::new(device));
     #[cfg(target_arch = "wasm32")]
     {
         web_ime::install(&mut app);
@@ -145,7 +147,7 @@ fn read_launch_options(_page: Option<&Page>) -> Result<LaunchOptions, LaunchErro
     LaunchOptions::from_args(&args)
 }
 
-/// 페이지 주소의 `?room=k7m2q&name=KANG&server=ws://...&debug-net`을 읽습니다. `?server=`가 없으면 페이지가 정한 서버에 접속합니다.
+/// 페이지 주소의 `?room=k7m2q&name=KANG&server=ws://...&debug-net&lag=150:50`을 읽습니다. `?server=`가 없으면 페이지가 정한 서버에 접속합니다.
 #[cfg(target_arch = "wasm32")]
 fn read_launch_options(page: Option<&Page>) -> Result<LaunchOptions, LaunchError> {
     let query = web_sys::window()
@@ -153,10 +155,10 @@ fn read_launch_options(page: Option<&Page>) -> Result<LaunchOptions, LaunchError
         .and_then(|search| web_sys::UrlSearchParams::new_with_str(&search).ok());
     let get = |name: &str| query.as_ref().and_then(|params| params.get(name));
     let debug_net = query.as_ref().is_some_and(|params| params.has("debug-net"));
-    let (room, name, server) = (get("room"), get("name"), get("server"));
+    let (room, name, server, lag) = (get("room"), get("name"), get("server"), get("lag"));
     match page {
-        Some(page) => LaunchOptions::from_page(room, name, server, debug_net, page),
-        None => LaunchOptions::from_values(room, name, server, debug_net),
+        Some(page) => LaunchOptions::from_page(room, name, server, debug_net, lag, page),
+        None => LaunchOptions::from_values(room, name, server, debug_net, lag),
     }
 }
 

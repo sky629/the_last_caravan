@@ -2149,6 +2149,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "caravan_parity"
+version = "0.1.0"
+dependencies = [
+ "caravan_rules",
+]
+
+[[package]]
 name = "caravan_protocol"
 version = "0.1.0"
 dependencies = [

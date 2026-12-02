@@ -91,6 +91,7 @@ impl Flow {
                     name: None,
                     server_url: DEFAULT_SERVER.to_string(),
                     debug_net: false,
+                    lag: None,
                     profile: None,
                 },
                 Some(err),
@@ -433,6 +434,7 @@ mod tests {
             name.map(str::to_string),
             None,
             false,
+            None,
         )
     }
 
@@ -721,7 +723,7 @@ mod tests {
 
     #[test]
     fn a_wrong_argument_is_shown_on_the_start_screen_and_nothing_connects() {
-        let bad = LaunchOptions::from_values(None, None, Some("http://x".to_string()), false);
+        let bad = LaunchOptions::from_values(None, None, Some("http://x".to_string()), false, None);
         let (mut flow, commands) = Flow::new(bad, Memory::default(), None, Lang::En);
         assert_eq!(commands, vec![]);
         assert!(said(form(&flow)).as_deref().unwrap().contains("ws://"));
@@ -1482,6 +1484,7 @@ mod tests {
             None,
             Some("ws://10.0.0.5:9000/play?x=1&y=2".to_string()),
             false,
+            None,
         );
         let (mut flow, _) = Flow::new(
             options,
@@ -1506,7 +1509,7 @@ mod tests {
         // 주인은 이 컴퓨터의 주소로 열었고 서버는 터널의 공개 주소를 압니다. 링크는 공개 주소의 페이지이고, 그 페이지는 자기 주소의 서버에 접속하므로 서버 주소가 없습니다.
         let public = "https://quiet-river-1234.trycloudflare.com";
         let page = Page::open("http://127.0.0.1:7777", "/", Some(public));
-        let options = LaunchOptions::from_page(None, None, None, false, &page);
+        let options = LaunchOptions::from_page(None, None, None, false, None, &page);
         let (mut flow, _) = Flow::new(options, Memory::default(), Some(page), Lang::En);
         connected(&mut flow, "KANG", "");
         flow.on_event(ClientEvent::Message(welcome("k7m2q")));
@@ -1517,7 +1520,7 @@ mod tests {
 
         // 친구가 공개 주소로 연 페이지에서도 같은 링크입니다.
         let page = Page::open(public, "/", Some(public));
-        let options = LaunchOptions::from_page(None, None, None, false, &page);
+        let options = LaunchOptions::from_page(None, None, None, false, None, &page);
         let (mut flow, commands) = Flow::new(options, Memory::default(), Some(page), Lang::En);
         assert!(commands.is_empty());
         connected(&mut flow, "MIRO", "");
@@ -1536,6 +1539,7 @@ mod tests {
             None,
             Some("ws://10.0.0.5:9000".to_string()),
             false,
+            None,
             &page,
         );
         let (mut flow, _) = Flow::new(options, Memory::default(), Some(page), Lang::En);
@@ -1691,7 +1695,7 @@ mod tests {
 
     #[test]
     fn a_launch_problem_is_kept_as_a_kind_so_it_follows_the_language() {
-        let bad = LaunchOptions::from_values(None, None, Some("http://x".to_string()), false);
+        let bad = LaunchOptions::from_values(None, None, Some("http://x".to_string()), false, None);
         let (mut flow, _) = Flow::new(bad, Memory::default(), None, Lang::En);
         let notice = form(&flow).notice.clone().unwrap();
         assert_eq!(
@@ -1705,6 +1709,29 @@ mod tests {
         assert_eq!(
             Lang::Ko.say(form(&flow).notice.as_ref().unwrap()),
             "서버 주소는 ws:// 또는 wss://로 시작해야 합니다 (입력: http://x)"
+        );
+    }
+
+    #[test]
+    fn a_wrong_lag_is_shown_on_the_start_screen_in_both_languages_and_nothing_connects() {
+        let bad = LaunchOptions::from_values(None, None, None, false, Some("fast".to_string()));
+        let (mut flow, commands) = Flow::new(bad, Memory::default(), None, Lang::En);
+        assert_eq!(commands, vec![]);
+        assert_eq!(
+            Lang::En.say(form(&flow).notice.as_ref().unwrap()),
+            "lag must be a round trip or round trip:jitter in milliseconds, with a round trip of 0-800 and a jitter no longer than the round trip (for example 150 or 150:50), got fast"
+        );
+
+        flow.switch_lang();
+        type_text(&mut flow, "KANG");
+        assert_eq!(
+            flow.on_key(FormKey::Enter),
+            vec![],
+            "no guessing another lag for a wrong value"
+        );
+        assert_eq!(
+            Lang::Ko.say(form(&flow).notice.as_ref().unwrap()),
+            "lag 값은 왕복 시간이거나 왕복 시간:흔들림이어야 하고 단위는 밀리초입니다. 왕복 시간은 0~800이고 흔들림은 왕복 시간을 넘을 수 없습니다. 예를 들면 150이나 150:50입니다 (입력: fast)"
         );
     }
 

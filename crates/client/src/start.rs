@@ -590,7 +590,7 @@ mod tests {
     }
 
     fn start_flow(name: Option<&str>) -> Flow {
-        let launch = LaunchOptions::from_values(None, name.map(str::to_string), None, false);
+        let launch = LaunchOptions::from_values(None, name.map(str::to_string), None, false, None);
         Flow::new(launch, Memory::default(), None, Lang::En).0
     }
 
@@ -975,8 +975,13 @@ mod tests {
     #[test]
     fn a_commit_and_the_enter_after_it_in_one_frame_join_with_the_committed_letter() {
         // Enter가 실제로 접속을 시작하므로, 아무도 듣지 않는 포트로 보냅니다.
-        let launch =
-            LaunchOptions::from_values(None, None, Some("ws://127.0.0.1:1".to_string()), false);
+        let launch = LaunchOptions::from_values(
+            None,
+            None,
+            Some("ws://127.0.0.1:1".to_string()),
+            false,
+            None,
+        );
         let mut app =
             app_with_the_start_screen(Flow::new(launch, Memory::default(), None, Lang::En).0);
         write_ime(&mut app, ime_commit("기"));

@@ -1,0 +1,25 @@
+[package]
+name = "caravan_parity"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# wasm 모듈은 `parity_hash` 하나를 내보내므로 cdylib입니다. PC에서는 같은 코드를 `caravan-parity`가 rlib로 씁니다.
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "caravan-parity"
+path = "src/main.rs"
+
+[dependencies]
+caravan_rules.workspace = true
+
+# 워크스페이스는 `unsafe_code`를 금지(forbid)하지만, 내보내는 함수의 `no_mangle`이 이 린트에 걸리고 금지는 항목마다 풀 수 없습니다.
+# 그래서 이 크레이트만 거부(deny)로 두고, 내보내는 함수 하나에만 허용합니다. 이 크레이트에는 `unsafe` 블록이 없습니다.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+unwrap_used = "warn"

@@ -66,6 +66,11 @@ jobs:
       - name: Clippy for wasm32
         run: cargo clippy -p caravan_client --target wasm32-unknown-unknown --locked -- -D warnings
 
+      - name: Compare movement on the runner and on wasm32
+        # The same inputs must give the same positions in the native build (the server) and the wasm build (the web client).
+        # The script builds crates/parity for both targets and runs the wasm module with the node that the runner image has.
+        run: sh scripts/wasm-parity.sh
+
       - name: Build the web client
         working-directory: crates/client
         run: trunk build --locked
