@@ -449,7 +449,7 @@ fn press_g(seq: u32) -> ClientMsg {
 }
 
 #[test]
-fn a_press_of_g_reaches_the_rules_and_drops_the_held_weapon_on_an_expedition_but_not_in_the_camp() {
+fn a_press_of_g_reaches_the_rules_and_drops_the_held_weapon_in_the_camp_and_on_an_expedition() {
     let mut rig = rig_with(armed());
     let (mut in_camp, camper) = rig.join_ok("camp");
     in_camp.send(&press_g(1));
@@ -457,8 +457,8 @@ fn a_press_of_g_reaches_the_rules_and_drops_the_held_weapon_on_an_expedition_but
     let loadout = player(&last_snapshot(&mut in_camp), camper).loadout;
     assert_eq!(
         (loadout.held, loadout.spare),
-        (WireWeaponKind::Sword, Some(WireWeaponKind::Bow)),
-        "nothing is dropped in the camp"
+        (WireWeaponKind::Bow, None),
+        "the sword was dropped in the camp"
     );
 
     let mut rig = rig_in_expedition(armed());

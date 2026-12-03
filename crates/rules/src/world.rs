@@ -230,9 +230,15 @@ impl World {
     }
 
     /// 플레이어가 내놓은 무기를 `pos`의 바닥에 놓습니다. 바닥에 놓일 수 없는 종류(`PlayerTuning::may_lie_on_ground`)는 놓지 않고 사라지게 합니다.
+    /// 바닥의 무기가 `LootTuning::most_on_ground`개를 넘으면 가장 먼저 놓인 무기부터 사라집니다. 야영지의 진열대는 무기를 끝없이 내주므로, 이 상한이 바닥에 쌓이는 무기의 수를 막습니다.
     pub(crate) fn set_down_weapon(&mut self, pos: Vec2, kind: WeaponKind, t: &Tuning) {
         if t.player.may_lie_on_ground(kind) {
             self.drop_weapon(pos, kind);
+            let over = self
+                .ground_weapons
+                .len()
+                .saturating_sub(t.loot.most_on_ground);
+            self.ground_weapons.drain(..over);
         }
     }
 
@@ -319,7 +325,7 @@ pub(crate) struct Ctx<'a> {
     pub inputs: &'a PlayerInputs,
     pub grid: &'a MonsterGrid,
     pub tick: u64,
-    /// 야영지의 Tick이면 참입니다. 건설 요청(`build::start_builds`)과 무기 버리기(`loot::drops_this_tick`)를 받지 않습니다.
+    /// 야영지의 Tick이면 참입니다. 건설 요청(`build::start_builds`)을 받지 않습니다.
     pub practice: bool,
 }
 

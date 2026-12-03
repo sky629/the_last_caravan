@@ -337,10 +337,10 @@ fn g_with_nothing_to_drop_does_not_hold_back_f_beside_a_downed_ally() {
 }
 
 #[test]
-fn g_in_the_camp_does_not_hold_back_f_at_a_rack() {
+fn g_and_f_in_the_same_tick_at_a_rack_in_the_camp_only_drop() {
     let mut s = Scenario::camp(|_| {});
     let a = s.player_at(6.0, 10.0);
-    s.arm(a, WeaponKind::Sword, Some(WeaponKind::Bow));
+    s.arm(a, WeaponKind::Spear, Some(WeaponKind::Bow));
     let rack = s
         .sim
         .racks()
@@ -361,12 +361,12 @@ fn g_in_the_camp_does_not_hold_back_f_at_a_rack() {
     s.run_ticks(1);
 
     assert!(in_camp(&s.sim));
-    assert!(
-        !s.player(a).loadout.holds(WeaponKind::Sword),
-        "F swapped the held sword for the rack's weapon even though G was pressed too"
+    assert_eq!(
+        s.player(a).loadout,
+        Loadout::new(WeaponKind::Bow, None),
+        "the spear was dropped and the rack's weapon was not taken in the same tick"
     );
-    assert!(s.player(a).loadout.holds(rack.kind));
-    assert!(ground(&s).is_empty());
+    assert_eq!(ground(&s).len(), 1);
 }
 
 #[test]
@@ -655,12 +655,46 @@ fn a_downed_or_dead_or_away_player_cannot_drop() {
 }
 
 #[test]
-fn g_does_nothing_in_the_camp_where_no_weapon_may_pile_up() {
+fn g_in_the_camp_puts_the_held_weapon_on_the_ground_as_on_an_expedition() {
     let mut s = Scenario::camp(|_| {});
     let a = s.player_at(6.0, 10.0);
+    s.arm(a, WeaponKind::Spear, Some(WeaponKind::Bow));
     assert!(in_camp(&s.sim));
 
-    assert_cannot_drop(&mut s, a);
+    s.tap_drop_key(a);
+
+    assert_eq!(s.player(a).loadout, Loadout::new(WeaponKind::Bow, None));
+    assert_eq!(ground(&s), [(WeaponKind::Spear, 6.0, 10.0)]);
+
+    s.tap_drop_key(a);
+    assert_eq!(
+        s.player(a).loadout,
+        Loadout::new(WeaponKind::Bow, None),
+        "the only weapon is not dropped in the camp either"
+    );
+}
+
+#[test]
+fn when_more_weapons_than_the_limit_lie_on_the_ground_the_one_dropped_first_goes() {
+    let mut s = Scenario::camp(|t| t.loot.most_on_ground = 3);
+    let a = s.player_at(6.0, 10.0);
+    let dropped = [
+        WeaponKind::Spear,
+        WeaponKind::Bow,
+        WeaponKind::Rifle,
+        WeaponKind::Crossbow,
+        WeaponKind::Greatsword,
+    ];
+    let mut on_ground = Vec::new();
+    for (index, kind) in dropped.into_iter().enumerate() {
+        s.arm(a, kind, Some(WeaponKind::Sword));
+        s.move_player(a, Vec2::new(6.0 + index as f32, 10.0));
+        s.tap_drop_key(a);
+        on_ground.push((kind, 6.0 + index as f32, 10.0));
+        let mut newest_three = on_ground[on_ground.len().saturating_sub(3)..].to_vec();
+        newest_three.sort_by_key(|(kind, ..)| *kind);
+        assert_eq!(ground(&s), newest_three, "after dropping {kind:?}");
+    }
 }
 
 #[test]

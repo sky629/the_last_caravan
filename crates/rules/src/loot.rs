@@ -247,11 +247,10 @@ pub(crate) fn nearest_pickup(
 
 /// `player`가 이번 Tick에 G로 든 무기를 버리는지 봅니다. G를 눌렀고, Tick이 시작될 때 살아 있고 자리에 있고 하고 있는 일이 없고, 다른 칸에 무기가 있어야 합니다.
 /// 하고 있는 일은 이번 Tick의 일이 정해지기 전의 값으로 봅니다. 이 값은 앞 Tick의 스냅샷이 보여 준 값과 같으므로, 스냅샷에서 하고 있는 일이 없는 플레이어가 G를 누르면 버려집니다.
-/// 다른 칸이 비어 있으면 맨손이 되므로 버리지 않고, 야영지에서는 바닥에 무기가 쌓이지 않도록 아무도 버리지 않습니다.
+/// 다른 칸이 비어 있으면 맨손이 되므로 버리지 않습니다. 야영지에서도 원정과 같이 버립니다.
 /// 버리는 플레이어는 이번 Tick에 새 일(F의 부활, 수리, 채집, 상자 열기, 줍기와 B의 건설)을 시작하지 않습니다. 버릴 수 없는 플레이어의 G는 F와 B를 막지 않습니다.
 pub(crate) fn drops_this_tick(player: &Player, ctx: &Ctx) -> bool {
-    !ctx.practice
-        && player.is_free_to_act()
+    player.is_free_to_act()
         && player.is_present()
         && player.loadout.spare().is_some()
         && ctx

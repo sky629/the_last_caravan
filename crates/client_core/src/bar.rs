@@ -17,7 +17,7 @@
 //! | 교체 | 공격과 같고 다른 칸에도 무기가 있습니다 | 한 칸만 차 있으면 바뀌지 않습니다 |
 //! | 상호작용 | 야영지나 원정이고, F가 지금 하고 있거나 시작할 일이 있습니다 | `Sim::prompt`와 하고 있는 일 |
 //! | 건설 | 원정이고, 살아 있고 건설하는 중이거나, 하고 있는 일이 없고 보관함이 비용 이상이고 포탑이 상한보다 적습니다 | 비용은 건설을 시작할 때 내고, 이어지는 건설은 비용과 상한을 보지 않습니다 |
-//! | 버리기 | 원정이고, 살아 있고 하고 있는 일이 없고 다른 칸에도 무기가 있습니다 | `loot::drops_this_tick` |
+//! | 버리기 | 교체와 같습니다 | `loot::drops_this_tick` |
 //! | 준비 | 야영지입니다 | 준비 키는 야영지에서 켜고 끕니다 |
 //! | 야영지로 | 결과 화면이고 내가 아직 확인하지 않았습니다 | 확인은 한 번 켜면 끌 수 없습니다 |
 //!
@@ -168,10 +168,7 @@ impl ControlBar {
             Stage::Camp | Stage::Debrief => named(NamedControl::Build, false),
         });
 
-        cells.push(named(
-            NamedControl::Drop,
-            stage == Stage::Expedition && free && has_spare,
-        ));
+        cells.push(named(NamedControl::Drop, free && playing && has_spare));
 
         match &frame.phase {
             WirePhase::Camp { ready, .. } => cells.push(cell(
@@ -642,7 +639,7 @@ mod tests {
     }
 
     #[test]
-    fn in_the_camp_build_and_drop_are_dark_and_ready_toggles_its_label() {
+    fn in_the_camp_build_is_dark_and_ready_toggles_its_label() {
         let me = player(
             alive(FULL_GAUGE, None),
             two_weapons(),
@@ -660,7 +657,7 @@ mod tests {
                 "Q 교체 on",
                 "F 활 줍기 on",
                 "B 건설 off",
-                "G 버리기 off",
+                "G 버리기 on",
                 "R 준비 on",
             ]
         );
@@ -709,16 +706,17 @@ mod tests {
     }
 
     #[test]
-    fn the_drop_key_is_lit_in_the_expedition_for_a_free_player_with_a_second_weapon() {
-        // 원정 중에, 살아 있고, 하고 있는 일이 없고, 두 칸에 모두 무기가 있을 때만 버려집니다.
-        let on_expedition = [
+    fn the_drop_key_is_lit_in_the_camp_and_the_expedition_for_a_free_player_with_a_second_weapon() {
+        // 야영지나 원정에서, 살아 있고, 하고 있는 일이 없고, 두 칸에 모두 무기가 있을 때만 버려집니다.
+        let playing = [
+            camp(&[]),
             night(),
             WirePhase::Day {
                 day: 1,
                 secs_left: 10.0,
             },
         ];
-        for phase in on_expedition {
+        for phase in playing {
             let lit = bar_of(&healthy(), &frame(phase, 0), KO);
             assert_eq!(cell(&lit, "G").state, CellState::Active);
         }
@@ -729,10 +727,6 @@ mod tests {
         assert_eq!(
             cell(&bar_of(&healthy(), &frame(dawn, 0), KO), "G").state,
             CellState::Active
-        );
-        assert_eq!(
-            cell(&bar_of(&healthy(), &frame(camp(&[]), 0), KO), "G").state,
-            CellState::Inactive
         );
         assert_eq!(
             cell(&bar_of(&healthy(), &frame(debrief(&[]), 0), KO), "G").state,
