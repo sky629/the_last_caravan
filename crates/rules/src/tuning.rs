@@ -470,6 +470,8 @@ pub struct LootTuning {
     /// 플레이어의 가장자리에서 바닥의 무기까지 잰, 무기를 주울 수 있는 거리입니다.
     /// 상자를 여는 플레이어가 선 자리에서 그대로 무기를 주울 수 있도록, 상자가 놓이는 맵에서는 `open_reach`에 타일 절반의 대각선을 더한 값 이상입니다.
     pub take_reach: f32,
+    /// 바닥에 함께 놓여 있을 수 있는 무기의 가장 큰 수입니다. 플레이어가 내놓은 무기가 이 수를 넘기면 가장 먼저 놓인 무기부터 사라집니다.
+    pub most_on_ground: usize,
 }
 
 /// 포탑 한 종류의 수치입니다. 모든 종류에 공통인 수치(HP, 범위, 수리, 건설)와 종류마다 다른 동작(`action`)으로 나뉩니다.
@@ -2090,6 +2092,7 @@ impl Default for Tuning {
                 open_secs: 1.5,
                 open_reach: 1.0,
                 take_reach: 1.75,
+                most_on_ground: 50,
             },
             resources: ResourceTuning {
                 node_amount: 15,
