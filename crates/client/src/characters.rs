@@ -221,12 +221,9 @@ fn player_look(player: &PlayerView, scene: &Scene, away: bool) -> Look {
 /// `match`가 모든 종류를 다루므로, 몬스터 종류를 추가하면 여기서 컴파일 오류가 납니다.
 fn monster_look(monster: &MonsterView, max_hp: u32) -> Look {
     let hurt_bar = (monster.hp < max_hp).then(|| bar_fraction(monster.hp, max_hp));
-    let (body_size, bar) = match monster.kind {
-        WireMonsterKind::Grunt => (config::MONSTER_BODY, hurt_bar),
-        WireMonsterKind::Runner => (config::RUNNER_BODY, hurt_bar),
-        WireMonsterKind::Sapper => (config::SAPPER_BODY, hurt_bar),
-        WireMonsterKind::Scarecrow => (config::SCARECROW_BODY, None),
-        WireMonsterKind::Boss => (config::BOSS_BODY, None),
+    let bar = match monster.kind {
+        WireMonsterKind::Grunt | WireMonsterKind::Runner | WireMonsterKind::Sapper => hurt_bar,
+        WireMonsterKind::Scarecrow | WireMonsterKind::Boss => None,
     };
     Look {
         foot: monster.pos,
@@ -234,10 +231,22 @@ fn monster_look(monster: &MonsterView, max_hp: u32) -> Look {
         sheet: Sheet::of_monster(monster.kind),
         row: 0,
         tint: monster_tint(monster),
-        body_size,
+        body_size: monster_body(monster.kind),
         bar,
         marked: false,
         phase: monster.id,
+    }
+}
+
+/// 몬스터 종류의 몸통의 크기입니다. 그림의 칸의 크기이고, HP 막대와 이펙트 그림(`fx`)을 놓을 높이를 정합니다.
+/// `match`가 모든 종류를 다루므로, 몬스터 종류를 추가하면 여기서 컴파일 오류가 납니다.
+pub fn monster_body(kind: WireMonsterKind) -> Vec2 {
+    match kind {
+        WireMonsterKind::Grunt => config::MONSTER_BODY,
+        WireMonsterKind::Runner => config::RUNNER_BODY,
+        WireMonsterKind::Sapper => config::SAPPER_BODY,
+        WireMonsterKind::Scarecrow => config::SCARECROW_BODY,
+        WireMonsterKind::Boss => config::BOSS_BODY,
     }
 }
 

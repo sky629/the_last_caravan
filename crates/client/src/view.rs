@@ -7,9 +7,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use caravan_client_core as core;
-use caravan_protocol::{
-    MonsterKindInfo, NodeInfo, RackInfo, WeaponInfo, WireDelivery, WireMonsterKind, WireWeaponKind,
-};
+use caravan_protocol::{MonsterKindInfo, NodeInfo, RackInfo, WireMonsterKind};
 use caravan_rules::Vec2 as Ground;
 
 use crate::art::Art;
@@ -20,6 +18,7 @@ use crate::characters::Spawned;
 use crate::config;
 use crate::convert;
 use crate::effects::ChosenKind;
+use crate::fx::FxRegistry;
 use crate::loot::LootRegistry;
 use crate::net::{ClientFlow, CurrentFrame};
 use crate::palette::Palette;
@@ -43,8 +42,6 @@ pub struct Scene {
     pub node_amount: u32,
     /// 야영지의 무기 진열대입니다. 진열대는 야영지의 스냅샷일 때만 그립니다.
     pub racks: Vec<RackInfo>,
-    /// 무기마다 공격이 전달되는 방식입니다. 근접 효과를 그리는 거리와 각도가 여기에서 옵니다.
-    weapons: Vec<WeaponInfo>,
     monsters: Vec<MonsterLook>,
 }
 
@@ -63,14 +60,6 @@ pub struct MonsterLook {
 impl Scene {
     pub fn monster(&self, kind: WireMonsterKind) -> Option<&MonsterLook> {
         self.monsters.iter().find(|look| look.kind == kind)
-    }
-
-    /// `weapon`의 공격이 전달되는 방식입니다. 입장 안내에 없는 무기이면 없습니다.
-    pub fn delivery(&self, weapon: WireWeaponKind) -> Option<WireDelivery> {
-        self.weapons
-            .iter()
-            .find(|info| info.kind == weapon)
-            .map(|info| info.delivery)
     }
 }
 
@@ -180,7 +169,6 @@ pub fn spawn_world(
         nodes: world.nodes.clone(),
         node_amount: world.node_amount,
         racks: world.racks.clone(),
-        weapons: world.weapons.clone(),
         monsters,
     });
 }
@@ -207,6 +195,7 @@ pub fn clear_world(
     commands.insert_resource(LootRegistry::default());
     commands.insert_resource(BulletRegistry::default());
     commands.insert_resource(StrikeRegistry::default());
+    commands.insert_resource(FxRegistry::default());
     commands.insert_resource(ChosenKind::default());
 }
 

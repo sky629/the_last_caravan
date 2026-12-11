@@ -7,7 +7,7 @@
 //!
 //! 시작 화면에서 이름과 방 코드를 넣고 입장하면, 서버가 Tick마다 보내는 방 전체의 상태를 받아서 쿼터뷰로 그립니다.
 //! 화면의 글자는 한국어나 영어이고(`caravan_client_core::Lang`), 모두 갈무리 글꼴(`font`)로 그립니다. 처음의 언어는 기기의 언어(`locale`)이고 사람이 고르면 기억합니다.
-//! 읽는 순서는 `main`(한 프레임의 순서), `net`, `start`, `storage`, `font`, `locale`, `layout`, `hud`, `view`, `camera`, `towers`, `supplies`, `loot`, `camp`, `characters`입니다.
+//! 읽는 순서는 `main`(한 프레임의 순서), `net`, `start`, `storage`, `font`, `locale`, `layout`, `hud`, `view`, `camera`, `towers`, `supplies`, `loot`, `camp`, `characters`, `fx`입니다.
 
 // Bevy 시스템은 매개변수가 많고 쿼리 타입이 길어지는 것이 정상입니다.
 #![allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -22,6 +22,7 @@ mod convert;
 mod diagnostics;
 mod effects;
 mod font;
+mod fx;
 mod hud;
 mod input;
 mod layout;
@@ -86,6 +87,7 @@ fn main() {
         .init_resource::<loot::LootRegistry>()
         .init_resource::<bullets::BulletRegistry>()
         .init_resource::<camp::StrikeRegistry>()
+        .init_resource::<fx::FxRegistry>()
         .init_resource::<effects::ChosenKind>()
         .init_resource::<camera::FollowedSetting>()
         .add_systems(
@@ -94,6 +96,7 @@ fn main() {
                 font::install,
                 palette::setup_palette,
                 art::setup_art,
+                fx::setup_fx,
                 effects::configure_gizmos,
                 hud::setup,
                 camera::setup,
@@ -128,6 +131,7 @@ fn main() {
                     camp::sync_strikes.run_if(resource_exists::<view::Scene>),
                     characters::sync_characters.run_if(resource_exists::<view::Scene>),
                     bullets::sync_bullets.run_if(resource_exists::<view::Scene>),
+                    fx::sync_fx.run_if(resource_exists::<view::Scene>),
                     characters::sync_name_labels.run_if(resource_exists::<view::Scene>),
                     effects::draw_effects.run_if(resource_exists::<view::Scene>),
                     hud::build_roster,

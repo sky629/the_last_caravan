@@ -19,6 +19,7 @@
 //! - `lag`: 보내고 받는 메시지를 정한 시간만큼 늦추는 접속 방식입니다. 실행 옵션(`--lag`, `?lag=`)이 클라이언트의 접속을 감싸는 데 쓰고, 모의 연결의 시험이 왕복 지연을 만드는 데도 씁니다.
 //! - `camera`: 카메라가 내 캐릭터를 따라가는 방식과, 화면 밖에 있는 마차와 보스를 가리키는 표시의 자리입니다.
 //! - `interp`: 스냅샷을 보관하고 100ms 이전의 방 모습을 보간해서 `Frame`으로 만듭니다.
+//! - `fx`: 직전에 그린 `Frame`과 지금 그릴 `Frame`을 견줘서, 이펙트 그림을 낼 일(공격, 맞음, 처치, 보스의 행동, 포탑과 마차의 피해, 줍기, 부활, 원정의 결과)과 그 때와 자리를 찾습니다.
 //! - `predict`: 내 캐릭터의 이동을 서버와 같은 계산(`advance`)으로 예측하고, `Frame`의 내 위치와 보는 방향을 예측한 값으로 바꿉니다.
 //! - `preview`: 건설 키를 누르면 포탑이 놓일 타일을 서버와 같은 함수로 구하고, 범위를 미리 보여 줄 때와 자리를 정합니다.
 //! - `seat`: 플레이어 번호에서 정하는 자리입니다. 자리마다 색이 하나이고, 같은 플레이어는 모든 화면에서 같은 색입니다.
@@ -30,6 +31,7 @@ mod boss;
 pub mod camera;
 mod flow;
 mod fps;
+mod fx;
 mod goal;
 mod hangul;
 mod help;
@@ -55,6 +57,7 @@ pub use bar::{BarCell, CellState, ControlBar, SLOT_CELLS, SLOT_COUNT};
 pub use boss::{BossView, Danger, boss_view, lane_corners, warning_secs};
 pub use flow::{Command, Flow, Screen};
 pub use fps::FpsMeter;
+pub use fx::{Burst, BurstKind, FxWatch, Spot};
 pub use goal::Goal;
 pub use hud::{
     Banner, BannerTone, CampPanel, CampRow, DebriefPanel, HelpPanel, HelpRow, Hud, Invite,

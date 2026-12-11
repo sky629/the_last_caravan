@@ -180,6 +180,15 @@ impl Frame {
     pub fn player(&self, id: u32) -> Option<&PlayerView> {
         self.players.iter().find(|player| player.id == id)
     }
+
+    /// 번호가 `id`인 몬스터입니다. 몬스터는 스냅샷의 순서(번호가 작은 몬스터부터)로 놓여 있으므로 이진 탐색으로 찾습니다.
+    pub fn monster(&self, id: u32) -> Option<&MonsterView> {
+        let index = self
+            .monsters
+            .binary_search_by_key(&id, |monster| monster.id)
+            .ok()?;
+        self.monsters.get(index)
+    }
 }
 
 /// 받은 스냅샷과 재생 시각입니다.
