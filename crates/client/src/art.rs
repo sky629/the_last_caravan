@@ -53,13 +53,10 @@ pub struct Loaded {
     pub rgba: Vec<u8>,
 }
 
-/// PNG 파일의 내용을 읽어서 `sheet`의 규격과 맞는지 봅니다.
-pub fn read(sheet: Sheet, png: &[u8]) -> Result<Loaded, SheetError> {
-    let spec = sheet.spec();
-    let unreadable = |why: String| SheetError::Unreadable {
-        file: spec.file,
-        why,
-    };
+/// PNG 파일의 내용을 가장 가까운 픽셀을 골라서 그리는 이미지로 읽습니다. 한 픽셀이 빨강, 초록, 파랑, 투명도 8비트씩이 아니면 `file`의 이름과 함께 거절합니다.
+/// 그림판의 그림과 이펙트 그림(`fx::sheet`)이 함께 씁니다.
+pub fn decode(file: &'static str, png: &[u8]) -> Result<Image, SheetError> {
+    let unreadable = |why: String| SheetError::Unreadable { file, why };
     let image = Image::from_buffer(
         png,
         ImageType::Extension("png"),
@@ -75,10 +72,18 @@ pub fn read(sheet: Sheet, png: &[u8]) -> Result<Loaded, SheetError> {
             image.texture_descriptor.format
         )));
     }
+    Ok(image)
+}
+
+/// PNG 파일의 내용을 읽어서 `sheet`의 규격과 맞는지 봅니다.
+pub fn read(sheet: Sheet, png: &[u8]) -> Result<Loaded, SheetError> {
+    let spec = sheet.spec();
+    let image = decode(spec.file, png)?;
     let size = image.size();
-    let rgba = image
-        .data
-        .ok_or_else(|| unreadable("the picture has no pixels".to_string()))?;
+    let rgba = image.data.ok_or_else(|| SheetError::Unreadable {
+        file: spec.file,
+        why: "the picture has no pixels".to_string(),
+    })?;
     spec.check(size, &rgba)?;
     Ok(Loaded { sheet, size, rgba })
 }

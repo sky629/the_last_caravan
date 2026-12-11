@@ -1,9 +1,9 @@
-//! 짧게 보이는 효과입니다. 플레이어의 부채꼴 공격, 소총의 사격 선, 포탑의 사격, 범위형 포탑의 범위, 포탑이 놓일 타일과 건설이 거절된 타일을 선으로 그립니다.
-//! 활과 석궁의 탄환은 그림이므로 `bullets`가 그립니다.
+//! 선으로 그리는 효과입니다. 소총의 사격 선, 포탑의 사격, 범위형 포탑의 범위, 포탑이 놓일 타일과 건설이 거절된 타일을 선으로 그립니다.
 //! 보스가 예고한 자리(내려찍기의 원, 돌진의 띠, 포효의 고리)와 보스가 노리는 플레이어의 표시도 선으로 그립니다.
+//! 활과 석궁의 탄환은 `bullets`가, 근접 공격과 맞은 자리와 처치 같은 스프라이트 애니메이션은 `fx`가 그립니다.
 //!
-//! 효과는 이벤트가 아니라 상태에서 그립니다. 스냅샷에 마지막 공격 Tick(소총이면 사격 선이 끝난 자리도)과 마지막 사격이 들어 있으므로,
-//! 화면에 그리는 Tick이 그 직후이면 효과를 그립니다.
+//! 효과는 이벤트가 아니라 상태에서 그립니다. 스냅샷에 소총의 마지막 사격(Tick과 사격 선이 끝난 자리)과 포탑의 마지막 사격이 들어 있으므로,
+//! 화면에 그리는 Tick이 그 직후이면 선을 그립니다.
 //! 보스의 예고는 스냅샷에 든 자리와 진행도를 그대로 그립니다.
 //! 그래서 모든 클라이언트가 같은 효과를 같은 때에 봅니다.
 
@@ -12,9 +12,7 @@ use caravan_client_core::{
     BossView, Danger, Frame, PlayerView, RangeRing, boss_view, build_preview,
     circle_to_screen_radii, effect_progress, lane_corners, range_preview, range_rings,
 };
-use caravan_protocol::{
-    WireDelivery, WireLife, WirePhase, WireStructureKind, WireTowerState, WireWeaponKind, WorldInfo,
-};
+use caravan_protocol::{WireLife, WirePhase, WireStructureKind, WireTowerState, WorldInfo};
 use caravan_rules::{Tile, Vec2 as Ground};
 
 use crate::config;
@@ -29,7 +27,7 @@ pub fn configure_gizmos(mut store: ResMut<GizmoConfigStore>) {
     config.line.width = config::EFFECT_LINE_WIDTH;
 }
 
-/// 공격과 사격 선과 사격 효과, 보스의 예고, 포탑의 범위, 포탑이 놓일 타일, 내 건설이 거절된 타일을 그립니다.
+/// 소총과 포탑의 사격 선, 보스의 예고, 포탑의 범위, 포탑이 놓일 타일, 내 건설이 거절된 타일을 그립니다.
 pub fn draw_effects(
     frame: Res<CurrentFrame>,
     flow: Res<ClientFlow>,
@@ -45,18 +43,6 @@ pub fn draw_effects(
         let Some(attack) = player.last_attack else {
             continue;
         };
-        let progress = effect_progress(frame.tick, attack.tick, config::SWING_TICKS);
-        let arc = swing_arc(&scene, attack.weapon);
-        if let (Some(progress), Some((radius, half_angle))) = (progress, arc) {
-            draw_swing(
-                &mut gizmos,
-                player.pos,
-                attack.facing,
-                progress,
-                radius,
-                half_angle,
-            );
-        }
         let trace_progress = effect_progress(frame.tick, attack.tick, config::TRACE_TICKS);
         if let (Some(progress), Some(end)) = (trace_progress, attack.trace_end) {
             draw_trace(&mut gizmos, player, end, progress);
@@ -223,46 +209,6 @@ fn draw_tile_outline(gizmos: &mut Gizmos, tile: Tile, color: Color) {
     gizmos.linestrip_2d(corners.map(convert::screen_pos), color);
 }
 
-/// 공격한 무기가 부채꼴로 공격하면 부채꼴의 반지름(타일)과 절반 각도(라디안)입니다. 입장 안내의 무기 표에서 구하므로 서버의 수치와 같습니다.
-/// 탄환으로 쏘는 무기에는 부채꼴이 없습니다. 판정은 서버가 하고, 이 부채꼴은 그림일 뿐입니다.
-fn swing_arc(scene: &Scene, weapon: WireWeaponKind) -> Option<(f32, f32)> {
-    match scene.delivery(weapon)? {
-        WireDelivery::Arc {
-            reach,
-            half_angle_deg,
-        } => Some((scene.player.radius + reach, half_angle_deg.to_radians())),
-        WireDelivery::Projectile | WireDelivery::Hitscan => None,
-    }
-}
-
-/// 그린 플레이어의 자리 `at`에서 공격의 방향 `facing`(`AttackView::facing`)으로 부채꼴을 가슴 높이에 그립니다. 시간이 갈수록 옅어집니다.
-fn draw_swing(
-    gizmos: &mut Gizmos,
-    at: Ground,
-    facing: Ground,
-    progress: f32,
-    radius: f32,
-    half_angle: f32,
-) {
-    let lift = Vec2::new(0.0, config::PLAYER_BODY.y * 0.4);
-    let color = config::SWING.with_alpha(1.0 - progress);
-    let facing = facing.y.atan2(facing.x);
-    let arc: Vec<Vec2> = (0..=config::SWING_ARC_STEPS)
-        .map(|step| {
-            let fraction = step as f32 / config::SWING_ARC_STEPS as f32;
-            let angle = facing + half_angle * (2.0 * fraction - 1.0);
-            let on_ground = Ground::new(at.x + radius * angle.cos(), at.y + radius * angle.sin());
-            convert::screen_pos(on_ground) + lift
-        })
-        .collect();
-    let center = convert::screen_pos(at) + lift;
-    if let (Some(first), Some(last)) = (arc.first().copied(), arc.last().copied()) {
-        gizmos.line_2d(center, first, color);
-        gizmos.line_2d(center, last, color);
-    }
-    gizmos.linestrip_2d(arc, color);
-}
-
 /// 소총의 사격 선입니다. 쏜 플레이어의 지금 위치에서 서버가 정한 끝까지 가슴 높이에 긋고, 시간이 갈수록 옅어집니다.
 /// 쿨다운이 긴 무기의 한 발이 0.3초만 보이므로, 양옆으로 어긋난 선 둘을 더해서 효과 선(3픽셀) 하나보다 굵게 그립니다.
 fn draw_trace(gizmos: &mut Gizmos, player: &PlayerView, end: Ground, progress: f32) {
@@ -318,6 +264,7 @@ fn draw_tower_shots(gizmos: &mut Gizmos, frame: &Frame) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use caravan_protocol::WireWeaponKind;
 
     fn rifleman_at(x: f32, y: f32) -> PlayerView {
         PlayerView {
