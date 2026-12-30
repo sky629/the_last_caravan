@@ -1,4 +1,4 @@
-//! 화면 표현에 쓰는 수치입니다. 게임 규칙의 수치는 서버가 입장할 때 알려 주므로 여기에는 모양, 크기, 색만 있습니다.
+//! 화면 표현에 쓰는 수치입니다. 게임 규칙의 수치는 서버가 입장할 때 알려 주므로 여기에는 모양, 크기, 색과 소리의 크기만 있습니다.
 //! 길이의 단위는 화면 픽셀이고, 지면의 길이(타일)에서 정해지는 크기는 `Welcome`의 값에서 계산합니다.
 
 use bevy::prelude::*;
@@ -99,6 +99,14 @@ pub const CHEST_LEVEL_PX: f32 = PLAYER_BODY.y * 0.4;
 pub const BULLET_Z_LIFT: f32 = 5.0 * PART_Z_STEP;
 /// 이펙트 그림(`fx`)을 같은 자리의 개체의 부품과 탄환보다 앞에 그리려고 더하는 z입니다. 한 칸의 1/128만큼 달라도 개체 사이의 순서는 바뀌지 않습니다.
 pub const FX_Z_LIFT: f32 = 6.0 * PART_Z_STEP;
+
+// 소리. 1이면 파일에 든 크기 그대로입니다. 효과음 사이의 균형은 `caravan_client_core`의 `Cue::level`이 정합니다.
+/// 모든 효과음에 곱하는 크기입니다.
+pub const SFX_VOLUME: f32 = 0.8;
+/// 음악의 크기입니다. 효과음이 묻히지 않도록 효과음보다 작게 둡니다.
+pub const MUSIC_VOLUME: f32 = 0.35;
+/// 음악이 바뀔 때 앞의 음악이 사라지고 다음 음악이 커지는 데 걸리는 시간(초)입니다.
+pub const MUSIC_FADE_SECS: f32 = 1.0;
 
 pub const BACKGROUND: Color = Color::srgb(0.07, 0.06, 0.06);
 pub const GROUND_A: Color = Color::srgb(0.20, 0.27, 0.18);

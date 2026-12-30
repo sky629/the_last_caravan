@@ -1,0 +1,38 @@
+The sound files in this folder come from OpenAssets (https://openvfx.ai/assets/).
+Every file is dedicated to the public domain under CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/).
+scripts/sound-files.sh downloads them as Ogg Vorbis. The address beside each file is its original.
+
+sword_swing.ogg  https://openvfx.ai/assets/files/wave9-sfx-combat-weapons/sfx-sword-slash-light.wav
+great_swing.ogg  https://openvfx.ai/assets/files/wave9-sfx-combat-weapons/sfx-sword-slash-heavy.wav
+spear_thrust.ogg  https://openvfx.ai/assets/files/wave15-sfx-melee-impacts/sfx-melee-spear-thrust-whoosh.wav
+bow_shot.ogg  https://openvfx.ai/assets/files/wave19-sfx-archery-crossbows/sfx-arch-shortbow-quick-shot.wav
+crossbow_shot.ogg  https://openvfx.ai/assets/files/hr7-sfx-medieval-siege-battlefield-cmd/sfx-hr7-str-crossbow-bolt-snap-01.wav
+rifle_shot.ogg  https://openvfx.ai/assets/files/h7-sfx-pirate-maritime-naval/h7-nav-flintlock-pistol-crack.wav
+tower_shot.ogg  https://openvfx.ai/assets/files/wave9-sfx-combat-weapons/sfx-arrow-whoosh-flyby.wav
+stun_zap.ogg  https://openvfx.ai/assets/files/wave9-sfx-combat-weapons/sfx-stun-taser-arc.wav
+monster_hit.ogg  https://openvfx.ai/assets/files/wave15-sfx-melee-impacts/sfx-melee-flesh-cut-impact.wav
+monster_death.ogg  https://openvfx.ai/assets/files/medieval-goblin-battle-sfx/sfx-goblin-death-groan.wav
+boss_arrival.ogg  https://openvfx.ai/assets/files/wave21-sfx-dragon-monsters-roars/sfx-drg-ancient-wyrm-roar.wav
+boss_roar.ogg  https://openvfx.ai/assets/files/wave9-sfx-creatures-droids/sfx-dragon-roar-majestic.wav
+boss_slam.ogg  https://openvfx.ai/assets/files/wave21-sfx-dragon-monsters-roars/sfx-drg-behemoth-stomp-quake.wav
+boss_dash.ogg  https://openvfx.ai/assets/files/wave9-sfx-footsteps-locomotion/sfx-dash-whoosh-quick.wav
+boss_death.ogg  https://openvfx.ai/assets/files/wave21-sfx-dragon-monsters-roars/sfx-drg-death-collapse-thud.wav
+player_hit.ogg  https://openvfx.ai/assets/files/wave9-sfx-combat-weapons/sfx-impact-armor-dent.wav
+player_down.ogg  https://openvfx.ai/assets/files/wave19-sfx-horror-gore-bones/sfx-gore-visceral-impact-thud.wav
+revive.ogg  https://openvfx.ai/assets/files/wave9-sfx-magic-arcane/sfx-resurrect-revive.wav
+tower_built.ogg  https://openvfx.ai/assets/files/wave15-sfx-crafting/sfx-craft-hammer-nail-wood.wav
+tower_hit.ogg  https://openvfx.ai/assets/files/common-game-impacts-ui-sfx/wood-hit-thud-01.wav
+tower_wreck.ogg  https://openvfx.ai/assets/files/wave17-sfx-medieval-siege/sfx-siege-palisade-collapse.wav
+wagon_hit.ogg  https://openvfx.ai/assets/files/common-game-impacts-ui-sfx/wood-gate-hit-01.wav
+wagon_wreck.ogg  https://openvfx.ai/assets/files/wave15-sfx-explosions/sfx-boom-timber-splinter-crash.wav
+pickup.ogg  https://openvfx.ai/assets/files/wave15-sfx-loot-pickups/sfx-pick-crystal-shard-collect.wav
+chest_open.ogg  https://openvfx.ai/assets/files/procedural-game-sounds/sfx-world-chest-open.wav
+deposit.ogg  https://openvfx.ai/assets/files/wave10-sfx-medieval-foley/sfx-med-coin-pouch-jingle.wav
+night_horn.ogg  https://openvfx.ai/assets/files/wave17-sfx-medieval-siege/sfx-siege-war-horn-charge.wav
+firework.ogg  https://openvfx.ai/assets/files/wave10-sfx-crowd-city-loops/sfx-amb-firework-crackle-burst.wav
+music_camp.ogg  https://openvfx.ai/assets/files/wave14-music-cozy-tavern-craft/w14-starry-campsite-lute.wav
+music_day.ogg  https://openvfx.ai/assets/files/music-fantasy-rpg/enchanted-forest.wav
+music_night.ogg  https://openvfx.ai/assets/files/music-fantasy-rpg/standard-battle.wav
+music_boss.ogg  https://openvfx.ai/assets/files/music-fantasy-rpg/heroic-boss.wav
+music_victory.ogg  https://openvfx.ai/assets/files/wave17-sfx-musical-stingers/sfx-sting-victory-brass-grand.wav
+music_defeat.ogg  https://openvfx.ai/assets/files/wave17-sfx-musical-stingers/sfx-sting-defeat-sad-cadence.wav

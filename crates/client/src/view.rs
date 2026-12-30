@@ -24,6 +24,7 @@ use crate::net::{ClientFlow, CurrentFrame};
 use crate::palette::Palette;
 use crate::registry::RoomEntity;
 use crate::sheets::Sheet;
+use crate::sound::SoundRegistry;
 use crate::supplies::SupplyRegistry;
 use crate::towers::TowerRegistry;
 
@@ -196,6 +197,7 @@ pub fn clear_world(
     commands.insert_resource(BulletRegistry::default());
     commands.insert_resource(StrikeRegistry::default());
     commands.insert_resource(FxRegistry::default());
+    commands.insert_resource(SoundRegistry::default());
     commands.insert_resource(ChosenKind::default());
 }
 

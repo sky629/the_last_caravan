@@ -1,6 +1,7 @@
-//! 이펙트 그림을 낼 일을 찾습니다. 서버는 이펙트를 이벤트로 보내지 않으므로, 직전에 그린 `Frame`과 지금 그릴 `Frame`을 견줘서 무슨 일이 일어났는지 찾습니다.
+//! 이펙트 그림과 소리를 낼 일을 찾습니다. 서버는 일어난 일을 이벤트로 보내지 않으므로, 직전에 그린 `Frame`과 지금 그릴 `Frame`을 견줘서 무슨 일이 일어났는지 찾습니다.
 //!
-//! 찾은 일(`Burst`)은 어떤 일인지와 언제 시작하는지(서버 Tick)와 어디에서 나는지입니다. 어떤 그림을 어떻게 놓을지는 화면 쪽(`crates/client/src/fx`)이 정합니다.
+//! 찾은 일(`Burst`)은 어떤 일인지와 언제 시작하는지(서버 Tick)와 어디에서 나는지입니다. 어떤 그림을 어떻게 놓을지는 화면 쪽(`crates/client/src/fx`)이 정하고, 어떤 소리를 얼마나 크게 낼지는 `sound`가 정합니다.
+//! 그림만 있는 일도 있고(보스의 돌진이 끝남) 소리만 있는 일도 있습니다(활을 쏨, 밤이 됨).
 //! 세계가 다시 놓인 프레임(`Setting`이 바뀐 프레임)은 직전의 모습과 견줄 수 없으므로, 기억을 비우고 아무것도 내지 않습니다. 처음 본 프레임에서도 내지 않습니다.
 //! 변화만 보므로 스냅샷을 여러 개 건너뛴 클라이언트는 그 사이의 일을 보지 못할 수 있습니다. 예를 들어 건너뛴 사이에 맞고 죽은 몬스터에게서는 맞은 불꽃 없이 처치의 연기만 납니다.
 //! 상태가 이어지는 동안 되풀이하는 이펙트(기절한 몬스터의 별, 부활시키는 중인 플레이어의 빛)는 변화가 아니라 지금의 상태에서 정하므로, 화면 쪽이 `Frame`에서 바로 읽습니다.
@@ -31,7 +32,7 @@ const FIREWORK_RING_TILES: f32 = 3.0;
 /// 다음 폭죽이 앞의 폭죽에서 마차의 중심을 두고 돈 각도(바퀴)입니다. 반 바퀴보다 조금 작아서, 잇달아 터지는 폭죽이 서로 먼 자리에 나고 여섯 개가 모두 다른 자리에 납니다.
 const FIREWORK_TURN: f32 = 3.0 / 8.0;
 
-/// 이펙트 그림을 낼 일 하나입니다.
+/// 이펙트 그림이나 소리를 낼 일 하나입니다.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Burst {
     pub kind: BurstKind,
@@ -70,6 +71,10 @@ pub enum BurstKind {
         facing: Vec2,
         reach: f32,
     },
+    /// 탄환을 날리는 무기(활, 석궁)를 쏘았습니다. 탄환 자체는 `Frame::projectiles`에 있습니다.
+    Shot {
+        weapon: WireWeaponKind,
+    },
     /// 소총을 쏜 총구입니다. `facing`은 공격의 방향입니다.
     MuzzleFlash {
         facing: Vec2,
@@ -89,11 +94,16 @@ pub enum BurstKind {
     DashStart,
     DashEnd,
     Roar,
+    /// 살아 있는 플레이어의 HP가 줄었습니다.
     PlayerHit,
+    /// 살아 있던 플레이어가 쓰러졌습니다.
+    PlayerDown,
     Revive,
     TowerBuilt,
     TowerHit,
     TowerWreck,
+    /// 기절 포탑이 아닌 포탑이 쏘았습니다.
+    TowerShot,
     /// 기절 포탑이 몬스터를 쏘았습니다. `tower`는 쏜 포탑의 타일 가운데(지면 좌표)입니다.
     Stun {
         tower: Vec2,
@@ -107,6 +117,8 @@ pub enum BurstKind {
     Pickup,
     ChestOpened,
     Deposit,
+    /// 낮이 끝나고 밤이 되었습니다.
+    Nightfall,
 }
 
 /// 직전에 본 프레임과, 맞은 이펙트를 대상마다 마지막으로 낸 Tick입니다. 프레임마다 `step`에 지금의 프레임을 넘깁니다.
@@ -129,7 +141,7 @@ impl Default for FxWatch {
 }
 
 impl FxWatch {
-    /// 직전에 본 프레임과 `frame`을 견줘서 이펙트를 낼 일을 돌려주고, `frame`을 기억합니다.
+    /// 직전에 본 프레임과 `frame`을 견줘서 이펙트나 소리를 낼 일을 돌려주고, `frame`을 기억합니다.
     /// `welcome`은 무기가 부채꼴인지와 그 거리, 마차의 자리, Tick 속도를 읽는 입장 안내입니다.
     pub fn step(&mut self, frame: &Frame, welcome: &Welcome) -> Vec<Burst> {
         let last = self.last.replace(frame.clone());
@@ -162,6 +174,7 @@ impl FxWatch {
             &mut out,
         );
         loot(&last, frame, wagon, &mut out);
+        nightfall(&last, frame, wagon, &mut out);
         out
     }
 }
@@ -231,16 +244,18 @@ fn players(last: &Frame, frame: &Frame, welcome: &Welcome, out: &mut Vec<Burst>)
                     start_tick,
                     Spot::Ground(end),
                 ));
-            } else if let Some(reach) = arc_reach(welcome, attack.weapon) {
-                out.push(burst(
-                    BurstKind::Swing {
-                        weapon: attack.weapon,
+            } else {
+                let weapon = attack.weapon;
+                let kind = match delivery(welcome, weapon) {
+                    Some(WireDelivery::Arc { reach, .. }) => Some(BurstKind::Swing {
+                        weapon,
                         facing: attack.facing,
                         reach,
-                    },
-                    start_tick,
-                    Spot::Player(player.id),
-                ));
+                    }),
+                    Some(WireDelivery::Projectile) => Some(BurstKind::Shot { weapon }),
+                    Some(WireDelivery::Hitscan) | None => None,
+                };
+                out.extend(kind.map(|kind| burst(kind, start_tick, Spot::Player(player.id))));
             }
         }
         let Some(before) = before else {
@@ -250,7 +265,7 @@ fn players(last: &Frame, frame: &Frame, welcome: &Welcome, out: &mut Vec<Burst>)
             (WireLife::Alive { hp: was, .. }, WireLife::Alive { hp, .. }) if hp < was => {
                 BurstKind::PlayerHit
             }
-            (WireLife::Alive { .. }, WireLife::Downed { .. }) => BurstKind::PlayerHit,
+            (WireLife::Alive { .. }, WireLife::Downed { .. }) => BurstKind::PlayerDown,
             (WireLife::Downed { .. }, WireLife::Alive { .. }) => BurstKind::Revive,
             _ => continue,
         };
@@ -258,20 +273,15 @@ fn players(last: &Frame, frame: &Frame, welcome: &Welcome, out: &mut Vec<Burst>)
     }
 }
 
-/// `weapon`이 부채꼴로 공격하면 플레이어의 가장자리에서 부채꼴의 끝까지의 거리(타일)입니다. 입장 안내의 무기 표에서 읽습니다.
-fn arc_reach(welcome: &Welcome, weapon: WireWeaponKind) -> Option<f32> {
-    let info = welcome
-        .world
-        .weapons
-        .iter()
-        .find(|info| info.kind == weapon)?;
-    match info.delivery {
-        WireDelivery::Arc { reach, .. } => Some(reach),
-        WireDelivery::Projectile | WireDelivery::Hitscan => None,
-    }
+/// `weapon`이 공격을 전하는 방식(부채꼴, 탄환, 곧바로 맞힘)입니다. 입장 안내의 무기 표에서 읽습니다.
+fn delivery(welcome: &Welcome, weapon: WireWeaponKind) -> Option<WireDelivery> {
+    let mut weapons = welcome.world.weapons.iter();
+    weapons
+        .find(|info| info.kind == weapon)
+        .map(|info| info.delivery)
 }
 
-/// 몬스터가 맞음, 죽음, 보스가 나타남과 죽음, 보스가 부른 졸개입니다.
+/// 몬스터가 맞음, 죽음, 보스가 나타남과 죽음, 보스가 부른 졸개입니다. 야영지의 허수아비가 맞은 것도 몬스터가 맞은 일입니다.
 fn monsters(last: &Frame, frame: &Frame, hits: &mut Spacing, out: &mut Vec<Burst>) {
     let has_boss = |frame: &Frame| {
         frame
@@ -283,7 +293,8 @@ fn monsters(last: &Frame, frame: &Frame, hits: &mut Spacing, out: &mut Vec<Burst
     for monster in &frame.monsters {
         match last.monster(monster.id) {
             Some(before) => {
-                if monster.hp < before.hp && hits.allows(monster.id, frame.tick) {
+                let hit = monster.hp < before.hp || struck_anew(last, frame, monster.id);
+                if hit && hits.allows(monster.id, frame.tick) {
                     out.push(burst(
                         BurstKind::MonsterHit,
                         frame.tick,
@@ -316,6 +327,18 @@ fn monsters(last: &Frame, frame: &Frame, hits: &mut Spacing, out: &mut Vec<Burst
     }
 }
 
+/// 야영지의 허수아비 `id`가 `last` 뒤에 새로 맞았는지입니다. 허수아비는 HP가 줄지 않으므로, 단계가 알려 주는 마지막으로 맞은 Tick이 바뀌었는지로 압니다.
+fn struck_anew(last: &Frame, frame: &Frame, id: u32) -> bool {
+    let struck_tick = |frame: &Frame| match &frame.phase {
+        WirePhase::Camp { struck, .. } => struck
+            .iter()
+            .find(|hit| hit.monster == id)
+            .map(|hit| hit.tick),
+        _ => None,
+    };
+    struck_tick(frame).is_some_and(|tick| struck_tick(last) != Some(tick))
+}
+
 /// 보스의 행동이 바뀐 때입니다. 내려찍기가 떨어진 때, 돌진이 시작하고 끝난 때, 포효가 시작한 때입니다.
 fn boss(last: &Frame, frame: &Frame, out: &mut Vec<Burst>) {
     let Some(boss) = boss_view(frame) else {
@@ -344,7 +367,7 @@ fn boss(last: &Frame, frame: &Frame, out: &mut Vec<Burst>) {
     }
 }
 
-/// 포탑이 완성됨, 맞음, 부서짐과 기절 포탑의 사격입니다.
+/// 포탑이 완성됨, 맞음, 부서짐과 포탑의 사격입니다.
 fn towers(last: &Frame, frame: &Frame, hits: &mut Spacing, out: &mut Vec<Burst>) {
     for tower in &frame.towers {
         let center = tower.tile.to_tile().center();
@@ -373,19 +396,26 @@ fn towers(last: &Frame, frame: &Frame, hits: &mut Spacing, out: &mut Vec<Burst>)
             Some(WireTowerState::Standing { last_shot, .. }) => last_shot.map(|shot| shot.tick),
             Some(WireTowerState::Building { .. }) | None => None,
         };
-        if tower.kind == WireStructureKind::StunTower
-            && let WireTowerState::Standing {
-                last_shot: Some(shot),
-                ..
-            } = tower.state
+        if let WireTowerState::Standing {
+            last_shot: Some(shot),
+            ..
+        } = tower.state
             && shot_before != Some(shot.tick)
-            && frame.monster(shot.target).is_some()
         {
-            out.push(burst(
-                BurstKind::Stun { tower: center },
-                shot.tick as f64,
-                Spot::Monster(shot.target),
-            ));
+            let start_tick = shot.tick as f64;
+            if tower.kind != WireStructureKind::StunTower {
+                out.push(burst(
+                    BurstKind::TowerShot,
+                    start_tick,
+                    Spot::Ground(center),
+                ));
+            } else if frame.monster(shot.target).is_some() {
+                out.push(burst(
+                    BurstKind::Stun { tower: center },
+                    start_tick,
+                    Spot::Monster(shot.target),
+                ));
+            }
         }
     }
     for before in &last.towers {
@@ -477,14 +507,22 @@ fn loot(last: &Frame, frame: &Frame, wagon: Vec2, out: &mut Vec<Burst>) {
     }
 }
 
+/// 낮에서 밤으로 바뀐 때입니다. 모두가 지키는 마차(`wagon`은 마차의 중심)를 그 자리로 합니다.
+fn nightfall(last: &Frame, frame: &Frame, wagon: Vec2, out: &mut Vec<Burst>) {
+    if matches!(last.phase, WirePhase::Day { .. }) && matches!(frame.phase, WirePhase::Night { .. })
+    {
+        out.push(burst(BurstKind::Nightfall, frame.tick, Spot::Ground(wagon)));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::interp::{AttackView, MonsterView, PlayerView};
     use caravan_protocol::{
         RoomCode, SeatToken, WireAim, WireBoss, WireBuffs, WireChest, WireLoadout,
-        WireMonsterEffects, WireNightStep, WirePile, WirePos, WireShot, WireTile, WireTower,
-        WireWagon,
+        WireMonsterEffects, WireNightStep, WirePile, WirePos, WireShot, WireStruck, WireTile,
+        WireTower, WireWagon,
     };
     use caravan_rules::{Seed, Sim, Team, Tile, Tuning};
 
@@ -667,6 +705,39 @@ mod tests {
     }
 
     #[test]
+    fn a_scarecrow_that_is_struck_in_the_camp_is_hit_though_it_loses_no_hp() {
+        let camp = |tick: f64, struck: Vec<WireStruck>| {
+            let mut frame = frame(tick);
+            frame.phase = WirePhase::Camp {
+                ready: Vec::new(),
+                starting_in: None,
+                struck,
+            };
+            frame.monsters = vec![monster(4, WireMonsterKind::Scarecrow, 100)];
+            frame
+        };
+        let hit = |tick| WireStruck {
+            monster: 4,
+            tick,
+            amount: 12,
+        };
+        let struck = [burst(BurstKind::MonsterHit, 11.0, Spot::Monster(4))];
+        assert_eq!(
+            after(&camp(10.0, Vec::new()), &camp(11.0, vec![hit(10)])),
+            struck
+        );
+        assert!(
+            after(&camp(11.0, vec![hit(10)]), &camp(12.0, vec![hit(10)])).is_empty(),
+            "the same hit is not a new one"
+        );
+        assert_eq!(
+            after(&camp(15.0, vec![hit(10)]), &camp(16.0, vec![hit(15)])),
+            [burst(BurstKind::MonsterHit, 16.0, Spot::Monster(4))],
+            "a later hit on the same scarecrow"
+        );
+    }
+
+    #[test]
     fn a_swing_of_an_arc_weapon_starts_at_its_tick_with_its_facing_and_reaches_as_far_as_the_arc() {
         let welcome = welcome();
         let mut before = frame(10.0);
@@ -725,8 +796,7 @@ mod tests {
     }
 
     #[test]
-    fn a_rifle_shot_flashes_at_the_shooter_and_sparks_where_it_ends_and_a_bow_shot_brings_nothing()
-    {
+    fn a_rifle_shot_flashes_at_the_shooter_and_sparks_where_it_ends() {
         let mut before = frame(10.0);
         before.players = vec![player(1, alive(100))];
         let mut rifle = frame(11.0);
@@ -752,13 +822,24 @@ mod tests {
                 },
             ]
         );
+    }
 
-        let mut bow = frame(11.0);
-        bow.players = vec![attacking(1, WireWeaponKind::Bow, 11, None)];
-        assert!(
-            after(&before, &bow).is_empty(),
-            "the arrow itself is drawn as a bullet"
-        );
+    #[test]
+    fn a_weapon_that_sends_a_bullet_is_heard_at_the_shooter_from_the_tick_of_the_attack() {
+        let mut before = frame(10.0);
+        before.players = vec![player(1, alive(100))];
+        for weapon in [WireWeaponKind::Bow, WireWeaponKind::Crossbow] {
+            let mut now = frame(11.5);
+            now.players = vec![attacking(1, weapon, 11, None)];
+            assert_eq!(
+                after(&before, &now),
+                [burst(BurstKind::Shot { weapon }, 11.0, Spot::Player(1))]
+            );
+
+            let mut late = frame(15.5);
+            late.players = vec![attacking(1, weapon, 11, None)];
+            assert!(after(&before, &late).is_empty(), "4.5 ticks late");
+        }
     }
 
     #[test]
@@ -947,7 +1028,8 @@ mod tests {
     }
 
     #[test]
-    fn a_player_who_loses_hp_or_falls_bleeds_and_a_fallen_player_who_stands_up_is_healed() {
+    fn a_player_who_loses_hp_is_hit_one_who_falls_is_down_and_a_fallen_one_who_stands_up_is_healed()
+    {
         let at = |tick: f64, life| {
             let mut frame = frame(tick);
             frame.players = vec![player(2, life)];
@@ -955,7 +1037,10 @@ mod tests {
         };
         let hit = burst(BurstKind::PlayerHit, 11.0, Spot::Player(2));
         assert_eq!(after(&at(10.0, alive(100)), &at(11.0, alive(80))), [hit]);
-        assert_eq!(after(&at(10.0, alive(10)), &at(11.0, downed())), [hit]);
+        assert_eq!(
+            after(&at(10.0, alive(10)), &at(11.0, downed())),
+            [burst(BurstKind::PlayerDown, 11.0, Spot::Player(2))]
+        );
         assert_eq!(
             after(&at(10.0, downed()), &at(11.0, alive(30))),
             [burst(BurstKind::Revive, 11.0, Spot::Player(2))]
@@ -1030,17 +1115,32 @@ mod tests {
             }]
         );
         assert!(after(&at(10.0, stun, shot(10)), &at(11.0, stun, shot(10))).is_empty());
-        let watch = WireStructureKind::Watchtower;
-        assert!(
-            after(&at(10.0, watch, None), &at(11.0, watch, shot(10))).is_empty(),
-            "the shot of a watchtower is a line"
-        );
         let mut target_gone = at(11.0, stun, shot(10));
         target_gone.monsters.clear();
         assert_eq!(
             kinds(&after(&at(10.0, stun, None), &target_gone)),
             [BurstKind::MonsterDeath]
         );
+    }
+
+    #[test]
+    fn a_watchtower_that_shoots_is_marked_at_its_tile_even_when_the_shot_killed_its_target() {
+        let at = |tick: f64, last_shot| {
+            let mut frame = frame(tick);
+            frame.towers = vec![tower(
+                3,
+                WireStructureKind::Watchtower,
+                standing(250, last_shot),
+            )];
+            frame
+        };
+        let shot = |tick| Some(WireShot { target: 7, tick });
+        let center = Spot::Ground(Tile::new(8, 9).center());
+        assert_eq!(
+            after(&at(10.0, shot(8)), &at(11.0, shot(10))),
+            [burst(BurstKind::TowerShot, 10.0, center)]
+        );
+        assert!(after(&at(11.0, shot(10)), &at(12.0, shot(10))).is_empty());
     }
 
     #[test]
@@ -1164,10 +1264,18 @@ mod tests {
         };
         night.stash = 10;
         night.piles = before.piles.clone();
-        assert!(
-            after(&before, &night).is_empty(),
+        assert_eq!(
+            after(&before, &night),
+            [burst(
+                BurstKind::Nightfall,
+                11.0,
+                Spot::Ground(wagon_center())
+            )],
             "the chests that go at nightfall were not opened"
         );
+        let mut later = night.clone();
+        later.tick = 12.0;
+        assert!(after(&night, &later).is_empty(), "night falls once");
     }
 
     #[test]
