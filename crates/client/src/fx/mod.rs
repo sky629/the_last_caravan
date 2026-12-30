@@ -41,12 +41,21 @@ const GROUND_SQUASH: f32 = TILE_HEIGHT_PX / TILE_WIDTH_PX;
 #[derive(Resource, Default)]
 pub struct FxRegistry {
     watch: FxWatch,
+    /// 이번 프레임에 찾은 일입니다. 찾은 일이 없는 프레임에서는 비어 있습니다.
+    bursts: Vec<Burst>,
     /// 재생 중인 이펙트가 놓인 세계입니다. 바뀌면 재생 중인 것을 모두 지웁니다.
     setting: Option<Setting>,
     playing: Vec<Playing>,
     /// 기절한 몬스터의 별과 부활시키는 중인 플레이어의 빛입니다. 몬스터와 플레이어의 번호로 찾습니다.
     stars: Registry,
     blessings: Registry,
+}
+
+impl FxRegistry {
+    /// `sync_fx`가 이번 프레임에 찾은 일입니다. 소리(`sound::sync_sound`)도 이 일로 냅니다.
+    pub fn bursts(&self) -> &[Burst] {
+        &self.bursts
+    }
 }
 
 /// 이펙트 그림의 뿌리 개체입니다. 위치와 보이는지를 가집니다.
@@ -119,7 +128,7 @@ fn slash(weapon: WireWeaponKind) -> Option<Slash> {
 }
 
 /// 일 하나를 그릴 그림과 놓는 방식의 표입니다. README의 「이펙트 그림」의 표가 이 표입니다.
-/// 따라갈 개체가 이미 없거나 그릴 그림이 없으면 없습니다. `match`가 모든 일을 다루므로, 일을 추가하면 여기서 컴파일 오류가 납니다.
+/// 따라갈 개체가 이미 없거나 그릴 그림이 없으면(소리만 있는 일) 없습니다. `match`가 모든 일을 다루므로, 일을 추가하면 여기서 컴파일 오류가 납니다.
 fn stage(burst: &Burst, frame: &Frame, scene: &Scene) -> Option<Effect> {
     let at = burst.spot.ground(frame)?;
     let odd = match burst.spot {
@@ -160,7 +169,9 @@ fn stage(burst: &Burst, frame: &Frame, scene: &Scene) -> Option<Effect> {
             upright(Fx::DustRing, 0.0, false)
         }
         BurstKind::Roar => upright(Fx::Shockwave, 0.0, false),
-        BurstKind::PlayerHit => upright(Fx::BloodSpark, config::CHEST_LEVEL_PX, odd),
+        BurstKind::PlayerHit | BurstKind::PlayerDown => {
+            upright(Fx::BloodSpark, config::CHEST_LEVEL_PX, odd)
+        }
         BurstKind::Revive => upright(Fx::HealRing, 0.0, false),
         BurstKind::TowerHit => upright(Fx::BluntHit, config::TOWER_HEIGHT * 0.4, false),
         BurstKind::TowerWreck | BurstKind::WagonWreck => upright(Fx::Wreck, 0.0, false),
@@ -173,6 +184,7 @@ fn stage(burst: &Burst, frame: &Frame, scene: &Scene) -> Option<Effect> {
         BurstKind::Pickup | BurstKind::ChestOpened | BurstKind::Deposit => {
             upright(Fx::CollectBurst, 0.0, false)
         }
+        BurstKind::Shot { .. } | BurstKind::TowerShot | BurstKind::Nightfall => return None,
     };
     Some(Effect {
         fx,
@@ -351,11 +363,12 @@ pub fn sync_fx(
     mut roots: Query<(&mut Transform, &mut Visibility), With<FxView>>,
     mut sprites: Query<(&mut Sprite, &mut Anchor)>,
 ) {
+    let registry = &mut *registry;
+    registry.bursts.clear();
     let (Some(frame), Some(joined)) = (&frame.0, flow.joined()) else {
         return;
     };
     let tick_hz = f64::from(joined.welcome.tick_hz);
-    let registry = &mut *registry;
     if registry.setting.replace(frame.setting()) != Some(frame.setting()) {
         for gone in registry.playing.drain(..) {
             commands.entity(gone.root).despawn();
@@ -379,8 +392,9 @@ pub fn sync_fx(
                 false
             }
         });
-    for burst in registry.watch.step(frame, &joined.welcome) {
-        let Some(mut effect) = stage(&burst, frame, &scene) else {
+    registry.bursts = registry.watch.step(frame, &joined.welcome);
+    for burst in &registry.bursts {
+        let Some(mut effect) = stage(burst, frame, &scene) else {
             continue;
         };
         let Some(shown) = effect.shown(frame, tick_hz) else {
@@ -997,7 +1011,8 @@ mod tests {
     }
 
     #[test]
-    fn every_kind_of_happening_is_drawn_with_its_own_picture() {
+    fn every_kind_of_happening_is_drawn_with_its_own_picture_and_one_that_is_only_heard_with_none()
+    {
         let mut app = app();
         let night = |act| WirePhase::Night {
             day: 3,
@@ -1120,17 +1135,18 @@ mod tests {
             )];
             frame
         };
-        let stunned_by_tower = |last_shot| {
+        let shot_by = |kind, last_shot| {
             let mut frame = empty_frame(day());
             frame.towers = vec![WireTower {
                 id: 1,
                 tile: WireTile { x: 12, y: 12 },
-                kind: WireStructureKind::StunTower,
+                kind,
                 state: WireTowerState::Standing { hp: 250, last_shot },
             }];
             frame.monsters = vec![grunt];
             frame
         };
+        let shot_at_grunt = Some(WireShot { target: 3, tick: 1 });
         let mut hurt_grunt = grunt;
         hurt_grunt.hp = 50;
         let cases: Vec<(&str, Frame, Frame, Vec<Fx>)> = vec![
@@ -1250,9 +1266,27 @@ mod tests {
             ),
             (
                 "stun",
-                stunned_by_tower(None),
-                stunned_by_tower(Some(WireShot { target: 3, tick: 1 })),
+                shot_by(WireStructureKind::StunTower, None),
+                shot_by(WireStructureKind::StunTower, shot_at_grunt),
                 vec![Fx::Zap],
+            ),
+            (
+                "watchtower shoots",
+                shot_by(WireStructureKind::Watchtower, None),
+                shot_by(WireStructureKind::Watchtower, shot_at_grunt),
+                vec![],
+            ),
+            (
+                "bow",
+                in_life(alive(100)),
+                swinging(WireWeaponKind::Bow, None),
+                vec![],
+            ),
+            (
+                "nightfall",
+                with(day(), vec![]),
+                with(night(walking), vec![]),
+                vec![],
             ),
             ("wagon hit", wagon(500), wagon(480), vec![Fx::BluntHit]),
             ("wagon wrecked", wagon(500), lost, vec![Fx::Wreck]),

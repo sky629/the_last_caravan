@@ -23,10 +23,10 @@ jobs:
         run: rustup toolchain install
 
       - name: Install the Linux libraries Bevy links
-        # libudev-sys and wayland-sys find these with pkg-config when the client builds. No audio feature, so no ALSA.
+        # libudev-sys, wayland-sys, and alsa-sys (Bevy's audio feature) find these with pkg-config when the client builds.
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y pkg-config libudev-dev libwayland-dev
+          sudo apt-get install --no-install-recommends -y pkg-config libudev-dev libwayland-dev libasound2-dev
 
       - uses: Swatinem/rust-cache@v2
 
